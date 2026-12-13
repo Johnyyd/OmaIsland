@@ -231,7 +231,6 @@ Item {
   // while their Position request is in flight. Hold the clock for a beat on a
   // play/pause edge, then re-anchor instead of letting the card jump.
   property bool clockHold: false
-  onPlayingChanged: if (root.hasMedia) { root.clockHold = true; clockHoldTimer.restart() }
   Timer {
     id: clockHoldTimer
     interval: 400
@@ -3530,7 +3529,12 @@ Item {
     peekTimer.interval = Math.max(1000, ms || 3000)
     peekTimer.restart()
   }
-  onPlayingChanged: if (playing && hasMedia) peekPop(3000)
+  onPlayingChanged: {
+    if (playing && hasMedia) peekPop(3000)
+    // A play/pause edge can briefly expose a stale MPRIS position; hold the
+    // clock for a beat before re-anchoring.
+    if (root.hasMedia) { root.clockHold = true; clockHoldTimer.restart() }
+  }
 
   // New screenshots: watch the directory instead of polling `ls` every 3s.
   readonly property string screenshotDir: {
