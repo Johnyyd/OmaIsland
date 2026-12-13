@@ -494,21 +494,22 @@ Item {
   function escapeHtml(text) {
     return String(text || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
   }
-  // The active line is rebuilt as one coloured span per word. Past words are
-  // solid, the word being sung fades up, and the rest stay dim, so the line
-  // lights up with the singer without needing a second timing database.
+  // The active line is rebuilt as one coloured span per word. Past words take
+  // the accent, the word being sung flares from accent up to full foreground,
+  // and the rest stay dim, so the highlight is a bright moving spot over a
+  // coloured trail instead of a barely visible shade change.
   function lyricHtml(line) {
     if (!line) return ""
     if (!line.words || line.words.length === 0) return line.text
     var progress = Lyrics.wordProgress(line, root.lyricPosition)
-    var sung = root.hexColor(root.fg)
+    var sung = root.hexColor(root.accent)
     var dim = root.hexColor(root.dim)
     var out = ""
     for (var i = 0; i < line.words.length; i++) {
       var word = line.words[i]
       var color = dim
       if (i < progress.index) color = sung
-      else if (i === progress.index) color = root.mixColor(root.dim, root.fg, 0.3 + 0.7 * progress.fraction)
+      else if (i === progress.index) color = root.mixColor(root.accent, root.fg, 0.35 + 0.65 * progress.fraction)
       out += "<font color=\"" + color + "\">" + root.escapeHtml(word.text) + "</font>"
     }
     return out
