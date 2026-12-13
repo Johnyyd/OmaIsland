@@ -484,33 +484,78 @@ Item {
   }
   function mixColor(from, to, amount) {
     var t = Math.max(0, Math.min(1, Number(amount) || 0))
-    function part(a, b) {
-      var n = Math.round(Math.max(0, Math.min(1, Number(a) + (Number(b) - Number(a)) * t)) * 255)
+    function parts(c) {
+      if (typeof c === "string") {
+        var h = c.charAt(0) === "#" ? c.slice(1) : c
+        return {
+          r: parseInt(h.slice(0, 2), 16) / 255,
+          g: parseInt(h.slice(2, 4), 16) / 255,
+          b: parseInt(h.slice(4, 6), 16) / 255
+        }
+      }
+      return { r: Number(c.r) || 0, g: Number(c.g) || 0, b: Number(c.b) || 0 }
+    }
+    var a = parts(from)
+    var b = parts(to)
+    function part(x, y) {
+      var n = Math.round(Math.max(0, Math.min(1, x + (y - x) * t)) * 255)
       var s = n.toString(16)
       return s.length < 2 ? "0" + s : s
     }
-    return "#" + part(from.r, to.r) + part(from.g, to.g) + part(from.b, to.b)
+    return "#" + part(a.r, b.r) + part(a.g, b.g) + part(a.b, b.b)
+  }
+  function smoothstep(edge0, edge1, x) {
+    var t = Math.max(0, Math.min(1, (x - edge0) / Math.max(0.0001, edge1 - edge0)))
+    return t * t * (3 - 2 * t)
   }
   function escapeHtml(text) {
     return String(text || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
   }
-  // The active line is rebuilt as one coloured span per word. Past words take
-  // the accent, the word being sung flares from accent up to full foreground,
-  // and the rest stay dim, so the highlight is a bright moving spot over a
-  // coloured trail instead of a barely visible shade change.
+  // How lit a word is at the playhead. It rises just before the word starts,
+  // flares while the word is being sung, then settles into the accent trail.
+  // Driving this from absolute word times (instead of an integer index) keeps
+  // the head gliding across word boundaries instead of snapping colour.
+  function lyricHeat(word) {
+    var t = root.lyricPosition
+    var start = Number(word.time) || 0
+    var arrival = root.smoothstep(start - 0.22, start + 0.05, t)
+    var flare = root.smoothstep(start - 0.03, start + 0.09, t)
+      * (1 - root.smoothstep(start + 0.18, start + 0.62, t))
+    return { arrival: arrival, flare: flare }
+  }
+  // The active line is rebuilt as one coloured span per word: the trail takes
+  // the accent and the word under the singer flares up to full foreground.
   function lyricHtml(line) {
     if (!line) return ""
     if (!line.words || line.words.length === 0) return line.text
-    var progress = Lyrics.wordProgress(line, root.lyricPosition)
-    var sung = root.hexColor(root.accent)
     var dim = root.hexColor(root.dim)
+    var accent = root.hexColor(root.accent)
     var out = ""
     for (var i = 0; i < line.words.length; i++) {
       var word = line.words[i]
-      var color = dim
-      if (i < progress.index) color = sung
-      else if (i === progress.index) color = root.mixColor(root.accent, root.fg, 0.35 + 0.65 * progress.fraction)
+      var heat = root.lyricHeat(word)
+      var color = root.mixColor(dim, accent, heat.arrival)
+      color = root.mixColor(color, root.fg, heat.flare * 0.9)
       out += "<font color=\"" + color + "\">" + root.escapeHtml(word.text) + "</font>"
+    }
+    return out
+  }
+  // Only the lit part of the line is drawn into the glow layer; the rest is
+  // transparent, so the blur reads as a halo around the trail and the word
+  // being sung rather than around the whole line.
+  function lyricGlowHtml(line) {
+    if (!line) return ""
+    if (!line.words || line.words.length === 0) return ""
+    var accent = root.hexColor(root.accent)
+    var out = ""
+    for (var i = 0; i < line.words.length; i++) {
+      var word = line.words[i]
+      var heat = root.lyricHeat(word)
+      var strength = heat.arrival * (0.38 + 0.62 * heat.flare)
+      var alpha = Math.round(255 * Math.max(0, Math.min(1, strength)))
+      var alphaHex = alpha.toString(16)
+      if (alphaHex.length < 2) alphaHex = "0" + alphaHex
+      out += "<font color=\"#" + alphaHex + accent.slice(1) + "\">" + root.escapeHtml(word.text) + "</font>"
     }
     return out
   }
@@ -5700,27 +5745,62 @@ Item {
               Behavior on y { NumberAnimation { duration: Style.duration(160); easing.type: Easing.OutCubic } }
               Repeater {
                 model: root.hasSyncedLines ? root.lyrics.lines : []
-                delegate: T {
+                delegate: Item {
+                  id: lineDelegate
                   required property int index
                   required property var modelData
                   readonly property int dist: Math.abs(index - root.lyricIndex)
                   readonly property bool current: dist === 0
                   width: parent ? parent.width : 0
                   height: lyricCard.lineH
-                  verticalAlignment: Text.AlignVCenter
-                  wrapMode: Text.WrapAtWordBoundaryOrAnywhere
-                  maximumLineCount: 2
+                  // A padded holder gives the blur room to bleed past the text
+                  // without moving or reflowing it: the inner Text is inset by
+                  // the same amount the holder overhangs the delegate.
+                  Item {
+                    x: -10; y: -10
+                    width: lineDelegate.width + 20
+                    height: lineDelegate.height + 20
+                    visible: lineDelegate.current
+                    T {
+                      x: 10; y: 10
+                      width: lineDelegate.width
+                      height: lineDelegate.height
+                      verticalAlignment: Text.AlignVCenter
+                      wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+                      maximumLineCount: 2
+                      elide: Text.ElideRight
+                      textFormat: Text.RichText
+                      text: lineDelegate.current ? root.lyricGlowHtml(lineDelegate.modelData) : ""
+                      font.pixelSize: 14
+                      font.bold: true
+                      opacity: 1
+                      layer.enabled: lineDelegate.current && text !== ""
+                      layer.effect: MultiEffect {
+                        blurEnabled: true
+                        blur: 0.7
+                        blurMax: 20
+                        brightness: 0.3
+                      }
+                    }
+                  }
                   // The line being sung is rebuilt as coloured word spans as
                   // the clock advances; every other line stays plain text.
-                  textFormat: current ? Text.RichText : Text.PlainText
-                  text: current ? root.lyricHtml(modelData) : modelData.text
-                  elide: Text.ElideRight
-                  color: current ? root.fg : root.dim
-                  opacity: current ? 1 : Math.max(0.3, 0.85 - dist * 0.2)
-                  font.pixelSize: current ? 14 : 12; font.bold: current
+                  T {
+                    anchors.fill: parent
+                    verticalAlignment: Text.AlignVCenter
+                    wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+                    maximumLineCount: 2
+                    textFormat: lineDelegate.current ? Text.RichText : Text.PlainText
+                    text: lineDelegate.current ? root.lyricHtml(lineDelegate.modelData) : lineDelegate.modelData.text
+                    elide: Text.ElideRight
+                    color: lineDelegate.current ? root.fg : root.dim
+                    opacity: lineDelegate.current ? 1 : Math.max(0.3, 0.85 - lineDelegate.dist * 0.2)
+                    font.pixelSize: lineDelegate.current ? 14 : 12
+                    font.bold: lineDelegate.current
+                  }
                   MouseArea {
                     anchors.fill: parent
-                    onClicked: root.seekTo(modelData.time)
+                    onClicked: root.seekTo(lineDelegate.modelData.time)
                     onWheel: function(wheel) {
                       if (wheel.angleDelta.y !== 0) root.nudgeLyrics(wheel.angleDelta.y > 0 ? 0.25 : -0.25)
                       wheel.accepted = true
