@@ -45,7 +45,10 @@ a fresh screenshot, media and a hovering cursor.
 - Plugging in the charger plays a green arrival: the battery fills, a bolt pops
   in and a light sweeps across it, with the current percentage and time to full.
   Unplugging gets a quieter "On battery" flash.
-- Live lyrics: a fourth card synced to the track and on by default, looked up on LRCLIB.
+- Live lyrics: a fourth card synced to the track and on by default, looked up on
+  LRCLIB. The line being sung lights up word by word, and the card keeps time
+  with players that do not expose a position (or update it only every few
+  seconds).
 - System tray apps get a row of icons on the controls card: left-click for the
   app's primary action, middle-click for its secondary action, and right-click
   for the app's own menu inside the Island.
@@ -294,6 +297,30 @@ pressing its shortcut again toggles it closed.
 field, and pressing it again (or Escape) closes it. The IPC commands are
 `launcher` to toggle and `search <query>` to open with text already filled in.
 
+## Live lyrics
+
+The fourth card follows the track from any MPRIS player. It is on by default;
+set `"lyrics": false` in the plugin settings to keep lookups off.
+
+- Lookup is more forgiving than a single exact query. The card cleans the
+  player's title and artist, tries the exact LRCLIB record with the album and
+  duration, tries the two halves of an `Artist - Title` title either way round,
+  then falls back to LRCLIB's search and scores every result by title, artist,
+  length and whether it has timestamps. Non-Latin titles are matched too.
+- The clock does not wait for MPRIS. The playhead is advanced locally between
+  samples, and players that never implement a `Position` property (or publish
+  it only occasionally) get a local clock instead of frozen lyrics. Pausing,
+  seeking and changing tracks re-anchor it.
+- The line being sung lights up word by word. Enhanced LRC word tags are used
+  when the upload has them; ordinary LRC is spread across each line so it still
+  lights at a natural pace. `[offset:]` tags and repeated timestamps are
+  respected.
+- Click a lyric line to seek to it. Scroll over the card to nudge the whole
+  file ±0.25s (scroll up for earlier, down for later); the header shows the
+  current nudge and it resets for the next track.
+- Lyrics are cached in memory for the session, so returning to a track is
+  instant, and a miss is retried once the player publishes the track length.
+
 ## Launcher
 
 Super+Space turns the Island into a launcher. It searches these sources
@@ -404,7 +431,7 @@ The plugin reads its own entry in `~/.config/omarchy/shell.json` and follows edi
 |-----|---------|---------|
 | `opacity` | `0.7` | Pill background opacity, 0.3 to 1. Also adjustable with the Opacity slider on the pill's second card (hover the pill and swipe or click the page dots); the slider saves here. |
 | `autoHide` | `true` | Tuck the pill up into the top edge when idle, leaving a 3px sliver, so it does not cover app content. It comes back on its own for a hover on the sliver, any takeover, an empty desktop (the home page has no windows to cover), a new screenshot in `~/Pictures/Screenshots` (or `OMARCHY_SCREENSHOT_DIR`), media starting and track changes. It stays down while you are using it: a panel opened from the controls card holds it open, and a lost hover gets a 700ms grace before the tuck. Set to `false` to keep the pill always visible. |
-| `lyrics` | `true` | Live lyrics on a fourth card, highlighted in time with the track; tap a line to seek. On unless set to `false`. Looks each track up on `https://lrclib.net` once while it plays, using the player's track metadata. |
+| `lyrics` | `true` | Live lyrics on a fourth card, highlighted word by word in time with the track; tap a line to seek, scroll to nudge sync. On unless set to `false`. Looks each track up on `https://lrclib.net` while it plays, using the player's track metadata, and caches the result for the session. |
 | `weather` | `false` | Show the current temperature in the pill. The Weather menu is always available and fetches `https://wttr.in/<place>?format=j1` on open; `<place>` is empty for IP lookup. With this on it also refreshes every 30 minutes. Your IP is visible to that service. |
 | `clocks` | `[]` | Up to 3 world clocks. `tz` is an IANA timezone name. With none configured, the World clock menu follows the Elsewhen widget on the bar. |
 
