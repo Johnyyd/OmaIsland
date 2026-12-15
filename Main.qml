@@ -254,7 +254,14 @@ Item {
     if (!lyricsEnabled || !hasMedia || !player) return
     var title = Lyrics.cleanTitle(player.trackTitle || "")
     var artist = Lyrics.cleanArtist(player.trackArtist || "")
-    if (title === "" || artist === "") { lyrics = Lyrics.build(null, trackKey); return }
+    // A video player often reports no artist; the title alone can still find
+    // the song through /api/search, so only bail when both are missing.
+    if (title === "") { lyrics = Lyrics.build(null, trackKey); return }
+    var length = Math.round(player.length || 0)
+    // LRCLIB only accepts duration 1..3600 and matches within ±2s; players
+    // looping a video report absurd lengths that would poison the lookup.
+    var durationPart = (length > 0 && length <= 3600)
+      ? "&duration=" + length : ""
     lyricsSerial++
     lyricsGetProc.mySerial = lyricsSerial
     lyricsGetProc.running = false
@@ -262,7 +269,7 @@ Item {
       "https://lrclib.net/api/get?artist_name=" + encodeURIComponent(artist)
         + "&track_name=" + encodeURIComponent(title)
         + (player.trackAlbum ? "&album_name=" + encodeURIComponent(String(player.trackAlbum)) : "")
-        + (player.length ? "&duration=" + Math.round(player.length) : ""),
+        + durationPart,
       "-A", root.lyricsUA, "-H", "Accept: application/json"]
     lyricsGetProc.running = true
   }
@@ -291,6 +298,29 @@ Item {
     if (lyricsSearchProc.mySerial !== lyricsSerial) return
     var list = null
     try { list = JSON.parse(text) } catch (e) { list = null }
+    if (Array.isArray(list) && list.length > 0) {
+      adoptLyrics(Lyrics.pickCandidate(list,
+        player ? player.trackArtist || "" : "", player ? player.trackTitle || "" : "",
+        player ? player.length || 0 : 0))
+      return
+    }
+    // Last resort: the structured search missed (wrong artist metadata, a
+    // channel name instead of the artist). Query the title alone, which
+    // searches every field, and let the scorer filter the noise.
+    if (!hasMedia || !player || lyricsQProc.mySerial === lyricsSerial) { lyrics = Lyrics.build(null, trackKey); return }
+    var title = Lyrics.cleanTitle(player.trackTitle || "")
+    if (title === "") { lyrics = Lyrics.build(null, trackKey); return }
+    lyricsQProc.mySerial = lyricsSerial
+    lyricsQProc.running = false
+    lyricsQProc.command = [root.fetchScript, String(root.lyricsMaxBytes),
+      "https://lrclib.net/api/search?q=" + encodeURIComponent(title),
+      "-A", root.lyricsUA, "-H", "Accept: application/json"]
+    lyricsQProc.running = true
+  }
+  function handleQLyrics(text) {
+    if (lyricsQProc.mySerial !== lyricsSerial) return
+    var list = null
+    try { list = JSON.parse(text) } catch (e) { list = null }
     adoptLyrics(Array.isArray(list) ? Lyrics.pickCandidate(list,
       player ? player.trackArtist || "" : "", player ? player.trackTitle || "" : "",
       player ? player.length || 0 : 0) : null)
@@ -304,6 +334,11 @@ Item {
     id: lyricsSearchProc
     property int mySerial: -1
     stdout: StdioCollector { waitForEnd: true; onStreamFinished: root.handleSearchLyrics(text) }
+  }
+  Process {
+    id: lyricsQProc
+    property int mySerial: -1
+    stdout: StdioCollector { waitForEnd: true; onStreamFinished: root.handleQLyrics(text) }
   }
 
   // ---- Takeover state. "" is idle; otherwise notif | volume | brightness |
@@ -2650,6 +2685,8 @@ Item {
     if (tick < 0) return []
     var list = Bluetooth.devices ? Bluetooth.devices.values : []
     var rows = []
+    var maxRows = 20
+    var rssiThreshold = -85
     for (var i = 0; i < list.length; i++) {
       var d = list[i]
       if (!d) continue
@@ -2657,21 +2694,31 @@ Item {
       if (!d.connected && !known && !(root.btAdapter && root.btAdapter.discovering)) continue
       var label = root.bluetoothLabel(d)
       if (label === "") continue
+      // Filter by RSSI for discovered devices (avoid listing 100+ weak signals)
+      var rssi = d.rssi !== undefined && d.rssi !== null ? Number(d.rssi) : null
+      if (!d.connected && !known && rssi !== null && rssi < rssiThreshold) continue
       rows.push({
         address: String(d.address || ""),
         name: label,
         connected: !!d.connected,
         known: known,
         trusted: !!(d.trusted || d.bonded),
-        battery: d.batteryAvailable ? Number(d.battery) : -1
+        battery: d.batteryAvailable ? Number(d.battery) : -1,
+        rssi: rssi
       })
     }
     rows.sort(function(a, b) {
       if (a.connected !== b.connected) return a.connected ? -1 : 1
       if (a.known !== b.known) return a.known ? -1 : 1
+      // Sort discovered by RSSI (stronger first)
+      if (!a.connected && !a.known && !b.connected && !b.known) {
+        var ar = a.rssi !== null ? a.rssi : -200
+        var br = b.rssi !== null ? b.rssi : -200
+        return br - ar
+      }
       return a.name.localeCompare(b.name)
     })
-    return rows
+    return rows.slice(0, maxRows)
   }
   function bluetoothDeviceFor(address) {
     var list = Bluetooth.devices ? Bluetooth.devices.values : []
@@ -2695,11 +2742,13 @@ Item {
   function toggleBluetoothRadio() {
     if (root.btAdapter) Quickshell.execDetached(["omarchy-bluetooth", root.btAdapter.enabled ? "off" : "on"])
   }
+  // Scan only on-demand: system omarchy.bluetooth panel owns persistent discovery.
+  // This island requests a single 3-second scan when bluetooth menu opens.
   readonly property bool btScanning: settingsMenuOpen && settingsFocus === "bluetooth"
     && btAdapter !== null && btAdapter.enabled
   property bool btOwesStop: false
   Timer {
-    interval: 1000
+    interval: 3000
     repeat: true
     triggeredOnStart: true
     running: root.btScanning && !root.btAdapter.discovering
@@ -2709,7 +2758,7 @@ Item {
     }
   }
   Timer {
-    interval: 1000
+    interval: 3000
     repeat: true
     running: !root.btScanning && root.btOwesStop
       && root.btAdapter !== null && root.btAdapter.discovering

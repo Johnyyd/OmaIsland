@@ -61,7 +61,10 @@ function scoreCandidate(candidate, artist, title, duration) {
   if (!looseMatch(candidate.trackName, cleanTitle(title))) return -1
   var score = 0
   if (looseMatch(candidate.artistName, cleanArtist(artist))) score += 1000
-  if (duration > 0 && candidate.duration > 0) {
+  // A duration outside LRCLIB's own 1..3600 window is junk metadata — a live
+  // loop, a stream, a missing length — so treat it as unknown rather than
+  // letting it reject every upload of the song.
+  if (duration > 0 && duration <= 3600 && candidate.duration > 0) {
     var drift = Math.abs(Number(candidate.duration) - Number(duration))
     if (drift > 30) return -1
     score += (30 - drift) * 10

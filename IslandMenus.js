@@ -379,25 +379,27 @@ function isDayTime(time) {
   return hour >= 6 && hour < 18
 }
 
-module.exports = {
-  weatherGlyph: weatherGlyph,
-  weatherCondition: weatherCondition,
-  useImperial: useImperial,
-  localeUsesImperial: localeUsesImperial,
-  countryUsesImperial: countryUsesImperial,
-  weatherLocationQuery: weatherLocationQuery,
-  weatherCountry: weatherCountry,
-  weatherReportCountry: weatherReportCountry,
-  dayLabel: dayLabel,
-  parseWttrReport: parseWttrReport,
-  formatTokens: formatTokens,
-  formatMoney: formatMoney,
-  parseAgents: parseAgents,
-  totalToday: totalToday,
-  formatResetAt: formatResetAt,
-  anyLimitNear: anyLimitNear,
-  parseOffsetMinutes: parseOffsetMinutes,
-  offsetLabel: offsetLabel,
-  isDayTime: isDayTime,
-  clamp01: clamp01
+if (typeof module !== "undefined") {
+  module.exports = {
+    weatherGlyph: weatherGlyph,
+    weatherCondition: weatherCondition,
+    useImperial: useImperial,
+    localeUsesImperial: localeUsesImperial,
+    countryUsesImperial: countryUsesImperial,
+    weatherLocationQuery: weatherLocationQuery,
+    weatherCountry: weatherCountry,
+    weatherReportCountry: weatherReportCountry,
+    dayLabel: dayLabel,
+    parseWttrReport: parseWttrReport,
+    formatTokens: formatTokens,
+    formatMoney: formatMoney,
+    parseAgents: parseAgents,
+    totalToday: totalToday,
+    formatResetAt: formatResetAt,
+    anyLimitNear: anyLimitNear,
+    parseOffsetMinutes: parseOffsetMinutes,
+    offsetLabel: offsetLabel,
+    isDayTime: isDayTime,
+    clamp01: clamp01
+  }
 }

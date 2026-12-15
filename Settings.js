@@ -61,4 +61,6 @@ function fill(entry, saved) {
   return { settings: settings, cache: cache, missing: missing }
 }
 
-module.exports = { isRecord: isRecord, copy: copy, equal: equal, fill: fill, lyricsEnabled: lyricsEnabled }
+if (typeof module !== "undefined") {
+  module.exports = { isRecord: isRecord, copy: copy, equal: equal, fill: fill, lyricsEnabled: lyricsEnabled }
+}
