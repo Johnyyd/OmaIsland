@@ -231,9 +231,14 @@ Item {
     len = player.lengthSupported ? (player.length || 0) : 0
   }
   Timer {
-    interval: 1000
+    // The lyrics overlay needs a live position even while the pill is idle,
+    // so the poll follows the overlay (as soon as the track has synced
+    // lines) rather than the takeover — which itself needs a lyric index to
+    // start, so keying the poll off it would deadlock.
+    interval: (root.lyricsOverlayOn && root.hasSyncedLines) ? 500 : 1000
     repeat: true
-    running: root.expanded && root.hasMedia && (root.page === 0 || root.page === root.lyricsPage)
+    running: root.hasMedia && ((root.lyricsOverlayOn && root.hasSyncedLines && root.playing)
+      || (root.expanded && (root.page === 0 || root.page === root.lyricsPage)))
     triggeredOnStart: true
     onTriggered: root.syncPosition()
   }
@@ -262,6 +267,9 @@ Item {
   function setLyricsOverlay(on) {
     lyricsOverlayOn = on
     saveIslandState()
+    // Catch the position up now, so enabling the overlay mid-track can put
+    // the current line up immediately instead of waiting for the next poll.
+    syncPosition()
     applyLyricsTakeover()
   }
   onLyricsOverlayOnChanged: applyLyricsTakeover()
@@ -301,6 +309,7 @@ Item {
   Timer { id: lyricsDebounce; interval: 800; onTriggered: root.fetchLyrics() }
   function adoptLyrics(raw) {
     lyrics = Lyrics.build(Lyrics.isRecord(raw) ? raw : null, trackKey)
+    syncPosition()
   }
   function handleGetLyrics(text) {
     if (lyricsGetProc.mySerial !== lyricsSerial) return
@@ -1266,6 +1275,10 @@ Item {
     // the installed command metadata takes long enough to otherwise show only
     // file and web results during the first search.
     if (!launcherCommandsProc.running) launcherCommandsProc.running = true
+    // A player already loaded when the component completes does not emit a
+    // track change, so look its lyrics up once here; later tracks arrive
+    // through onTrackKeyChanged.
+    if (lyricsEnabled && hasMedia) lyricsDebounce.restart()
   }
   function syncWifiScanner() {
     // Scanning on every hover churned NetworkManager for no visible gain;
