@@ -1440,6 +1440,7 @@ Item {
       return "invalid"
     }
     function scroll(dir: string): string { root.scrollVolume(dir === "up" ? 1 : -1); return "ok" }
+    function peekdesktop(): string { root.togglePeekDesktop(); return "ok" }
     function tray(action: string, id: string): string {
       if (String(action) !== "open") return "invalid"
       var items = root.trayItems
@@ -4198,6 +4199,36 @@ Item {
     if (takeover !== "timer") peekPop(3000)
   }
 
+  // ---- Peek Desktop: sweep every window of the active workspace onto a
+  //      scratch special workspace (tagged with where it came from) so
+  //      the desktop shows through; toggling again puts them all back.
+  //      Pinned windows stay put.
+  readonly property string peekDesktopScript: [
+    "clients=$(hyprctl clients -j)",
+    "tagged=$(echo \"$clients\" | jq -r '.[] | select(.tags[]? | test(\"^island-peek-[0-9]+$\")) | .address' | head -1)",
+    "if [ -n \"$tagged\" ]; then",
+    "  echo \"$clients\" | jq -r '.[] | select(.tags[]? | test(\"^island-peek-[0-9]+$\")) | [.address, (.tags[] | select(test(\"^island-peek-[0-9]+$\")))] | @tsv' | while IFS=$'\\t' read -r addr tag; do",
+    "    ws=${tag#island-peek-}",
+    "    hyprctl dispatch \"hl.dsp.window.tag({ tag = \\\"-" + "$tag" + "\\\", window = \\\"address:$addr\\\" })\" >/dev/null",
+    "    hyprctl dispatch \"hl.dsp.window.move({ workspace = \\\"$ws\\\", follow = false, window = \\\"address:$addr\\\" })\" >/dev/null",
+    "  done",
+    "else",
+    "  ws=$(hyprctl activeworkspace -j | jq .id)",
+    "  [[ $ws =~ ^[0-9]+$ ]] || exit 0",
+    "  echo \"$clients\" | jq -r --argjson ws \"$ws\" '.[] | select(.mapped == true and .pinned == false and .workspace.id == $ws) | .address' | while read -r addr; do",
+    "    hyprctl dispatch \"hl.dsp.window.tag({ tag = \\\"+island-peek-$ws\\\", window = \\\"address:$addr\\\" })\" >/dev/null",
+    "    hyprctl dispatch \"hl.dsp.window.move({ workspace = \\\"special:peek\\\", follow = false, window = \\\"address:$addr\\\" })\" >/dev/null",
+    "  done",
+    "fi"
+  ].join("\n")
+  Process {
+    id: peekDesktopProc
+    command: ["bash", "-lc", root.peekDesktopScript]
+  }
+  function togglePeekDesktop() {
+    if (!peekDesktopProc.running) peekDesktopProc.running = true
+  }
+
   readonly property real targetW: {
     if (menuSwitching) return compactW
     if (launcherOpen) return launcherWidth
@@ -5506,7 +5537,7 @@ Item {
         Row {
           x: 0; y: 16; width: parent.width
           spacing: 14
-          leftPadding: (parent.width - (6 * 40 + 5 * 14)) / 2
+          leftPadding: (parent.width - (7 * 40 + 6 * 14)) / 2
           opacity: view.card2 ? 1 : 0
           visible: opacity > 0
           Behavior on opacity { NumberAnimation { duration: Style.duration(160) } }
@@ -5517,7 +5548,8 @@ Item {
               { g: "󰅌", n: "Clipboard history", section: "clipboard" },
               { g: "󰞅", n: "Emoji picker", c: ["omarchy", "menu", "emoji"] },
               { g: "󰊄", n: "Copy text from screen", c: ["omarchy", "capture", "text"] },
-              { g: "󰌾", n: "Lock screen", c: ["omarchy", "system", "lock"] }
+              { g: "󰌾", n: "Lock screen", c: ["omarchy", "system", "lock"] },
+              { g: "󰍔", n: "Peek desktop", peek: true }
             ]
             delegate: RoundChip {
               required property var modelData
@@ -5525,7 +5557,8 @@ Item {
               glyphSize: 18
               glyph: modelData.g
               tip: modelData.n
-              onHit: modelData.section ? root.toggleSettingsMenu(modelData.section) : root.launch(modelData.c)
+              onHit: modelData.peek ? root.togglePeekDesktop()
+                : (modelData.section ? root.toggleSettingsMenu(modelData.section) : root.launch(modelData.c))
             }
           }
         }

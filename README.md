@@ -271,6 +271,11 @@ for the next round. The timer's end time persists in Island's state file, so
 a restart resumes the countdown instead of losing it. New screenshots take over the pill with their
 thumbnail and file name instead of a plain peek; tapping it opens the image.
 
+Peek Desktop (the monitor chip on the system page, or `peekdesktop` over IPC)
+sweeps every window of the active workspace onto a scratch special workspace
+— pinned windows stay — so the desktop shows through; pressing it again puts
+every window back on the workspace it came from. Bind it to any free key.
+
 ## Launcher
 
 Super+Alt+Space turns the Island into a launcher. It searches these sources
