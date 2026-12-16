@@ -85,6 +85,19 @@ function previewText(entry) {
   return textOf(entry.text).replace(/\s+/g, " ").trim().slice(0, 160)
 }
 
+// The stable identity deletions and pins remember. It is derived from the
+// content itself, not the file index, because the plugin rewrites its
+// history file as new copies arrive and indexes shift under a saved one.
+function entryKey(entry) {
+  if (!entry) return ""
+  if (entry.type === "image") return "i:" + String(entry.path || "")
+  var body = String(entry.text || "")
+  var hash = 5381
+  for (var i = 0; i < body.length; i++)
+    hash = ((hash << 5) + hash + body.charCodeAt(i)) >>> 0
+  return "t:" + hash.toString(36) + ":" + body.length
+}
+
 function kindLabel(entry) {
   if (!entry) return ""
   return entry.type === "image" ? (entry.mime || "Image") : "Text"
@@ -96,6 +109,7 @@ if (typeof module !== "undefined") {
     parseHistory: parseHistory,
     filterEntries: filterEntries,
     previewText: previewText,
-    kindLabel: kindLabel
+    kindLabel: kindLabel,
+    entryKey: entryKey
   }
 }

@@ -43,6 +43,15 @@ test("filters by every query word, case-insensitively, in text and image metadat
   assert.deepEqual(Clipboard.filterEntries(rows, "absent", 0), [])
 })
 
+test("entry keys are stable by content and differ across entries", () => {
+  const a = Clipboard.normalizeEntry({ type: "text", text: "same copy" }, 0)
+  const b = Clipboard.normalizeEntry({ type: "text", text: "same copy" }, 7)
+  assert.equal(Clipboard.entryKey(a), Clipboard.entryKey(b))
+  assert.notEqual(Clipboard.entryKey(a), Clipboard.entryKey({ type: "text", text: "other copy" }))
+  assert.equal(Clipboard.entryKey({ type: "image", path: "/x/y.png" }), "i:/x/y.png")
+  assert.equal(Clipboard.entryKey(null), "")
+})
+
 test("previews collapse whitespace and name images by file", () => {
   assert.equal(Clipboard.previewText({ type: "text", text: "line one\n\n  line\ttwo " }), "line one line two")
   assert.equal(Clipboard.previewText({ type: "image", path: "/a/b/shot.png", mime: "image/png" }), "shot.png")

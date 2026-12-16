@@ -40,6 +40,9 @@
     "one": "%1 item",
     "other": "%1 items"
   },
+  "clipboard.pin": "Pin",
+  "clipboard.unpin": "Unpin",
+  "clipboard.delete": "Delete",
   "screenshot.title": "Screenshot",
   "timer.title": "Focus timer",
   "timer.start": "Start",

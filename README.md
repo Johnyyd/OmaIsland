@@ -252,7 +252,10 @@ plugin's archive (`clipboard-history.json`), searchable from the field at the
 top. Escape clears the search first, then closes; ↑/↓ and Enter work like in
 the notification list, and copies go through the plugin's own paste helpers
 (`omarchy-clipboard-paste-text` / `-file` with `--copy-only`), so images and
-the plugin's bookkeeping behave exactly as in its own panel.
+the plugin's bookkeeping behave exactly as in its own panel. Each row also
+carries a pin toggle (pinned entries stay on top, through searches) and a
+delete button; pins and deletions are remembered by entry content in
+Island's state file, leaving the plugin's archive untouched.
 
 The focus timer section (footer chip, or `menu timer`) sets 15, 25 or 50
 minutes and starts, pauses and resets from there; Space toggles start/pause

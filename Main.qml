@@ -566,19 +566,26 @@ Item {
       var parsedSeen = parsed && isFinite(Number(parsed.lastSeen)) ? Number(parsed.lastSeen) : -1
       root.notifLastSeen = Math.max(parsedSeen, root.notifLastSeen)
       if (root.notifLastSeen < 0) root.notifLastSeen = Date.now() / 1000
-      if (parsed && typeof parsed === "object")
+      if (parsed && typeof parsed === "object") {
         root.notifHiddenKeys = Array.isArray(parsed.hidden)
           ? parsed.hidden.map(String).filter(function(k) { return k !== "" }).slice(-1000) : []
+        if (Array.isArray(parsed.clipHidden))
+          root.clipHiddenKeys = parsed.clipHidden.map(String).filter(function(k) { return k !== "" }).slice(-1000)
+        if (Array.isArray(parsed.clipPinned))
+          root.clipPinnedKeys = parsed.clipPinned.map(String).filter(function(k) { return k !== "" }).slice(-1000)
+      }
     }
     onLoadFailed: root.notifLastSeen = Math.max(root.notifLastSeen, Date.now() / 1000)
   }
   readonly property int notifUnread: notifLastSeen < 0 ? 0
     : notificationEntries.filter(function(e) { return e.ts > notifLastSeen }).length
-  function saveNotifState() {
+  function saveIslandState() {
     if (notifLastSeen < 0) return
     var data = JSON.stringify({
       lastSeen: Math.round(notifLastSeen * 1000) / 1000,
-      hidden: notifHiddenKeys
+      hidden: notifHiddenKeys,
+      clipHidden: root.clipHiddenKeys,
+      clipPinned: root.clipPinnedKeys
     })
     if (data !== notifSeenFile.text()) notifSeenFile.setText(data)
   }
@@ -587,14 +594,14 @@ Item {
     if (notificationEntries.length > 0) target = Math.max(target, notificationEntries[0].ts)
     if (target !== notifLastSeen) {
       notifLastSeen = target
-      saveNotifState()
+      saveIslandState()
     }
   }
   function hideNotification(entry) {
     var id = NotificationModel.entryId(entry)
     if (id === "" || notifHiddenKeys.indexOf(id) >= 0) return
     notifHiddenKeys = notifHiddenKeys.concat([id]).slice(-1000)
-    saveNotifState()
+    saveIslandState()
     if (String(entry.key || "").indexOf("session-") === 0)
       memoryNotifications = memoryNotifications.filter(function(e) { return e.key !== entry.key })
   }
@@ -605,7 +612,7 @@ Item {
     notifHiddenKeys = notifHiddenKeys.concat(ids).slice(-1000)
     memoryNotifications = []
     notifNavIndex = -1
-    saveNotifState()
+    saveIslandState()
   }
   onNotificationEntriesChanged: if (settingsMenuOpen && settingsFocus === "notifications") markNotificationsRead()
   property var notificationHistoryEntries: []
@@ -3430,8 +3437,21 @@ Item {
   property var clipboardEntries: []
   property string clipQuery: ""
   property int clipNavIndex: -1
-  readonly property var clipFilteredEntries: ClipboardModel.filterEntries(
-    root.clipboardEntries, root.clipQuery, 100)
+  // Clipboard deletions and pins live here, keyed by entry content (see
+  // ClipboardModel.entryKey), so the plugin's own file stays untouched.
+  property var clipHiddenKeys: []
+  property var clipPinnedKeys: []
+  readonly property var clipFilteredEntries: {
+    var visible = root.clipboardEntries.filter(function(e) {
+      return root.clipHiddenKeys.indexOf(ClipboardModel.entryKey(e)) < 0
+    })
+    var filtered = ClipboardModel.filterEntries(visible, root.clipQuery, 0)
+    var pinned = []
+    var rest = []
+    for (var i = 0; i < filtered.length; i++)
+      (root.clipPinnedKeys.indexOf(ClipboardModel.entryKey(filtered[i])) >= 0 ? pinned : rest).push(filtered[i])
+    return pinned.concat(rest).slice(0, 100)
+  }
   FileView {
     id: clipHistoryFile
     path: root.homeDir + "/.local/state/omarchy/clipboard-history.json"
@@ -3462,6 +3482,25 @@ Item {
   function clipActivateCurrent() {
     var entry = clipNavCurrent()
     if (entry) copyClipboardEntry(entry)
+  }
+  function isClipPinned(entry) {
+    return clipPinnedKeys.indexOf(ClipboardModel.entryKey(entry)) >= 0
+  }
+  function toggleClipPin(entry) {
+    var key = ClipboardModel.entryKey(entry)
+    if (key === "") return
+    clipPinnedKeys = clipPinnedKeys.indexOf(key) >= 0
+      ? clipPinnedKeys.filter(function(k) { return k !== key })
+      : clipPinnedKeys.concat([key]).slice(-1000)
+    saveIslandState()
+  }
+  function hideClipboardEntry(entry) {
+    var key = ClipboardModel.entryKey(entry)
+    if (key === "") return
+    if (clipHiddenKeys.indexOf(key) < 0)
+      clipHiddenKeys = clipHiddenKeys.concat([key]).slice(-1000)
+    clipPinnedKeys = clipPinnedKeys.filter(function(k) { return k !== key })
+    saveIslandState()
   }
   function copyClipboardEntry(entry) {
     if (!entry) return
@@ -6485,7 +6524,7 @@ Item {
                       }
                     }
                     Column {
-                      x: 42; width: parent.width - 52
+                      x: 42; width: parent.width - 116
                       anchors.verticalCenter: parent.verticalCenter
                       spacing: 1
                       T {
@@ -6509,6 +6548,44 @@ Item {
                       cursorShape: Qt.PointingHandCursor
                       onEntered: root.clipNavIndex = index
                       onClicked: root.copyClipboardEntry(modelData)
+                    }
+                    Item {
+                      width: 24; height: parent.height
+                      anchors { right: parent.right; rightMargin: 28; verticalCenter: parent.verticalCenter }
+                      G {
+                        anchors.centerIn: parent
+                        text: "󰓅"
+                        color: root.isClipPinned(modelData) ? root.fg : root.dim
+                        font.pixelSize: 13
+                      }
+                      MouseArea {
+                        id: clipPinMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onEntered: root.showTip(root.isClipPinned(modelData) ? strings.t("clipboard.unpin") : strings.t("clipboard.pin"), parent)
+                        onExited: root.hideTip(parent)
+                        onClicked: root.toggleClipPin(modelData)
+                      }
+                    }
+                    Item {
+                      width: 24; height: parent.height
+                      anchors { right: parent.right; rightMargin: 4; verticalCenter: parent.verticalCenter }
+                      G {
+                        anchors.centerIn: parent
+                        text: "󰅖"
+                        color: clipDelMouse.containsMouse ? root.urgent : root.dim
+                        font.pixelSize: 13
+                      }
+                      MouseArea {
+                        id: clipDelMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onEntered: root.showTip(strings.t("clipboard.delete"), parent)
+                        onExited: root.hideTip(parent)
+                        onClicked: root.hideClipboardEntry(modelData)
+                      }
                     }
                   }
                 }
