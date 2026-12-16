@@ -191,7 +191,8 @@ stock panel chips, headed by a "Plugins" caption on the same row (like the
 display name in the tooltip. Under the Output slider, the available PipeWire
 output devices are listed with the current default checked and its volume;
 clicking one switches the default output — speakers, headphones, Bluetooth —
-without opening the audio panel. The lone power chip in the row above carries a
+without opening the audio panel. The Microphone slider carries the matching
+input-device picker. The lone power chip in the row above carries a
 "Battery" label with the current charge percentage. The
 Island reads the running shell's effective bar layout, so adding, moving or
 removing a widget on the bar adds, moves or removes its chip.
