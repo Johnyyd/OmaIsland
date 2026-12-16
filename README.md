@@ -46,9 +46,11 @@ a fresh screenshot, media and a hovering cursor.
   in and a light sweeps across it, with the current percentage and time to full.
   Unplugging gets a quieter "On battery" flash.
 - Live lyrics: a fourth card synced to the track and on by default, looked up on LRCLIB.
-- System tray apps get a row of icons on the controls card: left-click for the
-  app's primary action, middle-click for its secondary action, and right-click
-  for the app's own menu inside the Island.
+- Running apps get a row of icons on the controls card, alongside tray-only
+  apps: left-click focuses the app's window (or runs a tray item's primary
+  action), middle-click closes its most recent window (or runs a tray item's
+  secondary action), and right-click lists the app's windows, each with a
+  close button, or opens its own tray menu.
 - The controls card also mirrors the bar's widgets. Third-party plugins that
   live on the bar get a chip that opens the same panel or popup the bar widget
   opens, so replacing the bar does not strand them; the stock weather,
@@ -56,10 +58,11 @@ a fresh screenshot, media and a hovering cursor.
   AI usage are also drawn natively inside the Island, so their chips and footer
   buttons open in-island menus instead of another window.
 - A full launcher in the pill: Super+Space turns the Island into a search
-  field for applications, Omarchy commands, files and folders, and the web.
-  Results are keyboard-navigable (arrows, Tab, Enter, Escape) and launch apps,
-  open paths in the default app, or open addresses and searches in the default
-  browser.
+  field for applications, open windows, Omarchy commands, files and folders,
+  and the web. Results are keyboard-navigable (arrows, Tab, Enter, Escape) and
+  launch apps, focus windows, open paths in the default app, or open addresses
+  and searches in the default browser. A `w ` prefix searches windows only,
+  most recently focused first.
 - Two-finger horizontal swipes and horizontal wheel scroll turn pages.
 - The pill no longer tucks away while you are using it: panels opened from
   the controls card hold it down, the hover zone extends past the bottom
@@ -130,16 +133,25 @@ o.bind("SUPER + SHIFT + T", "World clock", "omarchy-shell io.github.tringuyen.is
 o.bind("SUPER + SHIFT + A", "AI usage", "omarchy-shell io.github.tringuyen.island menu agents")
 ```
 
-## System tray
+## Running apps and the system tray
 
 The controls card's Apps row shows every open window, grouped by app, alongside
 any tray-only StatusNotifierItems the bar's tray widget reads. Left-click a
-running app to focus its window, or a tray-only app to run its primary action;
-right-click opens the app's own tray menu inside the Island when it publishes
-one. Apps that publish no D-Bus menu, such as Windows apps under Wine, draw
-their own context menu at the pointer instead. Hovering an icon names the app.
-More than a dozen apps collapse into a "+N" chip; the bar's tray drawer remains
-the place to pin or hide tray items.
+running app to focus its most recent window, or a tray-only app to run its
+primary action. Right-click a running app for a list of its windows: click a
+row to focus it, or its trailing close button to end that window. When the app
+also publishes a tray menu, the list ends with "App menu". Middle-click closes
+the app's most recent window, or runs a tray item's secondary action. Apps that
+publish no D-Bus menu, such as Windows apps under Wine, draw their own context
+menu at the pointer instead. Hovering an icon names the app, and a
+single-window app also shows that window's title. More than a dozen apps
+collapse into a "+N" chip; the bar's tray drawer remains the place to pin or
+hide tray items.
+
+The launcher searches open windows too: type any part of a window title, or
+prefix the query with `w ` to see nothing but windows, most recently focused
+first. Both paths bring a window back from the minimized workspace before
+focusing it.
 
 ![A tray app's own menu opened inside the Island](preview-tray.png)
 
@@ -191,6 +203,10 @@ together:
 - **Apps** from the same desktop entries the Omarchy launcher and dock use,
   ranked by name prefix, acronym and keywords. Enter launches the highlighted
   app through `uwsm-app`; terminal apps use `omarchy-launch-tui`.
+- **Open windows** from Hyprland's client list, one result per window, ranked by
+  title match and then by how recently the window was focused. Enter focuses
+  the window, moving it back from the minimized workspace first. Prefix the
+  query with `w ` to search nothing but windows.
 - **Omarchy commands** from `omarchy commands --json`, so the command list
   follows the installed Omarchy version instead of a hard-coded list. Search a
   command name or its description and press Enter to run that Omarchy route.

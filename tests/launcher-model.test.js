@@ -205,3 +205,51 @@ test("search.sh hides dotfiles by default and searches inside an entered path", 
     fs.rmSync(root, { recursive: true, force: true })
   }
 })
+
+function windowRow(title, appLabel, focusOrder, extra) {
+  return Object.assign({ title, appLabel, appId: appLabel.toLowerCase(), focusOrder, minimized: false }, extra || {})
+}
+
+test("ranks a window title above its app and keeps the most recent on a tie", () => {
+  const windows = [
+    windowRow("YouTube - Chromium", "Chromium", 2),
+    windowRow("Chromium settings", "Chromium", 1),
+    windowRow("Orca", "Orca", 0)
+  ]
+  assert.deepEqual(Launcher.rankWindows(windows, "chromium", 5).map(w => w.title),
+    ["Chromium settings", "YouTube - Chromium"])
+  assert.deepEqual(Launcher.rankWindows(windows, "you", 5).map(w => w.title),
+    ["YouTube - Chromium"])
+})
+
+test("matches every word against the title or app and skips misses", () => {
+  const windows = [
+    windowRow("Pull request #42 - GitHub Desktop", "GitHub Desktop", 0),
+    windowRow("~/code - Ghostty", "Ghostty", 1)
+  ]
+  assert.deepEqual(Launcher.rankWindows(windows, "github pull", 5).map(w => w.title),
+    ["Pull request #42 - GitHub Desktop"])
+  assert.deepEqual(Launcher.rankWindows(windows, "ghostty code", 5).map(w => w.title),
+    ["~/code - Ghostty"])
+  assert.deepEqual(Launcher.rankWindows(windows, "spotify", 5), [])
+})
+
+test("an empty window query lists the most recently focused windows first", () => {
+  const windows = [
+    windowRow("Older", "App", 3),
+    windowRow("Newest", "App", 0),
+    windowRow("Middle", "App", 1)
+  ]
+  assert.deepEqual(Launcher.rankWindows(windows, "", 2).map(w => w.title), ["Newest", "Middle"])
+  assert.deepEqual(Launcher.rankWindows(windows, "", 10).map(w => w.title), ["Newest", "Middle", "Older"])
+})
+
+test("accepts a QML sequence of windows", () => {
+  const sequence = {
+    0: windowRow("Notes", "Notes", 0),
+    1: windowRow("Terminal", "Ghostty", 1),
+    length: 2
+  }
+  assert.equal(Array.isArray(sequence), false)
+  assert.deepEqual(Launcher.rankWindows(sequence, "term", 5).map(w => w.title), ["Terminal"])
+})

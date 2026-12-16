@@ -441,6 +441,19 @@ Item {
     takeTimer.stop()
     if (keepToast) { keepToast = false; toastKill.restart() }
   }
+  // The launcher holds exclusive keyboard focus, so a window picked from it is
+  // focused after the layer surface lets go; otherwise the compositor restores
+  // the window that was focused before the launcher opened.
+  property var pendingWindowFocus: null
+  Timer {
+    id: windowFocusTimer
+    interval: 160
+    onTriggered: {
+      var win = root.pendingWindowFocus
+      root.pendingWindowFocus = null
+      root.focusWindow(win)
+    }
+  }
   Timer { id: takeTimer; onTriggered: root.endTakeover() }
   Timer { id: peekTimer; interval: 3000; onTriggered: root.peek = false }
   Timer {
@@ -1165,7 +1178,8 @@ Item {
         pillH: Math.round(pill.height),
         controls: root.panelControls.map(function(c) { return c.id }),
         widgets: root.barWidgets.map(function(w) { return w.id }),
-        apps: root.appRowItems.map(function(a) { return a.label }) })
+        apps: root.appRowItems.map(function(a) { return a.label }),
+        openWindows: root.launcherWindowItems.length })
     }
   }
 
@@ -1196,6 +1210,24 @@ Item {
     var query = root.launcherQuery.trim()
     if (root.launcherMenuView) return root.embeddedMenuResults(query)
     var out = []
+    // "w " narrows the search to open windows; ordinary queries also offer
+    // matching windows after the app rows. The prefix is read before trimming,
+    // since its trailing space is what marks it.
+    var rawProbe = String(root.launcherQuery || "").replace(/^\s+/, "")
+    var windowOnly = rawProbe.toLowerCase().indexOf("w ") === 0
+    if (windowOnly) {
+      var windowQuery = rawProbe.slice(2).trim()
+      var windowMatches = LauncherModel.rankWindows(root.launcherWindowItems, windowQuery, 12)
+      for (var w = 0; w < windowMatches.length; w++) {
+        var match = windowMatches[w]
+        out.push({
+          key: match.key, kind: "window", title: match.title,
+          subtitle: match.label + (match.minimized ? " · minimized" : ""),
+          icon: match.icon, glyph: "󰖲", window: match
+        })
+      }
+      return out
+    }
     var apps = DesktopEntries.applications ? DesktopEntries.applications.values : []
     var appLibrary = root.shell ? root.shell.appLibrary : null
     var matches = LauncherModel.rankApps(apps, query, query === "" ? 10 : 6,
@@ -1233,6 +1265,18 @@ Item {
         glyph: "󰍜",
         menuId: "root"
       })
+    }
+
+    if (query.length >= 2 && !LauncherModel.isUrl(query)) {
+      var openWindows = LauncherModel.rankWindows(root.launcherWindowItems, query, 4)
+      for (var ow = 0; ow < openWindows.length; ow++) {
+        var openWin = openWindows[ow]
+        out.push({
+          key: openWin.key, kind: "window", title: openWin.title,
+          subtitle: openWin.label + (openWin.minimized ? " · minimized" : ""),
+          icon: openWin.icon, glyph: "󰖲", window: openWin
+        })
+      }
     }
 
     var menuItems = root.rankLauncherMenuMatches(query, 8)
@@ -1793,6 +1837,14 @@ Item {
     if (result.kind === "app") {
       root.closeLauncher()
       root.launchDesktopEntry(result.entry)
+      return
+    }
+    if (result.kind === "window") {
+      // The launcher holds exclusive keyboard focus; focus the window once
+      // the layer surface has let go, or the compositor restores the old one.
+      root.pendingWindowFocus = result.window
+      root.closeLauncher()
+      windowFocusTimer.restart()
       return
     }
     if (result.kind === "file" || result.kind === "folder") {
@@ -2592,17 +2644,47 @@ Item {
     }
     return out
   }
-  function activateRunningApp(app) {
-    if (!app || !app.windows || app.windows.length === 0) return
-    var win = app.windows[0]
-    for (var i = 1; i < app.windows.length; i++)
-      if (app.windows[i].focusOrder < win.focusOrder) win = app.windows[i]
-    var address = String(win.address || "").trim()
-    if (!address) return
+  // Flattened open windows for the launcher's window search. One item per
+  // window, so two Chromium windows are two rows with their own titles.
+  readonly property var launcherWindowItems: {
+    var groups = runningApps
+    var out = []
+    for (var g = 0; g < groups.length; g++) {
+      var group = groups[g]
+      for (var w = 0; w < group.windows.length; w++) {
+        var win = group.windows[w]
+        var title = String(win.title || "").trim()
+        out.push({
+          key: "window:" + String(win.address || ""),
+          kind: "window",
+          title: title !== "" ? title : group.label,
+          subtitle: group.label + (win.minimized ? " · minimized" : ""),
+          label: group.label,
+          appLabel: group.label,
+          appId: group.appId,
+          icon: group.icon,
+          glyph: "󰖲",
+          address: win.address,
+          minimized: !!win.minimized,
+          focusOrder: win.focusOrder
+        })
+      }
+    }
+    return out
+  }
+  function windowAddress(win) {
+    var address = String((win && win.address) || "").trim()
+    if (!address) return ""
     if (address.indexOf("0x") !== 0) address = "0x" + address
-    if (!/^0x[0-9a-f]+$/i.test(address)) return
+    return /^0x[0-9a-f]+$/i.test(address) ? address : ""
+  }
+  // Bring a window to the focused workspace and raise it. Minimized windows
+  // wait on the special:minimized workspace, so they move back first.
+  function focusWindow(win) {
+    var address = windowAddress(win)
+    if (!address) return
     var target = 'window = "address:' + address + '"'
-    if (win.minimized) {
+    if (win && win.minimized) {
       var monitor = Hyprland.focusedMonitor
       var ws = monitor && monitor.activeWorkspace ? monitor.activeWorkspace.id : -1
       if (ws >= 1)
@@ -2610,6 +2692,34 @@ Item {
     }
     Hyprland.dispatch('hl.dsp.focus({ ' + target + ' })')
     Hyprland.dispatch('hl.dsp.window.alter_zorder({ mode = "top", ' + target + ' })')
+  }
+  function closeWindow(win) {
+    var address = windowAddress(win)
+    if (!address) return
+    Hyprland.dispatch('hl.dsp.window.close({ window = "address:' + address + '" })')
+  }
+  function mostRecentWindow(app) {
+    if (!app || !app.windows || app.windows.length === 0) return null
+    var win = app.windows[0]
+    for (var i = 1; i < app.windows.length; i++)
+      if (Number(app.windows[i].focusOrder) < Number(win.focusOrder)) win = app.windows[i]
+    return win
+  }
+  function activateRunningApp(app) {
+    focusWindow(mostRecentWindow(app))
+  }
+  function closeRunningApp(app) {
+    closeWindow(mostRecentWindow(app))
+  }
+  function appRowTip(item) {
+    if (!item) return ""
+    var label = String(item.label || "")
+    if (item.kind !== "app") return label
+    var wins = item.windows || []
+    if (wins.length === 0) return label
+    if (wins.length > 1) return label + " · " + wins.length + " windows"
+    var title = String(wins[0].title || "").trim()
+    return title !== "" && title !== label ? label + " — " + title : label
   }
   readonly property bool trayRowVisible: appRowItems.length > 0
   readonly property var trayVisibleItems: appRowItems.length > 12 ? appRowItems.slice(0, 11) : appRowItems
@@ -2626,7 +2736,10 @@ Item {
   }
   property var trayMenuOwner: null
   property var trayMenuStack: []
-  readonly property bool trayMenuOpen: trayMenuOwner !== null
+  // A running app's window list reuses the tray menu card. The two are
+  // mutually exclusive: opening one closes the other.
+  property var windowMenuApp: null
+  readonly property bool trayMenuOpen: trayMenuOwner !== null || windowMenuApp !== null
   readonly property int trayMenuDepth: trayMenuStack.length
   readonly property var trayMenuEntries: {
     var model = trayMenuDepth > 0 ? trayMenuStack[trayMenuDepth - 1].opener.children
@@ -2634,12 +2747,56 @@ Item {
     return model && model.values ? model.values : []
   }
   readonly property string trayMenuTitle: {
+    if (windowMenuApp) return String(windowMenuApp.label || "")
     if (trayMenuDepth > 0) return String(trayMenuStack[trayMenuDepth - 1].title || "")
     if (!trayMenuOwner) return ""
     var title = String(trayMenuOwner.title || "").trim()
     return title !== "" ? title : trayLabel(trayMenuOwner)
   }
+  // The menu holds a snapshot; follow the live group so a window that closes
+  // from its row leaves the list instead of lingering.
+  readonly property var windowMenuLiveApp: {
+    if (!windowMenuApp) return null
+    var key = String(windowMenuApp.key || "")
+    var items = appRowItems
+    for (var i = 0; i < items.length; i++) {
+      var item = items[i]
+      if (item.kind === "app" && String(item.key || "") === key) return item
+    }
+    return null
+  }
+  onRunningAppsChanged: if (windowMenuApp && !windowMenuLiveApp) closeTrayMenu()
+  function windowMenuRows() {
+    var app = windowMenuLiveApp || windowMenuApp
+    var wins = app && app.windows ? app.windows : []
+    var out = []
+    for (var i = 0; i < wins.length; i++) {
+      var win = wins[i]
+      var title = String(win.title || "").trim()
+      out.push({
+        isSeparator: false, enabled: true, hasChildren: false,
+        buttonType: QsMenuButtonType.None, checkState: Qt.Unchecked,
+        text: title !== "" ? title : String(app.label || "Window"),
+        icon: "", glyph: "󰖲", window: win
+      })
+    }
+    var tray = app ? app.trayItem : null
+    if (tray && tray.hasMenu) {
+      out.push({
+        isSeparator: true, enabled: false, hasChildren: false,
+        buttonType: QsMenuButtonType.None, checkState: Qt.Unchecked,
+        text: "", icon: "", glyph: ""
+      })
+      out.push({
+        isSeparator: false, enabled: true, hasChildren: true,
+        buttonType: QsMenuButtonType.None, checkState: Qt.Unchecked,
+        text: "App menu", icon: "", glyph: "󰍜", trayOwner: tray
+      })
+    }
+    return out
+  }
   function trayMenuRows() {
+    if (windowMenuApp) return windowMenuRows()
     var entries = trayMenuEntries
     var out = []
     var ownerTitle = String(trayMenuOwner ? (trayMenuOwner.title || "") : "").toLowerCase()
@@ -2668,7 +2825,22 @@ Item {
     if (!item.menu) return
     if (settingsMenuOpen) closeSettingsMenu()
     resetTrayMenu()
+    windowMenuApp = null
     trayMenuOwner = item
+    leaveTimer.stop()
+    endTakeover()
+    peek = false
+    peekTimer.stop()
+    Qt.callLater(function() { if (keyCatcher) keyCatcher.forceActiveFocus() })
+  }
+  // A running app's windows, listed in the same card as a tray menu. Clicking
+  // a row focuses that window; the trailing close button ends it.
+  function openWindowMenu(app) {
+    if (!app || !app.windows || app.windows.length === 0) return
+    if (settingsMenuOpen) closeSettingsMenu()
+    resetTrayMenu()
+    trayMenuOwner = null
+    windowMenuApp = app
     leaveTimer.stop()
     endTakeover()
     peek = false
@@ -2678,6 +2850,7 @@ Item {
   function closeTrayMenu() {
     resetTrayMenu()
     trayMenuOwner = null
+    windowMenuApp = null
   }
   function enterTraySubmenu(entry, title) {
     if (!entry) return
@@ -2705,6 +2878,12 @@ Item {
   }
   function triggerTrayEntry(entry) {
     if (!entry || entry.isSeparator || !entry.enabled) return
+    if (entry.window) {
+      focusWindow(entry.window)
+      closeTrayMenu()
+      return
+    }
+    if (entry.trayOwner) { openTrayMenu(entry.trayOwner); return }
     if (entry.hasChildren) { enterTraySubmenu(entry, entry.text); return }
     entry.triggered()
     closeTrayMenu()
@@ -4183,18 +4362,20 @@ Item {
                     acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
-                    onEntered: root.showTip(modelData.label, parent)
+                    onEntered: root.showTip(root.appRowTip(modelData), parent)
                     onExited: root.hideTip(parent)
                     onPressed: function(mouse) {
-                      if (mouse.button === Qt.RightButton && modelData.trayItem) {
-                        root.openTrayMenu(modelData.trayItem)
-                        mouse.accepted = true
-                      }
+                      if (mouse.button !== Qt.RightButton) return
+                      if (modelData.kind === "app") root.openWindowMenu(modelData)
+                      else if (modelData.trayItem) root.openTrayMenu(modelData.trayItem)
+                      else return
+                      mouse.accepted = true
                     }
                     onClicked: function(mouse) {
                       if (mouse.button === Qt.RightButton) { mouse.accepted = true; return }
                       if (modelData.kind === "app") {
                         if (mouse.button === Qt.LeftButton) root.activateRunningApp(modelData)
+                        else if (mouse.button === Qt.MiddleButton) root.closeRunningApp(modelData)
                       } else {
                         root.pressTrayItem(modelData.trayItem, mouse.button)
                       }
@@ -5190,6 +5371,15 @@ Item {
                     text: modelData.checkState === Qt.Checked ? "󰄬" : ""
                     font.pixelSize: 11
                   }
+                  G {
+                    id: trayRowGlyph
+                    visible: !modelData.isSeparator && String(modelData.glyph || "") !== ""
+                    width: 18
+                    anchors { left: parent.left; leftMargin: 8; verticalCenter: parent.verticalCenter }
+                    horizontalAlignment: Text.AlignHCenter
+                    text: String(modelData.glyph || "")
+                    color: root.dim; font.pixelSize: 11
+                  }
                   Image {
                     id: trayEntryIcon
                     visible: !modelData.isSeparator && String(modelData.icon || "") !== ""
@@ -5205,8 +5395,10 @@ Item {
                     anchors {
                       left: parent.left
                       leftMargin: trayEntryIcon.visible ? 46
-                        : (modelData.buttonType !== QsMenuButtonType.None ? 26 : 12)
-                      right: traySubmenuGlyph.left; rightMargin: 8
+                        : (modelData.buttonType !== QsMenuButtonType.None ? 26
+                        : (trayRowGlyph.visible ? 30 : 12))
+                      right: trayRowClose.visible ? trayRowClose.left : traySubmenuGlyph.left
+                      rightMargin: 8
                       verticalCenter: parent.verticalCenter
                     }
                     text: modelData.text
@@ -5227,6 +5419,29 @@ Item {
                     enabled: !modelData.isSeparator && modelData.enabled
                     cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
                     onClicked: root.triggerTrayEntry(modelData)
+                  }
+                  // Window rows carry a close button so a list of same-app
+                  // windows can end one without leaving the card.
+                  Item {
+                    id: trayRowClose
+                    visible: !modelData.isSeparator && !!modelData.window
+                    width: 24; height: parent.height
+                    anchors { right: parent.right; rightMargin: 2; verticalCenter: parent.verticalCenter }
+                    G {
+                      anchors.centerIn: parent
+                      text: "󰅖"
+                      color: trayRowCloseMouse.containsMouse ? root.urgent : root.dim
+                      font.pixelSize: 12
+                    }
+                    MouseArea {
+                      id: trayRowCloseMouse
+                      anchors.fill: parent
+                      hoverEnabled: true
+                      cursorShape: Qt.PointingHandCursor
+                      onEntered: root.showTip("Close window", parent)
+                      onExited: root.hideTip(parent)
+                      onClicked: root.closeWindow(modelData.window)
+                    }
                   }
                 }
               }
@@ -5561,8 +5776,13 @@ Item {
                   visible: String(source || "").length > 0 && status !== Image.Error
                   source: {
                     var row = launcherRow.modelData
-                    var iconName = row.appIcon || (row.kind === "app" ? row.icon : "")
+                    var iconName = row.appIcon || (row.kind === "app" || row.kind === "window" ? row.icon : "")
                     if (!iconName) return ""
+                    // Window rows carry an already resolved image or file URL;
+                    // iconPath() only takes bare names.
+                    var resolved = String(iconName)
+                    if (resolved.indexOf("image://") === 0 || resolved.indexOf("file://") === 0)
+                      return resolved
                     var appLibrary = root.shell ? root.shell.appLibrary : null
                     if (appLibrary && typeof appLibrary.iconSource === "function")
                       return appLibrary.iconSource(iconName)
@@ -5615,6 +5835,7 @@ Item {
                 anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }
                 visible: !root.launcherMenuView
                 text: launcherRow.modelData.kind === "app" ? strings.t("launcher.application")
+                  : launcherRow.modelData.kind === "window" ? strings.t("launcher.window")
                   : launcherRow.modelData.kind === "command" ? strings.t("launcher.omarchy")
                   : (launcherRow.modelData.kind === "menu-entry" || launcherRow.modelData.kind === "menu-row"
                     || launcherRow.modelData.kind === "menu-app" || launcherRow.modelData.kind === "menu-root"

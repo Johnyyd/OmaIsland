@@ -163,6 +163,58 @@ function rankCommands(values, query, limit) {
   return out
 }
 
+// Open windows are flattened from the runningApps groups as
+// { title, appLabel, appId, minimized, focusOrder }. A query matches the
+// window title first, then its app, and focusOrder breaks ties so the most
+// recently used window wins (Hyprland counts down from zero).
+function windowSearchText(item) {
+  if (!item) return ""
+  return normalize([item.title, item.appLabel, item.appId].join(" "))
+}
+
+function windowScore(item, query) {
+  var q = normalize(query).trim()
+  var title = normalize(item && item.title)
+  var app = normalize(item && item.appLabel)
+  var haystack = windowSearchText(item)
+  if (!q) return 1
+  var terms = q.split(/\s+/)
+  for (var i = 0; i < terms.length; i++)
+    if (terms[i] && haystack.indexOf(terms[i]) < 0) return -1
+  if (title === q) return 10000
+  if (title.indexOf(q) === 0) return 9000 - title.length
+  if (title.indexOf(q) > 0) return 8000 - title.indexOf(q) * 10 - title.length
+  if (app === q) return 7600 - app.length
+  if (app.indexOf(q) === 0) return 7400 - app.length
+  if (app.indexOf(q) > 0) return 7000 - app.length
+  return 6000 - haystack.indexOf(q)
+}
+
+function rankWindows(values, query, limit) {
+  var list = values && typeof values.length === "number" ? values : []
+  var rows = []
+  for (var i = 0; i < list.length; i++) {
+    var item = list[i]
+    if (!item) continue
+    var score = windowScore(item, query)
+    if (score < 0) continue
+    rows.push({ item: item, score: score, focus: Number(item.focusOrder) })
+  }
+  rows.sort(function(a, b) {
+    if (a.score !== b.score) return b.score - a.score
+    var af = isNaN(a.focus) ? 9999 : a.focus
+    var bf = isNaN(b.focus) ? 9999 : b.focus
+    if (af !== bf) return af - bf
+    var at = normalize(a.item.title)
+    var bt = normalize(b.item.title)
+    return at < bt ? -1 : at > bt ? 1 : 0
+  })
+  var max = Math.max(0, Number(limit) || 0)
+  var out = []
+  for (var j = 0; j < rows.length && j < max; j++) out.push(rows[j].item)
+  return out
+}
+
 // Omarchy's menu is published as JSONC. Keep its hierarchy live rather than
 // duplicating a version-specific list of menu actions in the Island launcher.
 // True for explicit schemes, localhost, www.* and ordinary domains whose TLD
@@ -249,6 +301,7 @@ if (typeof module !== "undefined") {
     commandArgv: commandArgv,
     rankApps: rankApps,
     rankCommands: rankCommands,
+    rankWindows: rankWindows,
     isUrl: isUrl,
     normalizeUrl: normalizeUrl,
     searchUrl: searchUrl,
