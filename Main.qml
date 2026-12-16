@@ -4302,7 +4302,7 @@ Item {
       return Math.max(132, Math.min(maxCardH, 62 + content + 4))
     }
     if (takeover === "notif" || takeover === "screenshot") return 64
-    if (takeover === "lyrics") return 56
+    if (takeover === "lyrics") return Math.max(56, lyricOverlayLines.implicitHeight + 20)
     if (takeover === "timer") return 52
     if (takeover === "volume" || takeover === "brightness") return 48
     if (takeover === "charging" || takeover === "unplugged") return 58
@@ -4919,7 +4919,10 @@ Item {
         //      Tapping the pill turns it off (the lyrics-page chip too).
         Column {
           anchors.centerIn: parent
-          width: parent.width - 36
+          // Wrapping needs the final pill width up front: keyed off the
+          // animating width, the height target would balloon while the pill
+          // grows from its compact size and then shrink again.
+          width: root.targetW - 36
           visible: root.takeover === "lyrics"
           TapHandler { onTapped: root.setLyricsOverlay(false) }
           Column {
@@ -4929,19 +4932,19 @@ Item {
             T {
               width: parent.width
               horizontalAlignment: Text.AlignHCenter
+              wrapMode: Text.WrapAtWordBoundaryOrAnywhere
               text: root.lyrics && root.lyricIndex >= 0 && root.lyricIndex < root.lyrics.lines.length
                 ? root.lyrics.lines[root.lyricIndex].text : ""
               color: root.fg; font.pixelSize: 15; font.bold: true
-              elide: Text.ElideRight
             }
             T {
               width: parent.width
               horizontalAlignment: Text.AlignHCenter
+              wrapMode: Text.WrapAtWordBoundaryOrAnywhere
               text: root.lyrics && root.lyricIndex >= 0 && root.lyricIndex + 1 < root.lyrics.lines.length
                 ? root.lyrics.lines[root.lyricIndex + 1].text : ""
               color: root.dim
               font.pixelSize: 12
-              elide: Text.ElideRight
             }
           }
           SequentialAnimation {
