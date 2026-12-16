@@ -249,9 +249,31 @@ Item {
   readonly property bool hasSyncedLines: !!lyrics && lyrics.lines.length > 0
   readonly property bool hasPlainLines: !!lyrics && lyrics.plain !== ""
   readonly property int lyricIndex: hasSyncedLines ? Lyrics.activeLine(lyrics.lines, pos + 0.25) : -1
+  // The two-line lyrics overlay, inside the pill itself. It behaves like
+  // any transient takeover (volume or a notification can interrupt it and
+  // it comes back afterwards) except it stays until toggled off.
+  function lyricsOverlayShouldShow() {
+    return lyricsOverlayOn && hasSyncedLines && lyricIndex >= 0
+  }
+  function applyLyricsTakeover() {
+    if (takeover === "lyrics" && !lyricsOverlayShouldShow()) takeover = ""
+    else if (takeover === "" && lyricsOverlayShouldShow()) takeover = "lyrics"
+  }
+  function setLyricsOverlay(on) {
+    lyricsOverlayOn = on
+    saveIslandState()
+    applyLyricsTakeover()
+  }
+  onLyricsOverlayOnChanged: applyLyricsTakeover()
+  onHasSyncedLinesChanged: applyLyricsTakeover()
+  onLyricIndexChanged: {
+    applyLyricsTakeover()
+    if (takeover === "lyrics") lyricOverlayFade.restart()
+  }
   onLyricsEnabledChanged: {
     if (page > pageCount - 1) page = 0
     if (lyricsEnabled) lyricsDebounce.restart()
+    applyLyricsTakeover()
   }
   function fetchLyrics() {
     if (!lyricsEnabled || !hasMedia || !player) return
@@ -444,6 +466,7 @@ Item {
     takeover = ""
     takeTimer.stop()
     if (keepToast) { keepToast = false; toastKill.restart() }
+    applyLyricsTakeover()
   }
   // The launcher holds exclusive keyboard focus, so a window picked from it is
   // focused after the layer surface lets go; otherwise the compositor restores
@@ -1423,8 +1446,7 @@ Item {
     }
     function lyrics(): string { return root.openLyricsPage() }
     function lyricsoverlay(): string {
-      root.lyricsOverlayOn = !root.lyricsOverlayOn
-      root.saveIslandState()
+      root.setLyricsOverlay(!root.lyricsOverlayOn)
       return root.lyricsOverlayOn ? "on" : "off"
     }
     function launcher(): string {
@@ -4000,11 +4022,16 @@ Item {
     }
   }
   onPageChanged: { tipItem = null; tipText = "" }
-  onTakeoverChanged: { tipItem = null; tipText = "" }
+  onTakeoverChanged: {
+    tipItem = null
+    tipText = ""
+    applyLyricsTakeover()
+  }
 
   // ---- Ambient glow: what the island is currently telling you, in a colour.
   readonly property color glowColor: {
-    if (takeover === "notif" || takeover === "screenshot" || takeover === "timer") return accent
+    if (takeover === "notif" || takeover === "screenshot" || takeover === "timer"
+        || takeover === "lyrics") return accent
     if (takeover === "caps") return accent
     if (takeover === "charging") return green
     if (takeover === "unplugged") return orange
@@ -4242,7 +4269,7 @@ Item {
     if (menuSwitching) return compactW
     if (launcherOpen) return launcherWidth
     if (trayMenuOpen) return maxCardW
-    if (takeover === "notif" || takeover === "screenshot") return 380
+    if (takeover === "notif" || takeover === "screenshot" || takeover === "lyrics") return 380
     if (takeover === "timer") return 300
     if (takeover === "volume" || takeover === "brightness") return 260
     if (takeover === "charging" || takeover === "unplugged") return 284
@@ -4262,6 +4289,7 @@ Item {
       return Math.max(132, Math.min(maxCardH, 62 + content + 4))
     }
     if (takeover === "notif" || takeover === "screenshot") return 64
+    if (takeover === "lyrics") return 56
     if (takeover === "timer") return 52
     if (takeover === "volume" || takeover === "brightness") return 48
     if (takeover === "charging" || takeover === "unplugged") return 58
@@ -4456,59 +4484,6 @@ Item {
       onHit: menuRow.menu()
     }
   }
-  // Desktop lyrics overlay: just the line being sung and the next one,
-  // as a click-through subtitle strip along the bottom of the screen.
-  PanelWindow {
-    id: lyricsWin
-    screen: Quickshell.screens.length > 0 ? Quickshell.screens[0] : null
-    anchors { bottom: true; left: true; right: true }
-    margins { bottom: 44; left: 160; right: 160 }
-    implicitHeight: 84
-    color: "transparent"
-    exclusionMode: ExclusionMode.Ignore
-    WlrLayershell.layer: WlrLayer.Top
-    WlrLayershell.namespace: "maestro-island-lyrics"
-    WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
-    mask: Region {}
-    visible: root.lyricsOverlayOn && root.hasSyncedLines && root.lyricIndex >= 0
-
-    Column {
-      id: overlayLines
-      anchors.centerIn: parent
-      width: parent.width
-      spacing: 2
-      T {
-        width: parent.width
-        horizontalAlignment: Text.AlignHCenter
-        text: root.lyrics && root.lyricIndex >= 0 && root.lyricIndex < root.lyrics.lines.length
-          ? root.lyrics.lines[root.lyricIndex].text : ""
-        color: root.fg
-        font.pixelSize: 21; font.bold: true
-        elide: Text.ElideRight
-        style: Text.Outline; styleColor: Qt.rgba(0, 0, 0, 0.7)
-      }
-      T {
-        width: parent.width
-        horizontalAlignment: Text.AlignHCenter
-        text: root.lyrics && root.lyricIndex >= 0 && root.lyricIndex + 1 < root.lyrics.lines.length
-          ? root.lyrics.lines[root.lyricIndex + 1].text : ""
-        color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.55)
-        font.pixelSize: 15
-        elide: Text.ElideRight
-        style: Text.Outline; styleColor: Qt.rgba(0, 0, 0, 0.7)
-      }
-    }
-    SequentialAnimation {
-      id: overlayFade
-      NumberAnimation { target: overlayLines; property: "opacity"; to: 0.25; duration: 90 }
-      NumberAnimation { target: overlayLines; property: "opacity"; to: 1; duration: 160 }
-    }
-  }
-  Connections {
-    target: root
-    function onLyricIndexChanged() { if (root.lyricsOverlayOn) overlayFade.restart() }
-  }
-
   PanelWindow {
     id: win
     screen: Quickshell.screens.length > 0 ? Quickshell.screens[0] : null
@@ -4535,6 +4510,7 @@ Item {
             if (root.trayMenuDepth > 0) root.leaveTraySubmenu()
             else root.closeTrayMenu()
           } else if (root.settingsContextOpen) root.closeSettingsContext()
+          else if (root.takeover === "lyrics") root.setLyricsOverlay(false)
           else root.closeSettingsMenu()
           return
         }
@@ -4923,6 +4899,42 @@ Item {
               text: root.tBody
               font.pixelSize: 11
             }
+          }
+        }
+
+        // ---- Lyrics overlay: current and next line, inside the pill.
+        //      Tapping the pill turns it off (the lyrics-page chip too).
+        Column {
+          anchors.centerIn: parent
+          width: parent.width - 36
+          visible: root.takeover === "lyrics"
+          TapHandler { onTapped: root.setLyricsOverlay(false) }
+          Column {
+            id: lyricOverlayLines
+            width: parent.width
+            spacing: 2
+            T {
+              width: parent.width
+              horizontalAlignment: Text.AlignHCenter
+              text: root.lyrics && root.lyricIndex >= 0 && root.lyricIndex < root.lyrics.lines.length
+                ? root.lyrics.lines[root.lyricIndex].text : ""
+              color: root.fg; font.pixelSize: 15; font.bold: true
+              elide: Text.ElideRight
+            }
+            T {
+              width: parent.width
+              horizontalAlignment: Text.AlignHCenter
+              text: root.lyrics && root.lyricIndex >= 0 && root.lyricIndex + 1 < root.lyrics.lines.length
+                ? root.lyrics.lines[root.lyricIndex + 1].text : ""
+              color: root.dim
+              font.pixelSize: 12
+              elide: Text.ElideRight
+            }
+          }
+          SequentialAnimation {
+            id: lyricOverlayFade
+            NumberAnimation { target: lyricOverlayLines; property: "opacity"; to: 0.25; duration: 90 }
+            NumberAnimation { target: lyricOverlayLines; property: "opacity"; to: 1; duration: 160 }
           }
         }
 
@@ -7217,7 +7229,7 @@ Item {
             MouseArea {
               anchors.fill: parent
               cursorShape: Qt.PointingHandCursor
-              onClicked: { root.lyricsOverlayOn = !root.lyricsOverlayOn; root.saveIslandState() }
+              onClicked: root.setLyricsOverlay(!root.lyricsOverlayOn)
             }
           }
 
