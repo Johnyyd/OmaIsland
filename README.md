@@ -46,6 +46,8 @@ a fresh screenshot, media and a hovering cursor.
   in and a light sweeps across it, with the current percentage and time to full.
   Unplugging gets a quieter "On battery" flash.
 - Live lyrics: a fourth card synced to the track and on by default, looked up on LRCLIB.
+  Its Overlay chip (or `lyricsoverlay`) puts just the current and next lines
+  on screen as a click-through subtitle strip along the bottom.
 - Running apps get a row of icons on the controls card, alongside tray-only
   apps: left-click focuses the app's window (or runs a tray item's primary
   action), middle-click closes its most recent window (or runs a tray item's
@@ -226,7 +228,10 @@ The service-menu shortcuts open without moving the mouse. Switching between
 them briefly returns to the compact pill before opening the new menu. The live
 lyrics shortcut opens the lyrics card with the card transition. Live lyrics
 are on by default; set `"lyrics": false` in the plugin settings to turn them
-off. Escape folds a service menu away, and
+off. The lyrics card's Overlay chip (or `lyricsoverlay` over IPC) shows just
+the current and next lyric lines as a click-through subtitle strip at the
+bottom of the screen, whenever the track has synced lyrics; the choice
+persists across shell restarts. Escape folds a service menu away, and
 pressing its shortcut again toggles it closed.
 
 `SUPER + ALT + SPACE` replaces the dock's Apps panel; `SUPER + SPACE` keeps

@@ -240,6 +240,7 @@ Item {
 
   // ---- Lyrics: on unless "lyrics": false. Each track is looked up once.
   readonly property bool lyricsEnabled: Settings.lyricsEnabled(settings)
+  property bool lyricsOverlayOn: false
   readonly property string lyricsUA: "OmaIsland/1.0.0 (+https://github.com/Johnyyd/OmaIsland)"
   property var lyrics: null
   property int lyricsSerial: 0
@@ -573,6 +574,8 @@ Item {
           root.clipHiddenKeys = parsed.clipHidden.map(String).filter(function(k) { return k !== "" }).slice(-1000)
         if (Array.isArray(parsed.clipPinned))
           root.clipPinnedKeys = parsed.clipPinned.map(String).filter(function(k) { return k !== "" }).slice(-1000)
+        if (typeof parsed.lyricsOverlay === "boolean")
+          root.lyricsOverlayOn = parsed.lyricsOverlay
         if (parsed.timer && typeof parsed.timer === "object" && !root.timerEndAt) {
           var t = parsed.timer
           if (isFinite(Number(t.duration)) && Number(t.duration) > 0)
@@ -605,6 +608,7 @@ Item {
       hidden: notifHiddenKeys,
       clipHidden: root.clipHiddenKeys,
       clipPinned: root.clipPinnedKeys,
+      lyricsOverlay: root.lyricsOverlayOn,
       timer: {
         duration: root.timerFocusDuration,
         phase: root.timerPhase,
@@ -1418,6 +1422,11 @@ Item {
       return root.settingsMenuOpen ? root.settingsFocus : "closed"
     }
     function lyrics(): string { return root.openLyricsPage() }
+    function lyricsoverlay(): string {
+      root.lyricsOverlayOn = !root.lyricsOverlayOn
+      root.saveIslandState()
+      return root.lyricsOverlayOn ? "on" : "off"
+    }
     function launcher(): string {
       root.toggleLauncher()
       return root.launcherOpen ? "open" : "closed"
@@ -4447,6 +4456,59 @@ Item {
       onHit: menuRow.menu()
     }
   }
+  // Desktop lyrics overlay: just the line being sung and the next one,
+  // as a click-through subtitle strip along the bottom of the screen.
+  PanelWindow {
+    id: lyricsWin
+    screen: Quickshell.screens.length > 0 ? Quickshell.screens[0] : null
+    anchors { bottom: true; left: true; right: true }
+    margins { bottom: 44; left: 160; right: 160 }
+    implicitHeight: 84
+    color: "transparent"
+    exclusionMode: ExclusionMode.Ignore
+    WlrLayershell.layer: WlrLayer.Top
+    WlrLayershell.namespace: "maestro-island-lyrics"
+    WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+    mask: Region {}
+    visible: root.lyricsOverlayOn && root.hasSyncedLines && root.lyricIndex >= 0
+
+    Column {
+      id: overlayLines
+      anchors.centerIn: parent
+      width: parent.width
+      spacing: 2
+      T {
+        width: parent.width
+        horizontalAlignment: Text.AlignHCenter
+        text: root.lyrics && root.lyricIndex >= 0 && root.lyricIndex < root.lyrics.lines.length
+          ? root.lyrics.lines[root.lyricIndex].text : ""
+        color: root.fg
+        font.pixelSize: 21; font.bold: true
+        elide: Text.ElideRight
+        style: Text.Outline; styleColor: Qt.rgba(0, 0, 0, 0.7)
+      }
+      T {
+        width: parent.width
+        horizontalAlignment: Text.AlignHCenter
+        text: root.lyrics && root.lyricIndex >= 0 && root.lyricIndex + 1 < root.lyrics.lines.length
+          ? root.lyrics.lines[root.lyricIndex + 1].text : ""
+        color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.55)
+        font.pixelSize: 15
+        elide: Text.ElideRight
+        style: Text.Outline; styleColor: Qt.rgba(0, 0, 0, 0.7)
+      }
+    }
+    SequentialAnimation {
+      id: overlayFade
+      NumberAnimation { target: overlayLines; property: "opacity"; to: 0.25; duration: 90 }
+      NumberAnimation { target: overlayLines; property: "opacity"; to: 1; duration: 160 }
+    }
+  }
+  Connections {
+    target: root
+    function onLyricIndexChanged() { if (root.lyricsOverlayOn) overlayFade.restart() }
+  }
+
   PanelWindow {
     id: win
     screen: Quickshell.screens.length > 0 ? Quickshell.screens[0] : null
@@ -7134,10 +7196,29 @@ Item {
           Behavior on opacity { NumberAnimation { duration: Style.duration(160) } }
 
           T {
-            x: 18; y: 12; width: parent.width - 36
+            x: 18; y: 12; width: parent.width - 36 - overlayChip.width - 10
             text: root.hasMedia ? (root.player.trackArtist !== "" ? root.player.trackArtist + " — " + root.player.trackTitle : root.player.trackTitle) : ""
             elide: Text.ElideRight
             font.pixelSize: 11
+          }
+          Rectangle {
+            id: overlayChip
+            anchors { right: parent.right; rightMargin: 18; top: parent.top; topMargin: 8 }
+            width: overlayChipLabel.implicitWidth + 24; height: 24; radius: 12
+            color: root.lyricsOverlayOn ? root.chip : "transparent"
+            border.width: 1
+            border.color: root.lyricsOverlayOn ? root.fg : Qt.rgba(root.dim.r, root.dim.g, root.dim.b, 0.55)
+            T {
+              id: overlayChipLabel
+              anchors.centerIn: parent
+              text: (root.lyricsOverlayOn ? "✓ " : "") + strings.t("lyrics.overlay")
+              color: root.fg; font.pixelSize: 11
+            }
+            MouseArea {
+              anchors.fill: parent
+              cursorShape: Qt.PointingHandCursor
+              onClicked: { root.lyricsOverlayOn = !root.lyricsOverlayOn; root.saveIslandState() }
+            }
           }
 
           // The whole stack of synced lines; the column slides so the line

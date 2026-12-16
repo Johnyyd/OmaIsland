@@ -51,6 +51,7 @@
   "timer.ready": "Ready",
   "timer.done": "Focus complete",
   "timer.break": "Break time",
+  "lyrics.overlay": "Overlay",
   "timer.silence": "Silence notifications",
   "timer.pomodoro": "Pomodoro",
   "wifi.title": "Wi-Fi",
