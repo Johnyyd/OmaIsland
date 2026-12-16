@@ -57,7 +57,7 @@ a fresh screenshot, media and a hovering cursor.
   world-clock and Shure MV7+ widgets get one too. Weather, the world clock and
   AI usage are also drawn natively inside the Island, so their chips and footer
   buttons open in-island menus instead of another window.
-- A full launcher in the pill: Super+Space turns the Island into a search
+- A full launcher in the pill: Super+Alt+Space turns the Island into a search
   field for applications, open windows, Omarchy commands, files and folders,
   and the web. Results are keyboard-navigable (arrows, Tab, Enter, Escape) and
   launch apps, focus windows, open paths in the default app, or open addresses
@@ -177,7 +177,7 @@ Omarchy's stock panel shortcuts can open these menus instead. Add the rebinds
 to `~/.config/hypr/bindings.lua` and reload Hyprland:
 
 ```lua
-o.rebind("SUPER + SPACE", "Island launcher", "omarchy-shell io.github.tringuyen.island launcher")
+o.rebind("SUPER + ALT + SPACE", "Island launcher", "omarchy-shell io.github.tringuyen.island launcher")
 o.rebind("SUPER + CTRL + P", "Battery", "omarchy-shell io.github.tringuyen.island menu battery")
 o.rebind("SUPER + CTRL + N", "Wi-Fi", "omarchy-shell io.github.tringuyen.island menu wifi")
 o.rebind("SUPER + CTRL + B", "Bluetooth", "omarchy-shell io.github.tringuyen.island menu bluetooth")
@@ -191,13 +191,15 @@ are on by default; set `"lyrics": false` in the plugin settings to turn them
 off. Escape folds a service menu away, and
 pressing its shortcut again toggles it closed.
 
-`SUPER + SPACE` replaces Omarchy's launcher: the Island widens into a search
-field, and pressing it again (or Escape) closes it. The IPC commands are
-`launcher` to toggle and `search <query>` to open with text already filled in.
+`SUPER + ALT + SPACE` replaces the dock's Apps panel; `SUPER + SPACE` keeps
+opening Omarchy's own menu. Pressing `SUPER + ALT + SPACE` widens the Island
+into a search field, and pressing it again (or Escape) closes it. The IPC
+commands are `launcher` to toggle and `search <query>` to open with text
+already filled in.
 
 ## Launcher
 
-Super+Space turns the Island into a launcher. It searches these sources
+Super+Alt+Space turns the Island into a launcher. It searches these sources
 together:
 
 - **Apps** from the same desktop entries the Omarchy launcher and dock use,
