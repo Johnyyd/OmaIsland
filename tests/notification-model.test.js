@@ -123,6 +123,13 @@ test("finds a native app window by name slug and prefers the recent one", () => 
     [win({ address: "", appId: "com.mitchellh.ghostty" })]), null)
 })
 
+test("entry identity prefers the stored key and falls back to a composite", () => {
+  assert.equal(Notifications.entryId({ key: "nmx1", ts: 5, app: "Orca", summary: "Done" }), "nmx1")
+  assert.equal(Notifications.entryId({ key: "", ts: 5, app: "Orca", summary: "Done" }), "5|Orca|Done")
+  assert.equal(Notifications.entryId({ ts: 7, app: "A", summary: "B" }), "7|A|B")
+  assert.equal(Notifications.entryId(null), "")
+})
+
 test("relative time reads now, minutes, hours and days", () => {
   assert.equal(Notifications.relativeTime(NOW - 30, NOW), "now")
   assert.equal(Notifications.relativeTime(NOW - 5 * 60, NOW), "5m")

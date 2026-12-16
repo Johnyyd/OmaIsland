@@ -281,6 +281,15 @@ function findWindow(entry, windows) {
   return mostRecent(byApp)
 }
 
+// The stable identity a deletion remembers, so a row can be hidden in the
+// Island's own state file without touching the services' archives. Rows
+// carry a key; fall back to when + app + summary when one does not.
+function entryId(entry) {
+  if (!entry) return ""
+  if (String(entry.key || "") !== "") return String(entry.key)
+  return [numberOf(entry.ts), text(entry.app), text(entry.summary)].join("|")
+}
+
 function relativeTime(ts, nowSeconds) {
   var diff = numberOf(nowSeconds) - numberOf(ts)
   if (!(diff >= 60)) return "now"
@@ -298,6 +307,7 @@ if (typeof module !== "undefined") {
     parseExecArgv: parseExecArgv,
     hostnameOf: hostnameOf,
     findWindow: findWindow,
+    entryId: entryId,
     relativeTime: relativeTime
   }
 }

@@ -29,6 +29,9 @@
     "one": "%1 unread",
     "other": "%1 unread"
   },
+  "notifications.delete": "Delete",
+  "notifications.clearAll": "Clear all",
+  "notifications.cleared": "History cleared.",
   "clipboard.title": "Clipboard",
   "clipboard.search": "Search clipboard…",
   "clipboard.empty": "Nothing copied yet.",

@@ -63,7 +63,10 @@ a fresh screenshot, media and a hovering cursor.
   notification service's archive, newest first. Clicking one opens its source,
   the way its own card would: it runs the notification's command, focuses the
   sending app's window, opens its site, or launches the app. Until the history
-  is opened, new arrivals badge the bell chip with a red unread count.
+  is opened, new arrivals badge the bell chip with a red unread count. Each row
+  also carries a × to delete just that notification, and the header can clear
+  the whole list; deletions persist in Island's own state file, leaving the
+  notification services' archives untouched.
 - The clipboard history also lives in the Island: the system page's clipboard
   button (or `menu clipboard`) opens a searchable list of everything copied,
   newest first, with image thumbnails for image entries. Picking one puts it
@@ -226,7 +229,8 @@ center's archive when that plugin is installed (30 days). Clicking a row
 opens its source: the notification's `--exec` command when it carries one,
 else the sending app's window, else its site, else the app itself. The list
 is keyboard-navigable while it holds focus: ↑/↓ move through it (scrolling
-the selection into view) and Enter opens the selected notification. Arrivals
+the selection into view), Enter opens the selected notification, and Delete
+removes it. Arrivals
 since the history was last opened badge the bell chip with a red count; the
 read marker persists in `~/.local/state/omarchy/oma-island-notifications.json`.
 

@@ -544,6 +544,9 @@ Item {
   // last opened. The marker persists in Island's own state file; on first
   // run (no file) everything already archived counts as read.
   property double notifLastSeen: -1
+  // Deletions are remembered here, in Island's own state file, instead of
+  // editing the services' archives (their writers would overwrite that).
+  property var notifHiddenKeys: []
   FileView {
     id: notifSeenFile
     path: root.stateDir + "/omarchy/oma-island-notifications.json"
@@ -552,21 +555,25 @@ Item {
     printErrors: false
     onFileChanged: reload()
     onLoaded: {
-      var parsedSeen = -1
-      try {
-        var parsed = JSON.parse(text())
-        if (parsed && isFinite(Number(parsed.lastSeen))) parsedSeen = Number(parsed.lastSeen)
-      } catch (e) { /* keep the in-memory marker */ }
+      var parsed = null
+      try { parsed = JSON.parse(text()) } catch (e) { parsed = null }
+      var parsedSeen = parsed && isFinite(Number(parsed.lastSeen)) ? Number(parsed.lastSeen) : -1
       root.notifLastSeen = Math.max(parsedSeen, root.notifLastSeen)
       if (root.notifLastSeen < 0) root.notifLastSeen = Date.now() / 1000
+      if (parsed && typeof parsed === "object")
+        root.notifHiddenKeys = Array.isArray(parsed.hidden)
+          ? parsed.hidden.map(String).filter(function(k) { return k !== "" }).slice(-1000) : []
     }
     onLoadFailed: root.notifLastSeen = Math.max(root.notifLastSeen, Date.now() / 1000)
   }
   readonly property int notifUnread: notifLastSeen < 0 ? 0
     : notificationEntries.filter(function(e) { return e.ts > notifLastSeen }).length
-  function saveNotifLastSeen() {
+  function saveNotifState() {
     if (notifLastSeen < 0) return
-    var data = JSON.stringify({ lastSeen: Math.round(notifLastSeen * 1000) / 1000 })
+    var data = JSON.stringify({
+      lastSeen: Math.round(notifLastSeen * 1000) / 1000,
+      hidden: notifHiddenKeys
+    })
     if (data !== notifSeenFile.text()) notifSeenFile.setText(data)
   }
   function markNotificationsRead() {
@@ -574,17 +581,39 @@ Item {
     if (notificationEntries.length > 0) target = Math.max(target, notificationEntries[0].ts)
     if (target !== notifLastSeen) {
       notifLastSeen = target
-      saveNotifLastSeen()
+      saveNotifState()
     }
+  }
+  function hideNotification(entry) {
+    var id = NotificationModel.entryId(entry)
+    if (id === "" || notifHiddenKeys.indexOf(id) >= 0) return
+    notifHiddenKeys = notifHiddenKeys.concat([id]).slice(-1000)
+    saveNotifState()
+    if (String(entry.key || "").indexOf("session-") === 0)
+      memoryNotifications = memoryNotifications.filter(function(e) { return e.key !== entry.key })
+  }
+  function clearNotificationHistory() {
+    var ids = notificationEntries.map(function(e) { return NotificationModel.entryId(e) })
+      .filter(function(k) { return k !== "" })
+    if (ids.length === 0) return
+    notifHiddenKeys = notifHiddenKeys.concat(ids).slice(-1000)
+    memoryNotifications = []
+    notifNavIndex = -1
+    saveNotifState()
   }
   onNotificationEntriesChanged: if (settingsMenuOpen && settingsFocus === "notifications") markNotificationsRead()
   property var notificationHistoryEntries: []
   // The notification center plugin archives into its own store and keeps it
   // for thirty days; when it is not installed the file is simply absent.
   property var notificationArchiveEntries: []
-  readonly property var notificationEntries: NotificationModel.mergeEntries(
-    root.memoryNotifications,
-    root.notificationHistoryEntries.concat(root.notificationArchiveEntries), 100)
+  readonly property var notificationEntries: {
+    var merged = NotificationModel.mergeEntries(
+      root.memoryNotifications,
+      root.notificationHistoryEntries.concat(root.notificationArchiveEntries), 100)
+    return merged.filter(function(e) {
+      return root.notifHiddenKeys.indexOf(NotificationModel.entryId(e)) < 0
+    })
+  }
   FileView {
     id: notifHistoryFile
     path: root.stateDir + "/omarchy/notifications/history.json"
@@ -4116,7 +4145,11 @@ Item {
             if (picked) { root.triggerTrayEntry(picked); event.accepted = true }
           }
         } else if (root.settingsMenuOpen && root.settingsFocus === "notifications") {
-          if (event.key === Qt.Key_Down) { root.notifNavMove(1); event.accepted = true }
+          if (event.key === Qt.Key_Delete) {
+            var del = root.notifNavCurrent()
+            if (del) { root.hideNotification(del); event.accepted = true }
+          }
+          else if (event.key === Qt.Key_Down) { root.notifNavMove(1); event.accepted = true }
           else if (event.key === Qt.Key_Up) { root.notifNavMove(-1); event.accepted = true }
           else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
             var entry = root.notifNavCurrent()
@@ -5769,10 +5802,28 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 text: strings.t("notifications.recent").toUpperCase(); font.pixelSize: 10
               }
-              T {
+              Row {
                 anchors { right: parent.right; verticalCenter: parent.verticalCenter }
-                text: strings.t("notifications.openHint")
-                font.pixelSize: 9
+                spacing: 10
+                T {
+                  anchors.verticalCenter: parent.verticalCenter
+                  text: strings.t("notifications.openHint")
+                  font.pixelSize: 9
+                }
+                T {
+                  visible: root.notificationEntries.length > 0
+                  anchors.verticalCenter: parent.verticalCenter
+                  text: strings.t("notifications.clearAll")
+                  color: notifClearMouse.containsMouse ? root.urgent : root.dim
+                  font.pixelSize: 9; font.bold: true
+                  MouseArea {
+                    id: notifClearMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.clearNotificationHistory()
+                  }
+                }
               }
             }
 
@@ -5825,7 +5876,7 @@ Item {
                       }
                     }
                     Column {
-                      x: 44; width: parent.width - 52
+                      x: 44; width: parent.width - 84
                       anchors.verticalCenter: parent.verticalCenter
                       spacing: 1
                       Item {
@@ -5866,6 +5917,25 @@ Item {
                       onEntered: root.notifNavIndex = index
                       onClicked: root.activateNotification(modelData)
                     }
+                    Item {
+                      width: 24; height: parent.height
+                      anchors { right: parent.right; rightMargin: 4; verticalCenter: parent.verticalCenter }
+                      G {
+                        anchors.centerIn: parent
+                        text: "󰅖"
+                        color: notifDelMouse.containsMouse ? root.urgent : root.dim
+                        font.pixelSize: 13
+                      }
+                      MouseArea {
+                        id: notifDelMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onEntered: root.showTip(strings.t("notifications.delete"), parent)
+                        onExited: root.hideTip(parent)
+                        onClicked: root.hideNotification(modelData)
+                      }
+                    }
                   }
                 }
               }
@@ -5874,7 +5944,8 @@ Item {
             T {
               width: parent.width
               visible: root.notificationEntries.length === 0
-              text: strings.t("notifications.empty")
+              text: root.notifHiddenKeys.length > 0
+                ? strings.t("notifications.cleared") : strings.t("notifications.empty")
               wrapMode: Text.WordWrap
               font.pixelSize: 10
             }
