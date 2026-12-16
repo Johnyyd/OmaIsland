@@ -186,8 +186,10 @@ focusing it.
 
 The controls card mirrors the rest of the bar. Any widget on the bar that can
 open a panel or popup — third-party plugins included — gets a chip beside the
-stock panel chips, under a "Plugins" caption (the "Apps" caption heads the
-running-apps row below it), with the plugin's own display name in the tooltip. The
+stock panel chips, headed by a "Plugins" caption on the same row (like the
+"Apps" caption of the running-apps row below it), with the plugin's own
+display name in the tooltip. The lone power chip in the row above carries a
+"Battery" label with the current charge percentage. The
 Island reads the running shell's effective bar layout, so adding, moving or
 removing a widget on the bar adds, moves or removes its chip.
 

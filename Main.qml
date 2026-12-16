@@ -2463,9 +2463,10 @@ Item {
   }
   readonly property int barWidgetRowHeight: {
     if (barWidgets.length === 0) return 0
-    var rows = Math.ceil(barWidgets.length / 12)
-    // Spacing, the Plugins caption above the flow, and the flow itself.
-    return 6 + 19 + rows * 26 + (rows - 1) * 8
+    // The Plugins caption sits beside the flow, so only the flow's own
+    // rows (eleven 26px chips across what is left of the card) add height.
+    var rows = Math.ceil(barWidgets.length / 11)
+    return 6 + rows * 26 + (rows - 1) * 8
   }
   Timer { id: panelFold; interval: 600; onTriggered: root.hovered = false }
   onPanelOpenChanged: if (panelOpen && panelFold.running) { panelFold.stop(); hovered = false }
@@ -5012,12 +5013,26 @@ Item {
             visible: root.footerPanels.length > 0
             Repeater {
               model: root.footerPanels
-              delegate: RoundChip {
+              delegate: Item {
                 required property var modelData
-                box: 26
-                glyph: modelData.glyph
-                tip: modelData.label + " panel"
-                onHit: root.openPanel(modelData.id)
+                readonly property bool isPower: modelData.id === "omarchy.power"
+                width: isPower && root.batteryPresent ? 26 + 8 + powerText.implicitWidth : 26
+                height: 26
+                RoundChip {
+                  id: powerChip
+                  box: 26
+                  glyph: isPower && root.batteryPresent ? root.batteryGlyph : modelData.glyph
+                  tip: modelData.label + " panel"
+                  onHit: root.openPanel(modelData.id)
+                }
+                T {
+                  id: powerText
+                  visible: isPower && root.batteryPresent
+                  anchors { left: powerChip.right; leftMargin: 8; verticalCenter: parent.verticalCenter }
+                  text: strings.t("battery.title") + " " + Math.round(root.batteryFraction * 100) + "%"
+                  color: root.fg
+                  font.pixelSize: 11
+                }
               }
             }
           }
@@ -5025,24 +5040,29 @@ Item {
           // Other bar widgets. These are discovered from the live bar layout,
           // so a third-party plugin gets a chip without the Island knowing
           // about it in advance. Wrapping keeps a crowded bar inside the card.
-          T {
+          Item {
             visible: root.barWidgets.length > 0
-            text: "Plugins"
-            font.pixelSize: 10
-          }
-          Flow {
             width: parent.width
-            spacing: 8
-            visible: root.barWidgets.length > 0
-            height: visible ? implicitHeight : 0
-            Repeater {
-              model: root.barWidgets
-              delegate: RoundChip {
-                required property var modelData
-                box: 26
-                glyph: modelData.glyph
-                tip: modelData.label + (modelData.category !== "" ? " · " + modelData.category : "")
-                onHit: root.openPanel(modelData.id)
+            height: visible ? pluginsFlow.implicitHeight : 0
+            T {
+              id: pluginsCaption
+              anchors.verticalCenter: parent.verticalCenter
+              text: "Plugins"
+              font.pixelSize: 10
+            }
+            Flow {
+              id: pluginsFlow
+              anchors { left: pluginsCaption.right; leftMargin: 12; right: parent.right; verticalCenter: parent.verticalCenter }
+              spacing: 8
+              Repeater {
+                model: root.barWidgets
+                delegate: RoundChip {
+                  required property var modelData
+                  box: 26
+                  glyph: modelData.glyph
+                  tip: modelData.label + (modelData.category !== "" ? " · " + modelData.category : "")
+                  onHit: root.openPanel(modelData.id)
+                }
               }
             }
           }
