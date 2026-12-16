@@ -10,19 +10,27 @@ a fresh screenshot, media and a hovering cursor.
 
 ![The controls card with the volume sliders and the tray apps row](preview-controls.png)
 
-> **A maintained fork, published as OmaIsland.** Island was created by
-> **Ezz El Dine Ayman ([@Fantomas175](https://github.com/Fantomas175))** — all
-> credit for the original plugin and its design is theirs. This fork is
-> maintained by **Tri Nguyen
-> ([@tringuyen](https://github.com/Johnyyd))** and carries
-> the project forward with fixes and new features; see
-> [the upstream repo](https://github.com/Fantomas175/omarchy-island-plugin)
-> for the original. The live-lyrics page additionally borrows LRC parsing and
-> candidate-scoring logic from the
+> **A personal fork of OmaIsland.** This pill descends from **Island**, created
+> by **Ezz El Dine Ayman ([@Fantomas175](https://github.com/Fantomas175))** —
+> all credit for the original plugin and its design is theirs. The lineage this
+> fork continues is **OmaIsland**, built by **Kushal Meghani
+> ([@KushalMeghani1644](https://github.com/KushalMeghani1644))**, which added the
+> battery/Wi-Fi/Bluetooth menus, tray apps, notifications, live lyrics and the
+> native weather, world-clock and AI-usage menus. This copy is **Tri Nguyen's
+> ([@Johnyyd](https://github.com/Johnyyd))** personal fork: it starts from
+> OmaIsland 1.19.0 and develops the pill for one setup, adding the features in
+> [What this fork adds](#what-this-fork-adds). For the originals see
+> [Island](https://github.com/Fantomas175/omarchy-island-plugin) and
+> [OmaIsland](https://github.com/KushalMeghani1644/OmaIsland). The live-lyrics
+> page additionally borrows LRC parsing and candidate-scoring logic from the
 > [crmne.lyrics](https://github.com/crmne/lyrics) plugin (MIT, © Carmine
-> Paolino). Both are MIT-licensed; OmaIsland stays MIT.
+> Paolino). All of these projects are MIT-licensed; this fork stays MIT.
 
-## What this fork changes
+## Features
+
+The list below covers what the Island already does upstream — the original
+plugin's pill, plus everything OmaIsland brought on top of it. The changes made
+in this fork are in the next section.
 
 - The notch became a floating pill with battery, Wi-Fi and Bluetooth quick
   controls. The idle pill keeps its clock, media pulse/title and status glyphs,
@@ -32,8 +40,7 @@ a fresh screenshot, media and a hovering cursor.
   still shows the time; the seek bar uses the player's full track length.
 - Clicking the battery, Wi-Fi or Bluetooth icon opens its own menu inside the
   Island, built from Omarchy's own live services: battery percentage, health,
-  24-hour history, power profiles and the charge left in wireless accessories
-  (headset, mouse, keyboard); nearby/saved Wi-Fi networks with a radio
+  24-hour history and power profiles; nearby/saved Wi-Fi networks with a radio
   switch; paired and discovered Bluetooth devices with a radio switch and
   on-demand scanning. Wi-Fi and Bluetooth rows scroll, and right-clicking a row
   (or its trailing dots) opens connect/disconnect, forget, trust and settings
@@ -47,47 +54,20 @@ a fresh screenshot, media and a hovering cursor.
   in and a light sweeps across it, with the current percentage and time to full.
   Unplugging gets a quieter "On battery" flash.
 - Live lyrics: a fourth card synced to the track and on by default, looked up on LRCLIB.
-  Its Overlay chip (or `lyricsoverlay`) keeps just the current and next lines
-  on the pill itself, wrapping long lines instead of truncating them.
-- Running apps get a row of icons on the controls card, alongside tray-only
-  apps: left-click focuses the app's window (or runs a tray item's primary
-  action), middle-click closes its most recent window (or runs a tray item's
-  secondary action), and right-click lists the app's windows — click to focus,
-  chevron for minimize/float/pin/move actions, trailing button to close — or
-  opens its own tray menu.
+- System tray apps get a row of icons on the controls card: left-click runs
+  the app's primary action, middle-click its secondary action, and right-click
+  opens the app's own menu inside the Island.
 - The controls card also mirrors the bar's widgets. Third-party plugins that
   live on the bar get a chip that opens the same panel or popup the bar widget
   opens, so replacing the bar does not strand them; the stock weather,
   world-clock and Shure MV7+ widgets get one too. Weather, the world clock and
   AI usage are also drawn natively inside the Island, so their chips and footer
   buttons open in-island menus instead of another window.
-- Recent notifications are kept in a history menu under the bell chip in the
-  clock card's footer: this session's notifications merged with the
-  notification service's archive, newest first. Clicking one opens its source,
-  the way its own card would: it runs the notification's command, focuses the
-  sending app's window, opens its site, or launches the app. Until the history
-  is opened, new arrivals badge the bell chip with a red unread count. Each row
-  also carries a × to delete just that notification, and the header can clear
-  the whole list; deletions persist in Island's own state file, leaving the
-  notification services' archives untouched.
-- The clipboard history also lives in the Island: the system page's clipboard
-  button (or `menu clipboard`) opens a searchable list of everything copied,
-  newest first, with image thumbnails for image entries. Picking one puts it
-  back on the clipboard through the clipboard plugin's own copy helpers.
-- A focus timer counts down in the Island itself: pick 15, 25 or 50 minutes
-  from its footer chip (or `menu timer`), and the remaining time rides along
-  on the compact pill — holding it up against auto-hide — until it finishes
-  with a takeover flash. With Silence on (the default), a focus run silences
-  notifications and restores the prior state when it ends; Pomodoro rolls
-  straight into a 5-minute break, shown green on the pill. The countdown
-  survives a shell restart. New screenshots flash their own thumbnail the same
-  way; tap it to open the image.
-- A full launcher in the pill: Super+Alt+Space turns the Island into a search
-  field for applications, open windows, Omarchy commands, files and folders,
-  and the web. Results are keyboard-navigable (arrows, Tab, Enter, Escape) and
-  launch apps, focus windows, open paths in the default app, or open addresses
-  and searches in the default browser. A `w ` prefix searches windows only,
-  most recently focused first.
+- A full launcher in the pill: Super+Space turns the Island into a search
+  field for applications, Omarchy commands, files and folders, and the web.
+  Results are keyboard-navigable (arrows, Tab, Enter, Escape) and launch apps,
+  open paths in the default app, or open addresses and searches in the default
+  browser.
 - Two-finger horizontal swipes and horizontal wheel scroll turn pages.
 - The pill no longer tucks away while you are using it: panels opened from
   the controls card hold it down, the hover zone extends past the bottom
@@ -96,6 +76,40 @@ a fresh screenshot, media and a hovering cursor.
   it before the cursor could follow). While the card is open it also checks
   the real pointer position, so a layer-shell hover that goes stale after a
   click or a menu still folds on hover-out.
+
+## What this fork adds
+
+Everything here is on top of OmaIsland 1.19.0. The sections further down
+describe each one in full.
+
+- **Notification history** under the bell chip in the clock card's footer:
+  this session's notifications merged with the notification service's archive,
+  unread badge, keyboard navigation, a × per row to delete just that
+  notification, and clicking a row opens its source.
+- **Clipboard history** inside the Island: searchable list of everything
+  copied, image thumbnails, pin and delete by content, copies through the
+  clipboard plugin's own helpers.
+- **Focus mode**: the 15/25/50-minute timer can silence notifications for the
+  run (auto-DND, restored afterwards), roll into a 5-minute Pomodoro break, and
+  survive a shell restart; the countdown rides on the compact pill.
+- **Screenshot takeovers**: a new screenshot takes over the pill with its
+  thumbnail and file name; tap it to open the image.
+- **Peek Desktop**: one chip sweeps every non-pinned window of the active
+  workspace onto a scratch workspace so the desktop shows through, and puts
+  them back afterwards.
+- **Live lyrics on the pill**: the Overlay chip keeps just the current and next
+  line on the pill itself, wrapping long lines and growing the pill to fit
+  them; it keeps advancing while the island is idle, and the choice persists.
+- **Running apps row and per-window actions**: every open window gets a chip,
+  with windows listed per app — focus, minimize, float, pin, move to another
+  workspace, close — all keyboard-navigable.
+- **Launcher on `SUPER + ALT + SPACE`** (leaving `SUPER + SPACE` for Omarchy's
+  own menu) that also searches open windows, most recently focused first.
+- **Wireless accessory batteries** in the battery menu: the charge left in a
+  headset, mouse or keyboard, read reactively from UPower.
+- **PipeWire device pickers** under the Output and Microphone sliders.
+- **Performance and feel**: idle hot paths trimmed, icon caching, cheaper glow,
+  no cursor polling while idle, and smoother hover-in/retract.
 
 ## Hidden menus
 
@@ -340,10 +354,10 @@ The plugin ID is `io.github.tringuyen.island`. `keepLoaded` is set, so
 the plugin survives rescans; run `omarchy restart shell` once after updating to
 load new code.
 
-### Upgrading from an earlier build of this fork
+### Upgrading from Island or an early OmaIsland build
 
-Early builds of this fork reused the original's ID, `maestro.island`. This
-release uses its own ID, so remove the old copy before installing:
+Early OmaIsland builds reused the original's ID, `maestro.island`. This fork
+uses its own ID, so remove the old copy before installing:
 
 ```sh
 omarchy plugin disable maestro.island
@@ -438,7 +452,30 @@ omarchy plugin validate .
 node --test tests/
 ```
 
+## Credits
+
+- **[Island](https://github.com/Fantomas175/omarchy-island-plugin)** — the
+  original Dynamic Island notch for the Omarchy shell, by **Ezz El Dine Ayman
+  ([@Fantomas175](https://github.com/Fantomas175))**: the pill, its cards,
+  media controls, takeovers and status toggles all come from there.
+- **[OmaIsland](https://github.com/KushalMeghani1644/OmaIsland)** — the
+  maintained fork this project is based on, by **Kushal Meghani
+  ([@KushalMeghani1644](https://github.com/KushalMeghani1644))**: the
+  battery/Wi-Fi/Bluetooth menus, tray apps, notification takeovers, live lyrics
+  card, launcher, and the native weather, world-clock and AI-usage menus are
+  their work. This fork starts from its 1.19.0 release.
+- **[crmne.lyrics](https://github.com/crmne/lyrics)** — LRC parsing and the
+  candidate-scoring approach behind the lyrics lookup, by **Carmine Paolino**
+  (MIT).
+
+**This fork** is maintained by **Tri Nguyen
+([@Johnyyd](https://github.com/Johnyyd))** for personal use. It is not the
+upstream project: improvements that belong in OmaIsland should go to
+[its repo](https://github.com/KushalMeghani1644/OmaIsland), and fixes to the
+original design to [Island's](https://github.com/Fantomas175/omarchy-island-plugin).
+
 ## License
 
-MIT — © 2026 Ezz El Dine Ayman (original Island), © 2026 Tri Nguyen
-(OmaIsland fork changes). See [LICENSE](LICENSE).
+MIT — © 2026 Ezz El Dine Ayman (original Island), © 2026 Kushal Meghani
+(OmaIsland), © 2026 Tri Nguyen (this fork's changes). See
+[LICENSE](LICENSE).
