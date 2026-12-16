@@ -74,7 +74,10 @@ a fresh screenshot, media and a hovering cursor.
 - A focus timer counts down in the Island itself: pick 15, 25 or 50 minutes
   from its footer chip (or `menu timer`), and the remaining time rides along
   on the compact pill — holding it up against auto-hide — until it finishes
-  with a takeover flash. New screenshots flash their own thumbnail the same
+  with a takeover flash. With Silence on (the default), a focus run silences
+  notifications and restores the prior state when it ends; Pomodoro rolls
+  straight into a 5-minute break, shown green on the pill. The countdown
+  survives a shell restart. New screenshots flash their own thumbnail the same
   way; tap it to open the image.
 - A full launcher in the pill: Super+Alt+Space turns the Island into a search
   field for applications, open windows, Omarchy commands, files and folders,
@@ -261,8 +264,11 @@ The focus timer section (footer chip, or `menu timer`) sets 15, 25 or 50
 minutes and starts, pauses and resets from there; Space toggles start/pause
 while it is open. While a timer is active the compact pill stays up showing
 the remaining time and does not tuck away, and finishing flashes a takeover.
-The timer is session-only — restarting the shell clears it, unlike Omarchy's
-own reminders, which survive. New screenshots take over the pill with their
+Two chips under the presets toggle automatic notification silencing for focus
+runs (restored afterwards, or immediately when switched off mid-run) and
+Pomodoro mode, which rolls straight into a 5-minute break and stops there
+for the next round. The timer's end time persists in Island's state file, so
+a restart resumes the countdown instead of losing it. New screenshots take over the pill with their
 thumbnail and file name instead of a plain peek; tapping it opens the image.
 
 ## Launcher

@@ -573,6 +573,25 @@ Item {
           root.clipHiddenKeys = parsed.clipHidden.map(String).filter(function(k) { return k !== "" }).slice(-1000)
         if (Array.isArray(parsed.clipPinned))
           root.clipPinnedKeys = parsed.clipPinned.map(String).filter(function(k) { return k !== "" }).slice(-1000)
+        if (parsed.timer && typeof parsed.timer === "object" && !root.timerEndAt) {
+          var t = parsed.timer
+          if (isFinite(Number(t.duration)) && Number(t.duration) > 0)
+            root.timerFocusDuration = Math.round(Number(t.duration))
+          root.timerPomodoro = t.pomodoro === true
+          root.timerSilence = t.silence !== false
+          root.timerPhase = t.phase === "break" ? "break" : "focus"
+          root.timerDuration = root.timerPhase === "break" ? 300 : root.timerFocusDuration
+          if (t.running === true && isFinite(Number(t.endAt)) && Number(t.endAt) > Date.now()) {
+            root.timerEndAt = Number(t.endAt)
+            root.timerRemaining = Math.max(0, Math.round((root.timerEndAt - Date.now()) / 1000))
+            root.timerRunning = true
+          } else if (t.running === true) {
+            root.timerRemaining = 0
+          } else if (isFinite(Number(t.remaining)) && Number(t.remaining) > 0
+                     && Number(t.remaining) <= root.timerDuration) {
+            root.timerRemaining = Math.round(Number(t.remaining))
+          }
+        }
       }
     }
     onLoadFailed: root.notifLastSeen = Math.max(root.notifLastSeen, Date.now() / 1000)
@@ -585,7 +604,16 @@ Item {
       lastSeen: Math.round(notifLastSeen * 1000) / 1000,
       hidden: notifHiddenKeys,
       clipHidden: root.clipHiddenKeys,
-      clipPinned: root.clipPinnedKeys
+      clipPinned: root.clipPinnedKeys,
+      timer: {
+        duration: root.timerFocusDuration,
+        phase: root.timerPhase,
+        remaining: root.timerRemaining,
+        running: root.timerRunning,
+        endAt: Math.round(root.timerEndAt || 0),
+        pomodoro: root.timerPomodoro,
+        silence: root.timerSilence
+      }
     })
     if (data !== notifSeenFile.text()) notifSeenFile.setText(data)
   }
@@ -1064,7 +1092,7 @@ Item {
     + privacyItems.filter(function(i) { return i.on }).length
 
   function pressStatus(kind) {
-    if (kind === "dnd") { stDnd = !stDnd; Quickshell.execDetached(["omarchy", "toggle", "notification", "silencing"]) }
+    if (kind === "dnd") setDnd(!stDnd)
     else if (kind === "night") { stNight = !stNight; Quickshell.execDetached(["omarchy", "toggle", "nightlight"]) }
     else if (kind === "awake") { stAwake = !stAwake; Quickshell.execDetached(["omarchy", "toggle", "idle", "toggle"]) }
     else if (kind === "rem") Quickshell.execDetached(["omarchy-reminder", "-i"])
@@ -4062,9 +4090,16 @@ Item {
   // ---- Focus timer: counts down in the Island itself and shows the
   //      remaining time on the compact pill while it runs. Session-only.
   property int timerDuration: 25 * 60
+  property int timerFocusDuration: 25 * 60
   property int timerRemaining: 25 * 60
   property bool timerRunning: false
   property double timerEndAt: 0
+  property string timerPhase: "focus"
+  property bool timerSilence: true
+  property bool timerPomodoro: false
+  // The DND state from before a focus run silenced notifications, or null
+  // when no run has captured it (nothing to restore).
+  property var timerResumeDnd: null
   readonly property bool timerActive: timerRunning
     || (timerRemaining > 0 && timerRemaining < timerDuration)
   Timer {
@@ -4084,29 +4119,82 @@ Item {
     var s = total % 60
     return (m < 10 ? "0" : "") + m + ":" + (s < 10 ? "0" : "") + s
   }
+  function setDnd(on) {
+    if (stDnd === on) return
+    stDnd = on
+    Quickshell.execDetached(["omarchy", "toggle", "notification", "silencing"])
+  }
+  function restoreTimerDnd() {
+    if (timerSilence) endTimerSilence()
+  }
+  function endTimerSilence() {
+    if (timerResumeDnd === false) setDnd(false)
+    timerResumeDnd = null
+  }
   function timerToggle() {
     if (timerRunning) {
       timerRemaining = Math.max(0, Math.round((timerEndAt - Date.now()) / 1000))
       timerRunning = false
+      timerEndAt = 0
     } else {
-      if (timerRemaining <= 0) timerRemaining = timerDuration
+      if (timerRemaining <= 0) {
+        timerPhase = "focus"
+        timerDuration = timerFocusDuration
+        timerRemaining = timerDuration
+      }
+      var freshFocus = timerPhase === "focus" && timerRemaining >= timerDuration
       timerEndAt = Date.now() + timerRemaining * 1000
       timerRunning = true
+      if (freshFocus && timerSilence) {
+        timerResumeDnd = stDnd
+        setDnd(true)
+      }
     }
+    saveIslandState()
   }
   function timerReset() {
     timerRunning = false
+    timerPhase = "focus"
+    timerDuration = timerFocusDuration
     timerRemaining = timerDuration
+    timerEndAt = 0
+    restoreTimerDnd()
+    saveIslandState()
   }
   function timerSetDuration(sec) {
     if (timerRunning) return
-    timerDuration = sec
-    timerRemaining = sec
+    timerFocusDuration = sec
+    if (timerPhase === "focus") {
+      timerDuration = sec
+      timerRemaining = sec
+    }
+    saveIslandState()
   }
   function finishTimer() {
     timerRunning = false
+    var finishedDuration = timerDuration
+    var finishedPhase = timerPhase
     timerRemaining = 0
-    showTakeover("timer", "", strings.t("timer.done"), timerFormat(timerDuration), 0, 6000)
+    timerEndAt = 0
+    if (finishedPhase === "focus") {
+      restoreTimerDnd()
+      if (timerPomodoro) {
+        timerPhase = "break"
+        timerDuration = 5 * 60
+        timerRemaining = timerDuration
+        timerEndAt = Date.now() + timerRemaining * 1000
+        timerRunning = true
+        saveIslandState()
+        showTakeover("timer", "", strings.t("timer.break"), timerFormat(timerDuration), 0, 6000)
+        if (takeover !== "timer") peekPop(3000)
+        return
+      }
+    } else {
+      timerPhase = "focus"
+      timerDuration = timerFocusDuration
+    }
+    saveIslandState()
+    showTakeover("timer", "", strings.t("timer.done"), timerFormat(finishedDuration), 0, 6000)
     if (takeover !== "timer") peekPop(3000)
   }
 
@@ -4591,7 +4679,8 @@ Item {
           T {
             visible: root.timerActive
             text: root.timerFormat(root.timerRemaining)
-            color: root.timerRunning ? root.fg : root.dim
+            color: root.timerRunning
+              ? (root.timerPhase === "break" ? root.green : root.fg) : root.dim
             font.pixelSize: pill.baseFont.pixelSize; font.bold: true
             anchors.verticalCenter: parent.verticalCenter
           }
@@ -6619,7 +6708,8 @@ Item {
               width: parent.width
               horizontalAlignment: Text.AlignHCenter
               text: root.timerFormat(root.timerRemaining)
-              color: root.timerRunning ? root.fg : root.dim
+              color: root.timerRunning
+                ? (root.timerPhase === "break" ? root.green : root.fg) : root.dim
               font.pixelSize: 36; font.bold: true
             }
             Row {
@@ -6629,7 +6719,7 @@ Item {
                 model: [900, 1500, 3000]
                 delegate: Rectangle {
                   required property int modelData
-                  readonly property bool chosen: root.timerDuration === modelData
+                  readonly property bool chosen: root.timerFocusDuration === modelData
                   width: 56; height: 28; radius: 14
                   color: chosen ? root.chip : "transparent"
                   border.width: 1
@@ -6645,6 +6735,49 @@ Item {
                     cursorShape: Qt.PointingHandCursor
                     onClicked: root.timerSetDuration(modelData)
                   }
+                }
+              }
+            }
+            Row {
+              anchors.horizontalCenter: parent.horizontalCenter
+              spacing: 8
+              Rectangle {
+                width: silenceLabel.implicitWidth + 28; height: 28; radius: 14
+                color: root.timerSilence ? root.chip : "transparent"
+                border.width: 1
+                border.color: root.timerSilence ? root.fg : Qt.rgba(root.dim.r, root.dim.g, root.dim.b, 0.55)
+                T {
+                  id: silenceLabel
+                  anchors.centerIn: parent
+                  text: (root.timerSilence ? "✓ " : "") + strings.t("timer.silence")
+                  color: root.fg; font.pixelSize: 11
+                }
+                MouseArea {
+                  anchors.fill: parent
+                  cursorShape: Qt.PointingHandCursor
+                  onClicked: {
+                    var turningOff = root.timerSilence
+                    root.timerSilence = !root.timerSilence
+                    if (turningOff) root.endTimerSilence()
+                    root.saveIslandState()
+                  }
+                }
+              }
+              Rectangle {
+                width: pomodoroLabel.implicitWidth + 28; height: 28; radius: 14
+                color: root.timerPomodoro ? root.chip : "transparent"
+                border.width: 1
+                border.color: root.timerPomodoro ? root.fg : Qt.rgba(root.dim.r, root.dim.g, root.dim.b, 0.55)
+                T {
+                  id: pomodoroLabel
+                  anchors.centerIn: parent
+                  text: (root.timerPomodoro ? "✓ " : "") + strings.t("timer.pomodoro")
+                  color: root.fg; font.pixelSize: 11
+                }
+                MouseArea {
+                  anchors.fill: parent
+                  cursorShape: Qt.PointingHandCursor
+                  onClicked: { root.timerPomodoro = !root.timerPomodoro; root.saveIslandState() }
                 }
               }
             }
