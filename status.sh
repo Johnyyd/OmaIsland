@@ -8,7 +8,7 @@ dnd=$(omarchy-shell notifications isDnd 2>/dev/null)
 echo "dnd=${dnd:-off}"
 night=$(omarchy toggle nightlight --status 2>/dev/null | sed -n 's/.*"enabled"[[:space:]]*:[[:space:]]*\([a-z][a-z]*\).*/\1/p')
 echo "night=${night:-false}"
-awake=$(omarchy toggle idle status 2>/dev/null | sed -n 's/.*"enabled"[[:space:]]*:[[:space:]]*\([a-z][a-z]*\).*/\1/p')
+awake=$(omarchy toggle idle --status 2>/dev/null | sed -n 's/.*"enabled"[[:space:]]*:[[:space:]]*\([a-z][a-z]*\).*/\1/p')
 echo "awake=${awake:-false}"
 for zone in "$@"; do
   printf 'tz=%s|%s\n' "$(TZ=$zone date +%H:%M)" "$(TZ=$zone date +%z)"

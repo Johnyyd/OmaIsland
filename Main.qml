@@ -30,7 +30,7 @@ Item {
   property var manifest: null
   property var settings: ({})
 
-  readonly property string pluginId: manifest && manifest.id ? manifest.id : "io.github.kushalmeghani1644.island"
+  readonly property string pluginId: manifest && manifest.id ? manifest.id : "io.github.tringuyen.island"
 
   // Remote lookups run through fetch.sh, which stops curl at the byte budget
   // and prints nothing for oversized responses, so the shell never buffers an
@@ -238,7 +238,7 @@ Item {
 
   // ---- Lyrics: on unless "lyrics": false. Each track is looked up once.
   readonly property bool lyricsEnabled: Settings.lyricsEnabled(settings)
-  readonly property string lyricsUA: "OmaIsland/1.17.2 (+https://github.com/KushalMeghani1644/OmaIsland)"
+  readonly property string lyricsUA: "OmaIsland/1.0.0 (+https://github.com/Johnyyd/OmaIsland)"
   property var lyrics: null
   property int lyricsSerial: 0
   readonly property int lyricsPage: 3
@@ -348,9 +348,7 @@ Item {
   property string tAppName: ""
   property string tTitle: ""
   property string tBody: ""
-  property var notificationActions: []
   property real tValue: 0
-  property bool tHasAction: false
   property bool keepToast: false
   property bool hovered: false
   property bool peek: false
@@ -382,7 +380,6 @@ Item {
   property bool launcherSearching: false
   property var launcherFileResults: []
   property var launcherCommands: []
-  property bool launcherCommandsLoaded: false
   property var launcherMenuBaseItems: []
   property var launcherMenuExtensionItems: []
   property bool launcherMenuBaseLoaded: false
@@ -435,7 +432,7 @@ Item {
     // Nothing takes the pill from under the cursor; the card already shows it.
     if (hovered || forcedOpen || settingsMenuOpen || trayMenuOpen || launcherOpen) return
     takeover = kind; tIcon = icon; tTitle = title; tBody = body; tValue = value
-    if (kind !== "notif") { tHasAction = false; keepToast = false }
+    if (kind !== "notif") keepToast = false
     takeTimer.interval = ms
     takeTimer.restart()
   }
@@ -529,31 +526,14 @@ Item {
     if (hovered || forcedOpen || settingsMenuOpen || trayMenuOpen || launcherOpen) return
     tAppName = BatteryModel.notificationText(s[0], 128)
     tIcon = BatteryModel.safeIconName(s[1])
-    notificationActions = BatteryModel.notificationActions(nActions)
-    var actionable = notificationActions.length > 0
     showTakeover("notif", "", BatteryModel.notificationText(s[2], 512),
-      BatteryModel.notificationText(s[3], 1024), 0, actionable ? 8000 : 4500)
-    tHasAction = actionable
-    keepToast = actionable
-    if (!actionable) toastKill.restart()
+      BatteryModel.notificationText(s[3], 1024), 0, 8000)
+    keepToast = true
   }
   function dismissNotification() {
     keepToast = false
     endTakeover()
     Quickshell.execDetached(["omarchy-shell", "-q", "notifications", "dismissOne"])
-  }
-  function invokeNotification(actionIndex) {
-    if (actionIndex > 0)
-      Quickshell.execDetached(["omarchy-shell", "-q", "notifications", "invokeAction", String(actionIndex)])
-    else
-      Quickshell.execDetached(["omarchy-shell", "-q", "notifications", "invokeLast"])
-    keepToast = false
-    endTakeover()
-  }
-  function openNotificationActions() {
-    keepToast = false
-    endTakeover()
-    Quickshell.execDetached(["omarchy-shell", "-q", "notifications", "keyboard"])
   }
   readonly property string notificationIconSource: {
     var icon = BatteryModel.safeIconName(tIcon)
@@ -950,7 +930,14 @@ Item {
     else page = 0
     syncWifiScanner()
   }
-  onSettingsFocusChanged: { closeSettingsContext(); syncWifiScanner() }
+  onSettingsFocusChanged: {
+    closeSettingsContext()
+    syncWifiScanner()
+    if (root.settingsFocus !== "bluetooth") {
+      root.btAdapter.discovering = false
+      root.btOwesStop = false
+    }
+  }
 
   // The passphrase goes in on stdin so it never shows up in the process list.
   Process {
@@ -1004,7 +991,6 @@ Item {
 
   // ---- System glance: /proc is read directly, only while page 2 is visible.
   property var cpuHist: []
-  property var netHist: []
   property real cpuNow: 0
   property int memNow: 0
   property real rxRate: 0
@@ -1049,7 +1035,6 @@ Item {
         var secs = (now - root.lastNetAt) / 1000
         root.rxRate = Math.max(0, (n[0] - root.lastNet[0]) / secs)
         root.txRate = Math.max(0, (n[1] - root.lastNet[1]) / secs)
-        root.netHist = root.pushHist(root.netHist, root.rxRate + root.txRate)
       }
       root.lastNet = n
       root.lastNetAt = now
@@ -1062,10 +1047,10 @@ Item {
     triggeredOnStart: true
     onTriggered: { statFile.reload(); memFile.reload(); netFile.reload() }
   }
-  // `omarchy-shell io.github.kushalmeghani1644.island <fn>`: drive and inspect
+  // `omarchy-shell io.github.tringuyen.island <fn>`: drive and inspect
   // the island from scripts.
   ShellIpc {
-    target: "io.github.kushalmeghani1644.island"
+    target: "io.github.tringuyen.island"
     function press(kind: string): string { root.pressStatus(kind); return "ok" }
     function media(action: string): string {
       var p = root.player
@@ -1158,7 +1143,7 @@ Item {
       return JSON.stringify({ dnd: root.stDnd, night: root.stNight, awake: root.stAwake, sudo: root.stSudo,
         rec: root.stRec, rem: root.stRem, media: root.hasMedia, playing: root.playing, weather: root.weather,
         mic: root.micOn, cam: root.camOn, caps: root.capsState, page: root.page, pos: root.pos, len: root.len,
-        cpu: root.cpuNow, mem: root.memNow, rx: root.rxRate, tx: root.txRate, hasAction: root.tHasAction,
+        cpu: root.cpuNow, mem: root.memNow, rx: root.rxRate, tx: root.txRate,
         tip: root.tipText, tipPending: root.tipPending, tipCx: root.tipCx, clocks: root.clocks, takeover: root.takeover, expanded: root.expanded, w: root.targetW, h: root.targetH,
         lyrics: root.lyricsEnabled, lyricIdx: root.lyricIndex, lyricLines: root.hasSyncedLines ? root.lyrics.lines.length : 0,
         pillW: Math.round(pill.width), pillY: Math.round(pill.y),
@@ -1179,7 +1164,8 @@ Item {
         zone: [Math.round(hitZone.x), Math.round(hitZone.y), Math.round(hitZone.width), Math.round(hitZone.height)],
         pillH: Math.round(pill.height),
         controls: root.panelControls.map(function(c) { return c.id }),
-        widgets: root.barWidgets.map(function(w) { return w.id }) })
+        widgets: root.barWidgets.map(function(w) { return w.id }),
+        apps: root.appRowItems.map(function(a) { return a.label }) })
     }
   }
 
@@ -1981,11 +1967,10 @@ Item {
         var parsed = null
         try { parsed = JSON.parse(text) } catch (e) { parsed = null }
         root.launcherCommands = parsed && parsed.ok && Array.isArray(parsed.commands) ? parsed.commands : []
-        root.launcherCommandsLoaded = true
       }
     }
     onExited: function(code) {
-      if (code !== 0) root.launcherCommandsLoaded = true
+      if (code !== 0) root.launcherCommands = []
     }
   }
   FileView {
@@ -2153,6 +2138,16 @@ Item {
     "omarchy.mv7plus": "󰍬",
     "omarchy.system-update": "󰚰",
     "omarchy.keyboard-layout": "󰌌",
+    "omarchy.tailscale": "󰖂",
+    "omarchy.camera": "󰄀",
+    "im0001gt.screens": "󰕴",
+    "dizziee.system-updates": "󰏗",
+    "meviusisback.hw-monitor": "󰍛",
+    "io.github.majkelll.omarchy-docker": "󰡨",
+    "io.github.randazraik.xray": "󰮄",
+    "io.github.juancasanueva.plugin-manager": "󰐱",
+    "jankeesvw.notification-center": "󰂚",
+    "tenzin.live-wallpaper": "󰸉",
     "kushal.pomodoro": "󰔛",
     "devinblack001.sysinfo": "󰍛",
     "crmne.lyrics": "\u{F0370}",
@@ -2461,9 +2456,164 @@ Item {
     }
     return out
   }
-  readonly property bool trayRowVisible: trayItems.length > 0
-  readonly property var trayVisibleItems: trayItems.length > 12 ? trayItems.slice(0, 11) : trayItems
-  readonly property int trayOverflow: Math.max(0, trayItems.length - trayVisibleItems.length)
+  // Open windows, grouped by their desktop entry, so the Apps row shows every
+  // running app and not only the handful that publish a tray icon.
+  function desktopEntryForAppId(appId) {
+    var id = String(appId || "").trim()
+    if (!id) return null
+    try {
+      var found = DesktopEntries.heuristicLookup(id)
+      if (found) return found
+    } catch (e) { /* fall through to the id scan */ }
+    var values = DesktopEntries.applications ? DesktopEntries.applications.values : []
+    var lower = id.toLowerCase()
+    for (var i = 0; i < values.length; i++) {
+      var entry = values[i]
+      if (!entry) continue
+      var cls = String(entry.startupClass || "").toLowerCase()
+      var eid = String(entry.id || "").toLowerCase()
+      if (cls === lower || eid === lower || eid.replace(/\.desktop$/, "") === lower) return entry
+    }
+    // Window classes do not always equal the desktop id (Orca's is orca-ide
+    // while its entry is stably-orca). Fall back to a distinctive name token.
+    var tokens = lower.split(/[^a-z0-9]+/).filter(function(t) {
+      return t.length >= 4 && t !== "desktop" && t !== "org" && t !== "com"
+    })
+    for (var j = 0; j < values.length; j++) {
+      var candidate = values[j]
+      if (!candidate) continue
+      var fields = [candidate.id, candidate.startupClass, candidate.icon, candidate.name]
+      for (var f = 0; f < fields.length; f++) {
+        var field = String(fields[f] || "").toLowerCase()
+        if (!field) continue
+        for (var k = 0; k < tokens.length; k++) {
+          if (field === tokens[k] || field.indexOf(tokens[k]) >= 0) return candidate
+        }
+      }
+    }
+    return null
+  }
+  function runningAppIcon(entry, appId) {
+    var names = []
+    if (entry && entry.icon) names.push(String(entry.icon))
+    if (appId) names.push(String(appId))
+    if (entry && entry.id) names.push(String(entry.id))
+    var appLibrary = root.shell ? root.shell.appLibrary : null
+    if (appLibrary && typeof appLibrary.iconSource === "function")
+      return appLibrary.iconSource(names.length > 0 ? names : "application-x-executable")
+    for (var i = 0; i < names.length; i++) {
+      var path = Quickshell.iconPath(names[i], true)
+      if (path) return path
+    }
+    return Quickshell.iconPath("application-x-executable", true)
+  }
+  readonly property var runningApps: {
+    var values = Hyprland.toplevels ? Hyprland.toplevels.values : []
+    var groups = []
+    var byKey = {}
+    for (var i = 0; i < values.length; i++) {
+      var toplevel = values[i]
+      if (!toplevel) continue
+      var wayland = toplevel.wayland
+      var ipc = toplevel.lastIpcObject || {}
+      var appId = String((wayland && wayland.appId) || ipc["class"] || "").trim()
+      if (!appId) continue
+      var workspace = toplevel.workspace || null
+      var minimized = !!workspace && String(workspace.name || "") === "special:minimized"
+      if (wayland && wayland.parent && !minimized) continue
+      var address = String(toplevel.address || ipc.address || "").trim()
+      if (!address) continue
+      var entry = desktopEntryForAppId(appId)
+      var key = entry && String(entry.id || "") !== "" ? String(entry.id) : appId
+      var group = byKey[key]
+      if (!group) {
+        var label = String((entry && entry.name) || (wayland && wayland.title) || ipc.title || appId)
+        group = {
+          key: key, appId: appId, label: label,
+          icon: runningAppIcon(entry, appId),
+          windows: []
+        }
+        byKey[key] = group
+        groups.push(group)
+      }
+      var focusOrder = Number(ipc.focusHistoryID)
+      if (isNaN(focusOrder)) focusOrder = 9999
+      group.windows.push({
+        address: address,
+        title: String((wayland && wayland.title) || ipc.title || ""),
+        minimized: minimized,
+        focusOrder: focusOrder
+      })
+    }
+    return groups
+  }
+  function trayMatchesApp(item, group) {
+    if (!item || !group) return false
+    var candidates = [
+      root.trayLabel(item).replace(/[^a-z0-9]/gi, "").toLowerCase(),
+      String(item.title || "").replace(/[^a-z0-9]/gi, "").toLowerCase(),
+      String(item.id || "").split("_")[0].replace(/[^a-z0-9]/gi, "").toLowerCase()
+    ]
+    var names = [group.label, group.appId, group.key]
+    for (var n = 0; n < names.length; n++) {
+      var hay = String(names[n] || "").replace(/\.desktop$/i, "").replace(/[^a-z0-9]/gi, "").toLowerCase()
+      if (hay.length < 3) continue
+      for (var c = 0; c < candidates.length; c++) {
+        var token = candidates[c]
+        if (token.length >= 3 && (token === hay || hay.indexOf(token) >= 0 || token.indexOf(hay) >= 0))
+          return true
+      }
+    }
+    return false
+  }
+  readonly property var appRowItems: {
+    var groups = runningApps
+    var trays = trayItems
+    var used = {}
+    var out = []
+    for (var g = 0; g < groups.length; g++) {
+      var group = groups[g]
+      var tray = null
+      for (var t = 0; t < trays.length; t++) {
+        if (used[t]) continue
+        if (trayMatchesApp(trays[t], group)) { used[t] = true; tray = trays[t]; break }
+      }
+      out.push({
+        kind: "app", key: group.key, label: group.label, icon: group.icon,
+        glyph: "󰀻", trayItem: tray, windows: group.windows
+      })
+    }
+    for (var j = 0; j < trays.length; j++) {
+      if (used[j]) continue
+      out.push({
+        kind: "tray", key: String(trays[j].id || ("tray-" + j)), label: trayLabel(trays[j]),
+        icon: String(trays[j].icon || ""), glyph: "󰀻", trayItem: trays[j], windows: []
+      })
+    }
+    return out
+  }
+  function activateRunningApp(app) {
+    if (!app || !app.windows || app.windows.length === 0) return
+    var win = app.windows[0]
+    for (var i = 1; i < app.windows.length; i++)
+      if (app.windows[i].focusOrder < win.focusOrder) win = app.windows[i]
+    var address = String(win.address || "").trim()
+    if (!address) return
+    if (address.indexOf("0x") !== 0) address = "0x" + address
+    if (!/^0x[0-9a-f]+$/i.test(address)) return
+    var target = 'window = "address:' + address + '"'
+    if (win.minimized) {
+      var monitor = Hyprland.focusedMonitor
+      var ws = monitor && monitor.activeWorkspace ? monitor.activeWorkspace.id : -1
+      if (ws >= 1)
+        Hyprland.dispatch('hl.dsp.window.move({ workspace = "' + ws + '", ' + target + ' })')
+    }
+    Hyprland.dispatch('hl.dsp.focus({ ' + target + ' })')
+    Hyprland.dispatch('hl.dsp.window.alter_zorder({ mode = "top", ' + target + ' })')
+  }
+  readonly property bool trayRowVisible: appRowItems.length > 0
+  readonly property var trayVisibleItems: appRowItems.length > 12 ? appRowItems.slice(0, 11) : appRowItems
+  readonly property int trayOverflow: Math.max(0, appRowItems.length - trayVisibleItems.length)
   function trayLabel(item) {
     if (!item) return ""
     var tip = String(item.tooltipTitle || "").trim()
@@ -2755,6 +2905,17 @@ Item {
     onTriggered: {
       root.btOwesStop = true
       root.btAdapter.discovering = true
+    }
+  }
+  // Hard-stop discovery if the user switches away from bluetooth while the
+  // first scan is still pending (btOwesStop not yet set).
+  Connections {
+    target: root.btAdapter
+    function onEnabledChanged() {
+      if (!root.btAdapter.enabled) {
+        root.btAdapter.discovering = false
+        root.btOwesStop = false
+      }
     }
   }
   Timer {
@@ -3066,8 +3227,7 @@ Item {
     if (menuSwitching) return compactW
     if (launcherOpen) return launcherWidth
     if (trayMenuOpen) return maxCardW
-    if (takeover === "notif") return notificationActions.length > 1 ? 460
-      : (notificationActions.length > 0 ? 420 : 380)
+    if (takeover === "notif") return 380
     if (takeover === "volume" || takeover === "brightness") return 260
     if (takeover === "charging" || takeover === "unplugged") return 284
     if (takeover === "workspace") return 130
@@ -3537,9 +3697,7 @@ Item {
           }
           Column {
             anchors.verticalCenter: parent.verticalCenter
-            width: parent.width - (root.notificationActions.length > 2 ? 300
-              : (root.notificationActions.length === 2 ? 246
-              : (root.notificationActions.length === 1 ? 170 : 88)))
+            width: parent.width - 100
             spacing: 1
             T {
               width: parent.width
@@ -3551,54 +3709,14 @@ Item {
               text: root.tBody; elide: Text.ElideRight
               font.pixelSize: 12
             }
-            TapHandler { onTapped: root.invokeNotification(0) }
+            TapHandler { onTapped: root.dismissNotification() }
           }
-          Row {
+          IconBtn {
+            glyph: "󰅖"
+            ink: root.dim
+            box: 28
             anchors.verticalCenter: parent.verticalCenter
-            spacing: 6
-            Repeater {
-              model: root.notificationActions.slice(0, 2)
-              delegate: Rectangle {
-                required property var modelData
-                width: Math.min(76, Math.max(48, actionText.implicitWidth + 18))
-                height: 28; radius: 14
-                color: notificationActionArea.pressed ? Qt.darker(root.accent, 1.4) : root.accent
-                T {
-                  id: actionText
-                  anchors.centerIn: parent
-                  width: parent.width - 12
-                  horizontalAlignment: Text.AlignHCenter
-                  text: modelData.label
-                  elide: Text.ElideRight
-                  color: "#000000"; font.pixelSize: 10; font.bold: true
-                }
-                MouseArea {
-                  id: notificationActionArea
-                  anchors.fill: parent
-                  onClicked: root.invokeNotification(modelData.index)
-                }
-              }
-            }
-            Rectangle {
-              visible: root.notificationActions.length > 2
-              width: 48; height: 28; radius: 14
-              color: moreActionsArea.pressed ? root.chip : "transparent"
-              border.width: 1
-              border.color: root.dim
-              T { anchors.centerIn: parent; text: strings.t("notifications.more"); color: root.fg; font.pixelSize: 10 }
-              MouseArea {
-                id: moreActionsArea
-                anchors.fill: parent
-                onClicked: root.openNotificationActions()
-              }
-            }
-            IconBtn {
-              glyph: "󰅖"
-              ink: root.dim
-              box: 28
-              anchors.verticalCenter: parent.verticalCenter
-              onHit: root.dismissNotification()
-            }
+            onHit: root.dismissNotification()
           }
         }
 
@@ -4031,8 +4149,9 @@ Item {
             }
           }
 
-          // System tray: one chip per running app. Left click runs the primary
-          // action, middle the secondary, right the app's own D-Bus menu.
+          // Running apps and tray-only apps: one chip per app. Left click focuses
+          // a running window (or runs a tray item's primary action); right click
+          // opens the app's tray menu when it has one.
           Item {
             visible: root.trayRowVisible
             width: parent.width; height: visible ? 28 : 0
@@ -4047,24 +4166,38 @@ Item {
                   width: 28; height: 28; radius: 8
                   color: trayChip.containsMouse ? root.chip : "transparent"
                   Behavior on color { ColorAnimation { duration: Style.duration(80) } }
-                  TrayGlyph { anchors.centerIn: parent; width: 17; height: 17; icon: modelData.icon }
+                  TrayGlyph {
+                    id: appRowGlyph
+                    visible: String(modelData.icon || "").length > 0
+                    anchors.centerIn: parent; width: 17; height: 17; icon: modelData.icon
+                  }
+                  G {
+                    visible: !appRowGlyph.visible
+                    anchors.centerIn: parent
+                    text: modelData.glyph || "󰀻"
+                    font.pixelSize: 15
+                  }
                   MouseArea {
                     id: trayChip
                     anchors.fill: parent
                     acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
-                    onEntered: root.showTip(root.trayLabel(modelData), parent)
+                    onEntered: root.showTip(modelData.label, parent)
                     onExited: root.hideTip(parent)
                     onPressed: function(mouse) {
-                      if (mouse.button === Qt.RightButton) {
-                        root.openTrayMenu(modelData)
+                      if (mouse.button === Qt.RightButton && modelData.trayItem) {
+                        root.openTrayMenu(modelData.trayItem)
                         mouse.accepted = true
                       }
                     }
                     onClicked: function(mouse) {
-                      if (mouse.button === Qt.RightButton) mouse.accepted = true
-                      else root.pressTrayItem(modelData, mouse.button)
+                      if (mouse.button === Qt.RightButton) { mouse.accepted = true; return }
+                      if (modelData.kind === "app") {
+                        if (mouse.button === Qt.LeftButton) root.activateRunningApp(modelData)
+                      } else {
+                        root.pressTrayItem(modelData.trayItem, mouse.button)
+                      }
                     }
                   }
                 }
@@ -4077,7 +4210,7 @@ Item {
                 MouseArea {
                   id: overflowMouse
                   anchors.fill: parent; hoverEnabled: true
-                  onEntered: root.showTip("More tray apps in the bar", parent)
+                  onEntered: root.showTip("More apps", parent)
                   onExited: root.hideTip(parent)
                 }
               }

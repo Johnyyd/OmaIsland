@@ -4,7 +4,7 @@ const Settings = require("../Settings.js")
 
 test("fills a bare entry from the cache after disable/re-enable", () => {
   const result = Settings.fill(
-    { id: "io.github.kushalmeghani1644.island" },
+    { id: "io.github.tringuyen.island" },
     { lyrics: true, weather: true, opacity: 0.7 })
   assert.deepEqual(result.settings, { lyrics: true, weather: true, opacity: 0.7 })
   assert.deepEqual(result.cache, { lyrics: true, weather: true, opacity: 0.7 })

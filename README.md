@@ -13,8 +13,8 @@ a fresh screenshot, media and a hovering cursor.
 > **A maintained fork, published as OmaIsland.** Island was created by
 > **Ezz El Dine Ayman ([@Fantomas175](https://github.com/Fantomas175))** — all
 > credit for the original plugin and its design is theirs. This fork is
-> maintained by **Kushal Meghani
-> ([@KushalMeghani1644](https://github.com/KushalMeghani1644))** and carries
+> maintained by **Tri Nguyen
+> ([@tringuyen](https://github.com/Johnyyd))** and carries
 > the project forward with fixes and new features; see
 > [the upstream repo](https://github.com/Fantomas175/omarchy-island-plugin)
 > for the original. The live-lyrics page additionally borrows LRC parsing and
@@ -125,20 +125,21 @@ The IPC routes are `menu weather`, `menu clocks` and `menu agents`, so they can
 be bound like the other menus:
 
 ```lua
-o.bind("SUPER + SHIFT + W", "Weather", "omarchy-shell io.github.kushalmeghani1644.island menu weather")
-o.bind("SUPER + SHIFT + T", "World clock", "omarchy-shell io.github.kushalmeghani1644.island menu clocks")
-o.bind("SUPER + SHIFT + A", "AI usage", "omarchy-shell io.github.kushalmeghani1644.island menu agents")
+o.bind("SUPER + SHIFT + W", "Weather", "omarchy-shell io.github.tringuyen.island menu weather")
+o.bind("SUPER + SHIFT + T", "World clock", "omarchy-shell io.github.tringuyen.island menu clocks")
+o.bind("SUPER + SHIFT + A", "AI usage", "omarchy-shell io.github.tringuyen.island menu agents")
 ```
 
 ## System tray
 
-The controls card carries a row of the running StatusNotifierItems, the same
-icons the bar's tray widget reads. Left-click an icon to run the app's primary
-action, middle-click for its secondary action, and right-click to open the app's
-own menu inside the Island. Apps that publish no D-Bus menu, such as Windows
-apps under Wine, draw their own context menu at the pointer instead. Hovering an
-icon names the app. More than a dozen apps collapse into a "+N" chip; the bar's
-tray drawer remains the place to pin or hide them.
+The controls card's Apps row shows every open window, grouped by app, alongside
+any tray-only StatusNotifierItems the bar's tray widget reads. Left-click a
+running app to focus its window, or a tray-only app to run its primary action;
+right-click opens the app's own tray menu inside the Island when it publishes
+one. Apps that publish no D-Bus menu, such as Windows apps under Wine, draw
+their own context menu at the pointer instead. Hovering an icon names the app.
+More than a dozen apps collapse into a "+N" chip; the bar's tray drawer remains
+the place to pin or hide tray items.
 
 ![A tray app's own menu opened inside the Island](preview-tray.png)
 
@@ -164,11 +165,11 @@ Omarchy's stock panel shortcuts can open these menus instead. Add the rebinds
 to `~/.config/hypr/bindings.lua` and reload Hyprland:
 
 ```lua
-o.rebind("SUPER + SPACE", "Island launcher", "omarchy-shell io.github.kushalmeghani1644.island launcher")
-o.rebind("SUPER + CTRL + P", "Battery", "omarchy-shell io.github.kushalmeghani1644.island menu battery")
-o.rebind("SUPER + CTRL + N", "Wi-Fi", "omarchy-shell io.github.kushalmeghani1644.island menu wifi")
-o.rebind("SUPER + CTRL + B", "Bluetooth", "omarchy-shell io.github.kushalmeghani1644.island menu bluetooth")
-o.bind("SUPER + CTRL + ALT + L", "Live lyrics", "omarchy-shell io.github.kushalmeghani1644.island lyrics")
+o.rebind("SUPER + SPACE", "Island launcher", "omarchy-shell io.github.tringuyen.island launcher")
+o.rebind("SUPER + CTRL + P", "Battery", "omarchy-shell io.github.tringuyen.island menu battery")
+o.rebind("SUPER + CTRL + N", "Wi-Fi", "omarchy-shell io.github.tringuyen.island menu wifi")
+o.rebind("SUPER + CTRL + B", "Bluetooth", "omarchy-shell io.github.tringuyen.island menu bluetooth")
+o.bind("SUPER + CTRL + ALT + L", "Live lyrics", "omarchy-shell io.github.tringuyen.island lyrics")
 ```
 
 The service-menu shortcuts open without moving the mouse. Switching between
@@ -227,10 +228,10 @@ OmaIsland needs Omarchy Quattro (the Quickshell shell). It installs as a
 service plugin:
 
 ```sh
-omarchy plugin add https://github.com/KushalMeghani1644/OmaIsland --enable
+omarchy plugin add https://github.com/Johnyyd/OmaIsland --enable
 ```
 
-The plugin ID is `io.github.kushalmeghani1644.island`. `keepLoaded` is set, so
+The plugin ID is `io.github.tringuyen.island`. `keepLoaded` is set, so
 the plugin survives rescans; run `omarchy restart shell` once after updating to
 load new code.
 
@@ -246,7 +247,7 @@ omarchy plugin remove maestro.island
 
 Then install OmaIsland as above. If you kept settings under the old
 `maestro.island` block in `~/.config/omarchy/shell.json`, copy them into the
-new `io.github.kushalmeghani1644.island` block.
+new `io.github.tringuyen.island` block.
 
 ### Alongside the original Island
 
@@ -257,8 +258,8 @@ will see two pills.
 ## Remove
 
 ```sh
-omarchy plugin disable io.github.kushalmeghani1644.island   # turn it off, keep the files
-omarchy plugin remove io.github.kushalmeghani1644.island    # disable and delete the plugin folder
+omarchy plugin disable io.github.tringuyen.island   # turn it off, keep the files
+omarchy plugin remove io.github.tringuyen.island    # disable and delete the plugin folder
 ```
 
 The shell's own toasts and notifications return as soon as the island is
@@ -277,7 +278,7 @@ The plugin reads its own entry in `~/.config/omarchy/shell.json` and follows edi
 
 ```json
 {
-  "id": "io.github.kushalmeghani1644.island",
+  "id": "io.github.tringuyen.island",
   "opacity": 0.7,
   "weather": false,
   "lyrics": true,
@@ -334,5 +335,5 @@ node --test tests/
 
 ## License
 
-MIT — © 2026 Ezz El Dine Ayman (original Island), © 2026 Kushal Meghani
+MIT — © 2026 Ezz El Dine Ayman (original Island), © 2026 Tri Nguyen
 (OmaIsland fork changes). See [LICENSE](LICENSE).
