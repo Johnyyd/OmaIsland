@@ -57,6 +57,11 @@ a fresh screenshot, media and a hovering cursor.
   world-clock and Shure MV7+ widgets get one too. Weather, the world clock and
   AI usage are also drawn natively inside the Island, so their chips and footer
   buttons open in-island menus instead of another window.
+- Recent notifications are kept in a history menu under the bell chip in the
+  clock card's footer: this session's notifications merged with the
+  notification service's archive, newest first. Clicking one opens its source,
+  the way its own card would: it runs the notification's command, focuses the
+  sending app's window, opens its site, or launches the app.
 - A full launcher in the pill: Super+Alt+Space turns the Island into a search
   field for applications, open windows, Omarchy commands, files and folders,
   and the web. Results are keyboard-navigable (arrows, Tab, Enter, Escape) and
@@ -182,6 +187,7 @@ o.rebind("SUPER + CTRL + P", "Battery", "omarchy-shell io.github.tringuyen.islan
 o.rebind("SUPER + CTRL + N", "Wi-Fi", "omarchy-shell io.github.tringuyen.island menu wifi")
 o.rebind("SUPER + CTRL + B", "Bluetooth", "omarchy-shell io.github.tringuyen.island menu bluetooth")
 o.bind("SUPER + CTRL + ALT + L", "Live lyrics", "omarchy-shell io.github.tringuyen.island lyrics")
+o.rebind("SUPER + SHIFT + ALT + COMMA", "Notification history", "omarchy-shell io.github.tringuyen.island menu notifications")
 ```
 
 The service-menu shortcuts open without moving the mouse. Switching between
@@ -196,6 +202,15 @@ opening Omarchy's own menu. Pressing `SUPER + ALT + SPACE` widens the Island
 into a search field, and pressing it again (or Escape) closes it. The IPC
 commands are `launcher` to toggle and `search <query>` to open with text
 already filled in.
+
+`SUPER + SHIFT + ALT + COMMA` normally replays recent notifications as cards
+through the stock notification service; the rebind above opens the Island's
+notification history instead. That menu — the bell chip in the clock card's
+footer, or `menu notifications` over IPC — lists what this session saw merged
+with the service's own history file (24 hours), plus the notification
+center's archive when that plugin is installed (30 days). Clicking a row
+opens its source: the notification's `--exec` command when it carries one,
+else the sending app's window, else its site, else the app itself.
 
 ## Launcher
 

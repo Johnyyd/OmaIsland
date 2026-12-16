@@ -17,6 +17,14 @@
   "battery.profileBalanced": "Balanced",
   "battery.profilePerformance": "Performance",
   "notifications.more": "More",
+  "notifications.title": "Notifications",
+  "notifications.recent": "Recent",
+  "notifications.empty": "No notifications yet.",
+  "notifications.openHint": "Click to open the source",
+  "notifications.count": {
+    "one": "%1 notification",
+    "other": "%1 notifications"
+  },
   "wifi.title": "Wi-Fi",
   "wifi.networks": "NETWORKS",
   "wifi.available": "%1 found",

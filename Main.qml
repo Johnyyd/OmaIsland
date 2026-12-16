@@ -14,6 +14,7 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui as Ui
 import "BatteryModel.js" as BatteryModel
+import "NotificationModel.js" as NotificationModel
 import "LauncherModel.js" as LauncherModel
 import "IslandMenus.js" as IslandMenus
 import "Lyrics.js" as Lyrics
@@ -357,7 +358,7 @@ Item {
   property string settingsFocus: "battery"
   property string pendingSettingsFocus: "battery"
   property bool menuSwitching: false
-  readonly property var menuSections: ["battery", "wifi", "bluetooth", "weather", "clocks", "agents"]
+  readonly property var menuSections: ["battery", "wifi", "bluetooth", "weather", "clocks", "agents", "notifications"]
   property bool pendingLyricsPage: false
   property bool settingsContextOpen: false
   property string settingsContextKind: ""
@@ -532,9 +533,50 @@ Item {
       }
     }
   }
+  // ---- Notification history: everything seen this session, merged with the
+  //      notification service's own 24-hour history file. The service writes
+  //      a row to history.json when its card closes, silenced ones included,
+  //      so the file follows it here and the two copies dedupe by content.
+  property var memoryNotifications: []
+  property var notificationHistoryEntries: []
+  // The notification center plugin archives into its own store and keeps it
+  // for thirty days; when it is not installed the file is simply absent.
+  property var notificationArchiveEntries: []
+  readonly property var notificationEntries: NotificationModel.mergeEntries(
+    root.memoryNotifications,
+    root.notificationHistoryEntries.concat(root.notificationArchiveEntries), 100)
+  FileView {
+    id: notifHistoryFile
+    path: root.stateDir + "/omarchy/notifications/history.json"
+    watchChanges: true
+    printErrors: false
+    onLoaded: root.notificationHistoryEntries =
+      NotificationModel.parseHistory(text(), Date.now() / 1000, 100)
+    onLoadFailed: root.notificationHistoryEntries = []
+    onFileChanged: reload()
+  }
+  FileView {
+    id: notifArchiveFile
+    path: root.stateDir + "/omarchy-notification-center/archive.jsonl"
+    watchChanges: true
+    printErrors: false
+    onLoaded: root.notificationArchiveEntries =
+      NotificationModel.parseHistory(text(), Date.now() / 1000, 100, 30 * 86400)
+    onLoadFailed: root.notificationArchiveEntries = []
+    onFileChanged: reload()
+  }
+  function recordNotification(entry) {
+    var clean = NotificationModel.normalizeEntry(entry)
+    if (!clean) return
+    root.memoryNotifications = [clean].concat(root.memoryNotifications).slice(0, 50)
+  }
   function finishNotification() {
     var s = nStrings
     if (s[0] === "omarchy-action" || (s[2] === "" && s[3] === "")) return
+    recordNotification({
+      key: "session-" + Date.now(), app: s[0], appIcon: s[1],
+      summary: s[2], body: s[3], source: s[0], urgency: 1, ts: Date.now() / 1000
+    })
     if (stDnd) return
     if (hovered || forcedOpen || settingsMenuOpen || trayMenuOpen || launcherOpen) return
     tAppName = BatteryModel.notificationText(s[0], 128)
@@ -554,6 +596,85 @@ Item {
   }
   Process { id: killProc; command: ["omarchy-shell", "-q", "notifications", "dismissOne"] }
   Timer { id: toastKill; interval: 60; onTriggered: if (!killProc.running) killProc.running = true }
+
+  // Open windows with the ids a notification can be matched by, pid included.
+  function notificationWindows() {
+    var values = Hyprland.toplevels ? Hyprland.toplevels.values : []
+    var out = []
+    for (var i = 0; i < values.length; i++) {
+      var toplevel = values[i]
+      if (!toplevel) continue
+      var wayland = toplevel.wayland
+      var ipc = toplevel.lastIpcObject || {}
+      var appId = String((wayland && wayland.appId) || ipc["class"] || "").trim()
+      var address = String(toplevel.address || ipc.address || "").trim()
+      if (!address) continue
+      var workspace = toplevel.workspace || null
+      var entry = appId !== "" ? desktopEntryForAppId(appId) : null
+      var focusOrder = Number(ipc.focusHistoryID)
+      out.push({
+        address: address,
+        minimized: !!workspace && String(workspace.name || "") === "special:minimized",
+        appId: appId,
+        key: entry && String(entry.id || "") !== "" ? String(entry.id) : appId,
+        label: String((entry && entry.name) || (wayland && wayland.title) || ipc.title || appId),
+        title: String((wayland && wayland.title) || ipc.title || ""),
+        pid: Number(ipc.pid) || 0,
+        focusOrder: isNaN(focusOrder) ? 9999 : focusOrder
+      })
+    }
+    return out
+  }
+  // The source app's icon for a history row, resolved like an Apps row icon.
+  // Empty when nothing names the app, so the row draws its initial instead.
+  function notificationRowIcon(entry) {
+    if (!entry) return ""
+    var iconName = String(entry.appIcon || "").trim()
+    if (iconName.indexOf("/") === 0) return "file://" + iconName
+    if (iconName.indexOf("image://qsimage/") === 0 || iconName.indexOf("image://icon/") === 0)
+      iconName = iconName.slice(iconName.indexOf("/", 8) + 1)
+    var safe = BatteryModel.safeIconName(iconName)
+    var desktop = safe !== "" ? desktopEntryForAppId(safe) : null
+    if (!desktop) desktop = desktopEntryForAppId(entry.app) || desktopEntryForAppId(entry.source)
+    if (!desktop && safe === "") return ""
+    return runningAppIcon(desktop, safe !== "" ? safe : String(desktop.id || ""))
+  }
+  // Open a notification's source the way its own card would: its --exec
+  // command, its window, its site, or its app.
+  function activateNotification(entry) {
+    if (!entry) return
+    closeSettingsMenu()
+    var argv = NotificationModel.parseExecArgv(entry.execArgv)
+    if (argv) { Quickshell.execDetached(argv); return }
+    var win = NotificationModel.findWindow(entry, notificationWindows())
+    if (win) {
+      pendingWindowFocus = win
+      windowFocusTimer.restart()
+      return
+    }
+    var host = NotificationModel.hostnameOf(entry.source)
+    if (host) {
+      Quickshell.execDetached(["omarchy", "launch", "browser", "https://" + host + "/"])
+      return
+    }
+    if (entry.link && LauncherModel.isUrl(entry.link)) {
+      Quickshell.execDetached(["omarchy", "launch", "browser", LauncherModel.normalizeUrl(entry.link)])
+      return
+    }
+    var desktop = desktopEntryForAppId(entry.appIcon)
+      || desktopEntryForAppId(entry.app) || desktopEntryForAppId(entry.source)
+    var lib = root.shell ? root.shell.appLibrary : null
+    if (desktop && lib && typeof lib.launch === "function") {
+      lib.launch(desktop.id, desktop.name)
+      return
+    }
+    if (desktop && String(desktop.id || "") !== "") {
+      Quickshell.execDetached(["gtk-launch", String(desktop.id).replace(/\.desktop$/, "") + ".desktop"])
+      return
+    }
+    if (String(entry.app || "") !== "")
+      Quickshell.execDetached(["omarchy-hyprland-focus-app", String(entry.app)])
+  }
 
   // ---- Volume
   readonly property var sink: Pipewire.defaultAudioSink
@@ -1179,7 +1300,8 @@ Item {
         controls: root.panelControls.map(function(c) { return c.id }),
         widgets: root.barWidgets.map(function(w) { return w.id }),
         apps: root.appRowItems.map(function(a) { return a.label }),
-        openWindows: root.launcherWindowItems.length })
+        openWindows: root.launcherWindowItems.length,
+        notifications: root.notificationEntries.length })
     }
   }
 
@@ -3116,6 +3238,7 @@ Item {
     : settingsFocus === "weather" ? strings.t("weather.title")
     : settingsFocus === "clocks" ? strings.t("clocks.title")
     : settingsFocus === "agents" ? strings.t("agents.title")
+    : settingsFocus === "notifications" ? strings.t("notifications.title")
     : strings.t("battery.title")
   readonly property string settingsGlyph: settingsFocus === "wifi"
       ? (root.connectedWifi ? "󰤨" : (Networking.wifiEnabled ? "󰤭" : "󰤮"))
@@ -3125,12 +3248,17 @@ Item {
       ? (root.weatherReport ? root.weatherReport.glyph : "󰖐")
     : settingsFocus === "clocks" ? "󰥔"
     : settingsFocus === "agents" ? "󱚣"
+    : settingsFocus === "notifications" ? "󰂚"
     : root.batteryGlyph
   readonly property string settingsStatus: settingsFocus === "wifi" ? root.wifiLabel
     : settingsFocus === "bluetooth" ? root.btLabel
     : settingsFocus === "weather" ? root.weatherMenuStatus
     : settingsFocus === "clocks" ? root.clocksMenuStatus
     : settingsFocus === "agents" ? root.agentsMenuStatus
+    : settingsFocus === "notifications"
+      ? (root.notificationEntries.length > 0
+         ? strings.tn("notifications.count", root.notificationEntries.length).arg(root.notificationEntries.length)
+         : strings.t("notifications.empty"))
     : root.batteryStateLabel + (root.batteryInfo.rate ? " · " + root.batteryReading("rate") : "")
 
   // ---- Battery: live UPower state, readings and the persisted 24-hour tally.
@@ -4239,6 +4367,15 @@ Item {
               tip: strings.t("agents.title") + (root.agentsAlert ? " · " + strings.t("agents.nearLimit") : "")
               onHit: root.toggleSettingsMenu("agents")
             }
+            RoundChip {
+              box: 24
+              glyph: "󰂚"
+              tip: strings.t("notifications.title")
+                + (root.notificationEntries.length > 0
+                   ? " · " + strings.tn("notifications.count", root.notificationEntries.length).arg(root.notificationEntries.length)
+                   : "")
+              onHit: root.toggleSettingsMenu("notifications")
+            }
           }
         }
 
@@ -4576,13 +4713,17 @@ Item {
               }
               IconBtn {
                 visible: root.settingsFocus === "weather" || root.settingsFocus === "clocks"
-                  || root.settingsFocus === "agents"
+                  || root.settingsFocus === "agents" || root.settingsFocus === "notifications"
                 glyph: "󰑓"; box: 24; ink: root.dim
                 tip: strings.t("menu.refresh")
                 anchors.verticalCenter: parent.verticalCenter
                 onHit: {
                   if (root.settingsFocus === "weather") root.refreshWeather(true)
                   else if (root.settingsFocus === "agents") root.refreshAgents()
+                  else if (root.settingsFocus === "notifications") {
+                    notifHistoryFile.reload()
+                    notifArchiveFile.reload()
+                  }
                   else root.refreshStatus()
                 }
               }
@@ -5237,6 +5378,129 @@ Item {
               width: parent.width
               visible: root.agentRows.length === 0
               text: root.agentsLoading ? strings.t("agents.reading") : strings.t("agents.empty")
+              wrapMode: Text.WordWrap
+              font.pixelSize: 10
+            }
+          }
+
+          // ---- Notification history: recent notifications, newest first.
+          //      Clicking a row opens the app it came from.
+          Column {
+            opacity: root.settingsFocus === "notifications" ? 1 : 0
+            visible: opacity > 0.01
+            x: 18; y: 54; width: parent.width - 36
+            spacing: 3
+
+            Item {
+              width: parent.width; height: 18
+              T {
+                anchors.verticalCenter: parent.verticalCenter
+                text: strings.t("notifications.recent").toUpperCase(); font.pixelSize: 10
+              }
+              T {
+                anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                text: strings.t("notifications.openHint")
+                font.pixelSize: 9
+              }
+            }
+
+            Flickable {
+              id: notifList
+              width: parent.width
+              height: Math.min(notifColumn.implicitHeight, root.maxCardH - 54 - 16 - 8)
+              contentWidth: width
+              contentHeight: notifColumn.implicitHeight
+              clip: true
+              boundsBehavior: Flickable.StopAtBounds
+              flickableDirection: Flickable.VerticalFlick
+              interactive: contentHeight > height
+              Column {
+                id: notifColumn
+                width: notifList.width
+                spacing: 2
+                Repeater {
+                  model: root.notificationEntries
+                  delegate: Item {
+                    required property var modelData
+                    width: parent.width; height: 44
+                    Rectangle {
+                      anchors.fill: parent
+                      radius: 6
+                      color: notifRowMouse.containsMouse ? root.chip : "transparent"
+                    }
+                    Rectangle {
+                      x: 4; width: 30; height: 30; radius: 8
+                      anchors.verticalCenter: parent.verticalCenter
+                      color: root.chip
+                      Image {
+                        id: notifRowIcon
+                        anchors.centerIn: parent
+                        width: 20; height: 20
+                        source: root.notificationRowIcon(modelData)
+                        sourceSize: Qt.size(40, 40)
+                        fillMode: Image.PreserveAspectFit
+                        asynchronous: true
+                        visible: status === Image.Ready && String(source || "").length > 0
+                      }
+                      T {
+                        anchors.centerIn: parent
+                        visible: !notifRowIcon.visible
+                        text: String(modelData.glyph || "") !== ""
+                          ? String(modelData.glyph)
+                          : String(modelData.app || modelData.source || "?").charAt(0).toUpperCase()
+                        color: root.fg; font.pixelSize: 13; font.bold: true
+                      }
+                    }
+                    Column {
+                      x: 44; width: parent.width - 52
+                      anchors.verticalCenter: parent.verticalCenter
+                      spacing: 1
+                      Item {
+                        width: parent.width; height: 11
+                        T {
+                          anchors.left: parent.left
+                          width: parent.width - 44
+                          text: String(modelData.app || modelData.source || "")
+                          elide: Text.ElideRight
+                          font.pixelSize: 9; font.bold: true
+                        }
+                        T {
+                          anchors.right: parent.right
+                          text: NotificationModel.relativeTime(modelData.ts, clock.date.getTime() / 1000)
+                          font.pixelSize: 9
+                        }
+                      }
+                      T {
+                        width: parent.width
+                        text: modelData.summary
+                        elide: Text.ElideRight
+                        color: modelData.urgency >= 2 ? root.urgent : root.fg
+                        font.pixelSize: 11; font.bold: true
+                      }
+                      T {
+                        width: parent.width
+                        visible: String(modelData.body || "") !== ""
+                        text: modelData.body
+                        elide: Text.ElideRight
+                        font.pixelSize: 10
+                      }
+                    }
+                    MouseArea {
+                      id: notifRowMouse
+                      anchors.fill: parent
+                      hoverEnabled: true
+                      cursorShape: Qt.PointingHandCursor
+                      onClicked: root.activateNotification(modelData)
+                    }
+                  }
+                }
+              }
+            }
+
+            T {
+              width: parent.width
+              visible: root.notificationEntries.length === 0
+              text: strings.t("notifications.empty")
               wrapMode: Text.WordWrap
               font.pixelSize: 10
             }
