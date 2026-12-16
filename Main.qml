@@ -1231,6 +1231,46 @@ Item {
       return "invalid"
     }
     function scroll(dir: string): string { root.scrollVolume(dir === "up" ? 1 : -1); return "ok" }
+    // TEMP verification routes: remove before commit.
+    function winmenu(label: string): string {
+      var needle = String(label || "").toLowerCase()
+      var items = root.appRowItems
+      for (var i = 0; i < items.length; i++) {
+        var item = items[i]
+        if (item.kind !== "app") continue
+        if (needle === "" || String(item.label || "").toLowerCase().indexOf(needle) >= 0) {
+          root.openWindowMenu(item)
+          if (item.windows.length > 0)
+            root.openWindowActions({ window: item.windows[0],
+              text: String(item.windows[0].title || item.label) })
+          return "menu-open"
+        }
+      }
+      return "none"
+    }
+    function winprobe(): string {
+      var rows = root.trayMenuRows()
+      var desc = []
+      for (var i = 0; i < rows.length; i++) {
+        var r = rows[i]
+        desc.push(String(r.text) + "|hc=" + String(r.hasChildren)
+          + "|act=" + String(r.action)
+          + "|win=" + String(!!r.window)
+          + "|kids=" + String(r.children ? r.children.length : -1))
+      }
+      return "depth=" + root.trayMenuDepth + " title=" + root.trayMenuTitle
+        + " rows=[" + desc.join(";") + "]"
+    }
+    function wintrigger(): string {
+      var rows = root.trayMenuRows()
+      for (var i = 0; i < rows.length; i++) {
+        if (String(rows[i].text || "") === "Move to workspace") {
+          root.triggerTrayEntry(rows[i])
+          return root.winprobe()
+        }
+      }
+      return "move-row-not-found depth=" + root.trayMenuDepth
+    }
     function tray(action: string, id: string): string {
       if (String(action) !== "open") return "invalid"
       var items = root.trayItems
@@ -2716,6 +2756,9 @@ Item {
         address: address,
         title: String((wayland && wayland.title) || ipc.title || ""),
         minimized: minimized,
+        floating: !!ipc.floating,
+        pinned: !!ipc.pinned,
+        workspaceId: workspace && workspace.id !== undefined ? Number(workspace.id) : -1,
         focusOrder: focusOrder
       })
     }
@@ -2869,8 +2912,8 @@ Item {
     return model && model.values ? model.values : []
   }
   readonly property string trayMenuTitle: {
-    if (windowMenuApp) return String(windowMenuApp.label || "")
     if (trayMenuDepth > 0) return String(trayMenuStack[trayMenuDepth - 1].title || "")
+    if (windowMenuApp) return String(windowMenuApp.label || "")
     if (!trayMenuOwner) return ""
     var title = String(trayMenuOwner.title || "").trim()
     return title !== "" ? title : trayLabel(trayMenuOwner)
@@ -2899,7 +2942,7 @@ Item {
         isSeparator: false, enabled: true, hasChildren: false,
         buttonType: QsMenuButtonType.None, checkState: Qt.Unchecked,
         text: title !== "" ? title : String(app.label || "Window"),
-        icon: "", glyph: "󰖲", window: win
+        icon: "", glyph: "󰖲", window: win, isWindowRow: true
       })
     }
     var tray = app ? app.trayItem : null
@@ -2917,8 +2960,154 @@ Item {
     }
     return out
   }
+  // The actions one window offers, as menu rows for the same card. Floating
+  // and pinned carry their current state as a check; "Move to workspace"
+  // opens a second level listing the numbered workspaces.
+  function windowActionRows(win) {
+    function row(text, action) {
+      return {
+        isSeparator: false, enabled: true, hasChildren: false,
+        buttonType: QsMenuButtonType.None, checkState: Qt.Unchecked,
+        text: text, icon: "", glyph: "", window: win, action: action
+      }
+    }
+    function separator() {
+      return {
+        isSeparator: true, enabled: false, hasChildren: false,
+        buttonType: QsMenuButtonType.None, checkState: Qt.Unchecked,
+        text: "", icon: "", glyph: ""
+      }
+    }
+    var out = []
+    out.push(row(win.minimized ? "Restore" : "Minimize", "minimize"))
+    var floating = row("Floating", "toggleFloating")
+    floating.glyph = win.floating ? "󰄬" : ""
+    out.push(floating)
+    var pinned = row("Pinned", "togglePin")
+    pinned.glyph = win.pinned ? "󰄬" : ""
+    out.push(pinned)
+    out.push(separator())
+    var workspaces = []
+    for (var id = 1; id <= 10; id++) {
+      var ws = row(String(id), "moveToWorkspace")
+      ws.workspaceId = id
+      ws.glyph = id === Number(win.workspaceId) ? "󰄬" : ""
+      workspaces.push(ws)
+    }
+    var move = row("Move to workspace", "")
+    move.hasChildren = true
+    move.children = workspaces
+    out.push(move)
+    out.push(separator())
+    var close = row("Close window", "close")
+    close.glyph = "󰅖"
+    out.push(close)
+    return out
+  }
+  // Quickshell's per-window IPC object does not refresh on float/pin
+  // changes, so the checks would lag the real state. Fetch the window's
+  // fresh state from the compositor when its actions open, and fall back
+  // to the snapshot when that fails.
+  property var pendingWinActions: null
+  Process {
+    id: winPropsProc
+    command: ["hyprctl", "clients", "-j"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        console.log("WINPROPS finish depth=" + root.trayMenuDepth + " pending=" + String(!!root.pendingWinActions))
+        var pending = root.pendingWinActions
+        root.pendingWinActions = null
+        if (!pending) return
+        var win = pending.win
+        try {
+          var list = JSON.parse(text)
+          var bare = String(win.address || "").replace(/^0x/, "")
+          for (var i = 0; i < list.length; i++) {
+            var c = list[i]
+            if (String(c.address || "").replace(/^0x/, "") !== bare) continue
+            win = Object.assign({}, win, {
+              floating: !!c.floating,
+              pinned: !!c.pinned,
+              minimized: !!(c.workspace && String(c.workspace.name || "") === "special:minimized"),
+              workspaceId: c.workspace ? Number(c.workspace.id) : win.workspaceId,
+              title: String(c.title || win.title || "")
+            })
+            break
+          }
+        } catch (e) { /* keep the snapshot */ }
+        root.trayMenuStack = [{ opener: { children: root.windowActionRows(win) },
+                                title: pending.title }]
+        if (trayMenuList) trayMenuList.contentY = 0
+      }
+    }
+  }
+  // The chevron on a window row: the same card, one level down, listing what
+  // can be done with that window. Plain stack entries (no QsMenuOpener) —
+  // the stack's destroy calls already guard for that.
+  function openWindowActions(entry) {
+    if (!entry || !entry.window) return
+    pendingWinActions = { win: entry.window, title: String(entry.text || "") }
+    if (!winPropsProc.running) winPropsProc.running = true
+  }
+  function enterWindowSubmenu(entry, title) {
+    console.log("ENTERWIN title=" + String(title) + " kids=" + String(entry && entry.children ? entry.children.length : -1))
+    if (!entry) return
+    var children = entry.children || []
+    var name = String(title || "")
+    // Defer the push out of the clicked row's own handler: swapping the
+    // repeater model while that delegate is being torn down leaves the
+    // model stale (Qt rejects the assignment), so the card would keep
+    // showing this level instead of the workspace list.
+    Qt.callLater(function() {
+      var stack = root.trayMenuStack.slice()
+      stack.push({ opener: { children: children }, title: name })
+      root.trayMenuStack = stack
+      if (root.trayMenuList) root.trayMenuList.contentY = 0
+    })
+  }
+  function performWindowAction(action, win, workspaceId) {
+    if (!win) return
+    if (action === "close") { closeWindow(win); return }
+    if (action === "minimize") {
+      if (win.minimized) focusWindow(win)
+      else {
+        // The stock helper tags the window with the workspace it came from
+        // so the dock can bring it back there, then moves it away.
+        var bare = windowAddress(win)
+        if (bare !== "") Quickshell.execDetached(["omarchy-hyprland-window-minimize", bare])
+      }
+      return
+    }
+    var address = windowAddress(win)
+    if (!address) return
+    var target = 'window = "address:' + address + '"'
+    if (action === "toggleFloating")
+      Hyprland.dispatch('hl.dsp.window.float({ action = "toggle", ' + target + ' })')
+    else if (action === "togglePin") {
+      // Pinning requires a floating window; float first when pinning a tiled one.
+      if (!win.pinned && !win.floating)
+        Hyprland.dispatch('hl.dsp.window.float({ action = "on", ' + target + ' })')
+      Hyprland.dispatch('hl.dsp.window.pin({ ' + target + ' })')
+    }
+    else if (action === "moveToWorkspace")
+      Hyprland.dispatch('hl.dsp.window.move({ workspace = "'
+        + String(Math.round(Number(workspaceId))) + '", follow = false, ' + target + ' })')
+  }
   function trayMenuRows() {
-    if (windowMenuApp) return windowMenuRows()
+    if (windowMenuApp) {
+      if (trayMenuDepth === 0) return windowMenuRows()
+      var kids = trayMenuStack[trayMenuDepth - 1].opener.children
+      // A nested array that travelled through a delegate model comes back
+      // array-like (length, no Array.isArray), and its .values is a method,
+      // not the rows. Copy by index instead of trusting either shape.
+      if (kids && typeof kids.length === "number") {
+        var rows = []
+        for (var i = 0; i < kids.length; i++) rows.push(kids[i])
+        return rows
+      }
+      return kids && kids.values ? kids.values : []
+    }
     var entries = trayMenuEntries
     var out = []
     var ownerTitle = String(trayMenuOwner ? (trayMenuOwner.title || "") : "").toLowerCase()
@@ -2934,9 +3123,13 @@ Item {
   }
   Component { id: trayOpenerComponent; QsMenuOpener {} }
   function resetTrayMenu() {
+    console.log("RESETMENU len=" + trayMenuStack.length)
     var openers = trayMenuStack
     trayMenuStack = []
-    for (var i = openers.length - 1; i >= 0; i--) openers[i].opener.destroy()
+    for (var i = openers.length - 1; i >= 0; i--) {
+      var opener = openers[i].opener
+      if (opener && typeof opener.destroy === "function") opener.destroy()
+    }
   }
   function openTrayMenu(item) {
     if (!item) return
@@ -2956,7 +3149,8 @@ Item {
     Qt.callLater(function() { if (keyCatcher) keyCatcher.forceActiveFocus() })
   }
   // A running app's windows, listed in the same card as a tray menu. Clicking
-  // a row focuses that window; the trailing close button ends it.
+  // a row focuses that window; its chevron opens what can be done with it
+  // (minimize, float, pin, move, close) and the trailing close button ends it.
   function openWindowMenu(app) {
     if (!app || !app.windows || app.windows.length === 0) return
     if (settingsMenuOpen) closeSettingsMenu()
@@ -2970,6 +3164,7 @@ Item {
     Qt.callLater(function() { if (keyCatcher) keyCatcher.forceActiveFocus() })
   }
   function closeTrayMenu() {
+    console.log("CLOSEMENU depth=" + trayMenuStack.length + " owner=" + String(!!trayMenuOwner) + " winApp=" + String(!!windowMenuApp))
     resetTrayMenu()
     trayMenuOwner = null
     windowMenuApp = null
@@ -2984,11 +3179,12 @@ Item {
     if (trayMenuList) trayMenuList.contentY = 0
   }
   function leaveTraySubmenu() {
+    console.log("LEAVE depth=" + trayMenuStack.length)
     if (trayMenuStack.length === 0) return
     var stack = trayMenuStack.slice()
     var top = stack.pop()
     trayMenuStack = stack
-    top.opener.destroy()
+    if (top.opener && typeof top.opener.destroy === "function") top.opener.destroy()
     if (trayMenuList) trayMenuList.contentY = 0
   }
   function pressTrayItem(item, button) {
@@ -2999,13 +3195,22 @@ Item {
     else item.activate()
   }
   function triggerTrayEntry(entry) {
+    console.log("TRIGGER text=" + String(entry && entry.text) + " hc=" + String(entry && entry.hasChildren)
+      + " act=" + String(entry && entry.action) + " win=" + String(!!(entry && entry.window))
+      + " kids=" + String(entry && entry.children ? entry.children.length : -1))
     if (!entry || entry.isSeparator || !entry.enabled) return
+    if (entry.action) {
+      performWindowAction(entry.action, entry.window, entry.workspaceId)
+      closeTrayMenu()
+      return
+    }
+    if (entry.trayOwner) { openTrayMenu(entry.trayOwner); return }
+    if (entry.hasChildren && entry.window) { enterWindowSubmenu(entry, entry.text); return }
     if (entry.window) {
       focusWindow(entry.window)
       closeTrayMenu()
       return
     }
-    if (entry.trayOwner) { openTrayMenu(entry.trayOwner); return }
     if (entry.hasChildren) { enterTraySubmenu(entry, entry.text); return }
     entry.triggered()
     closeTrayMenu()
@@ -3014,6 +3219,7 @@ Item {
     var name = String(icon || "").split("?")[0]
     return name.slice(-9) === "-symbolic"
   }
+  onTrayMenuDepthChanged: console.log("DEPTH now=" + trayMenuDepth)
   onTrayMenuOpenChanged: if (trayMenuOpen) Qt.callLater(function() { if (keyCatcher) keyCatcher.forceActiveFocus() })
   onTrayItemsChanged: if (trayMenuOwner && trayItems.indexOf(trayMenuOwner) === -1) closeTrayMenu()
   // ---- Native controls: the same services the bar's own panels use.
@@ -5661,7 +5867,8 @@ Item {
                       leftMargin: trayEntryIcon.visible ? 46
                         : (modelData.buttonType !== QsMenuButtonType.None ? 26
                         : (trayRowGlyph.visible ? 30 : 12))
-                      right: trayRowClose.visible ? trayRowClose.left : traySubmenuGlyph.left
+                      right: trayRowActions.visible ? trayRowActions.left
+                        : (trayRowClose.visible ? trayRowClose.left : traySubmenuGlyph.left)
                       rightMargin: 8
                       verticalCenter: parent.verticalCenter
                     }
@@ -5688,7 +5895,7 @@ Item {
                   // windows can end one without leaving the card.
                   Item {
                     id: trayRowClose
-                    visible: !modelData.isSeparator && !!modelData.window
+                    visible: !modelData.isSeparator && !!modelData.isWindowRow
                     width: 24; height: parent.height
                     anchors { right: parent.right; rightMargin: 2; verticalCenter: parent.verticalCenter }
                     G {
@@ -5705,6 +5912,29 @@ Item {
                       onEntered: root.showTip("Close window", parent)
                       onExited: root.hideTip(parent)
                       onClicked: root.closeWindow(modelData.window)
+                    }
+                  }
+                  // Window rows carry an actions button opening what can be
+                  // done with that window, one level down in the same card.
+                  Item {
+                    id: trayRowActions
+                    visible: !modelData.isSeparator && !!modelData.isWindowRow
+                    width: 24; height: parent.height
+                    anchors { right: parent.right; rightMargin: 28; verticalCenter: parent.verticalCenter }
+                    G {
+                      anchors.centerIn: parent
+                      text: "󰅂"
+                      color: trayRowActionsMouse.containsMouse ? root.fg : root.dim
+                      font.pixelSize: 12
+                    }
+                    MouseArea {
+                      id: trayRowActionsMouse
+                      anchors.fill: parent
+                      hoverEnabled: true
+                      cursorShape: Qt.PointingHandCursor
+                      onEntered: root.showTip("Window actions", parent)
+                      onExited: root.hideTip(parent)
+                      onClicked: root.openWindowActions(modelData)
                     }
                   }
                 }

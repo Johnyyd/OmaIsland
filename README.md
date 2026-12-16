@@ -49,8 +49,9 @@ a fresh screenshot, media and a hovering cursor.
 - Running apps get a row of icons on the controls card, alongside tray-only
   apps: left-click focuses the app's window (or runs a tray item's primary
   action), middle-click closes its most recent window (or runs a tray item's
-  secondary action), and right-click lists the app's windows, each with a
-  close button, or opens its own tray menu.
+  secondary action), and right-click lists the app's windows — click to focus,
+  chevron for minimize/float/pin/move actions, trailing button to close — or
+  opens its own tray menu.
 - The controls card also mirrors the bar's widgets. Third-party plugins that
   live on the bar get a chip that opens the same panel or popup the bar widget
   opens, so replacing the bar does not strand them; the stock weather,
@@ -144,8 +145,13 @@ The controls card's Apps row shows every open window, grouped by app, alongside
 any tray-only StatusNotifierItems the bar's tray widget reads. Left-click a
 running app to focus its most recent window, or a tray-only app to run its
 primary action. Right-click a running app for a list of its windows: click a
-row to focus it, or its trailing close button to end that window. When the app
-also publishes a tray menu, the list ends with "App menu". Middle-click closes
+row to focus it, its trailing close button to end that window, or the chevron
+at the row's right for what else can be done with it — minimize or restore,
+toggle floating or pinned (their current state is checked; the state is read
+fresh from Hyprland when the actions open), move it to another numbered
+workspace, or close it. Pinning a tiled window floats it first, as Hyprland
+requires a floating window to pin. When the app also publishes a tray menu,
+the list ends with "App menu". Middle-click closes
 the app's most recent window, or runs a tray item's secondary action. Apps that
 publish no D-Bus menu, such as Windows apps under Wine, draw their own context
 menu at the pointer instead. Hovering an icon names the app, and a
