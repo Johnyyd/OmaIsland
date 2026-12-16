@@ -538,6 +538,7 @@ Item {
   //      a row to history.json when its card closes, silenced ones included,
   //      so the file follows it here and the two copies dedupe by content.
   property var memoryNotifications: []
+  property int notifNavIndex: -1
   property var notificationHistoryEntries: []
   // The notification center plugin archives into its own store and keeps it
   // for thirty days; when it is not installed the file is simply absent.
@@ -1065,6 +1066,7 @@ Item {
     syncWifiScanner()
   }
   onSettingsFocusChanged: {
+    if (settingsFocus === "notifications") notifNavIndex = -1
     closeSettingsContext()
     syncWifiScanner()
     if (root.settingsFocus !== "bluetooth") {
@@ -2613,6 +2615,7 @@ Item {
       if (wifiPromptOpen) closeWifiPrompt()
     }
     if (settingsMenuOpen) {
+      if (settingsFocus === "notifications") notifNavIndex = -1
       if (settingsFocus === "weather") refreshWeather(true)
       else if (settingsFocus === "agents") refreshAgents()
       Qt.callLater(function() { if (keyCatcher) keyCatcher.forceActiveFocus() })
@@ -2861,6 +2864,7 @@ Item {
   }
   property var trayMenuOwner: null
   property var trayMenuStack: []
+  property int trayNavIndex: -1
   // A running app's window list reuses the tray menu card. The two are
   // mutually exclusive: opening one closes the other.
   property var windowMenuApp: null
@@ -3174,11 +3178,58 @@ Item {
     entry.triggered()
     closeTrayMenu()
   }
+  // Keyboard navigation for the tray/window menu. -1 is no selection yet;
+  // arrows move between the enabled rows and wrap around, and hovering a
+  // row selects it the same way. Right enters a submenu row, Left leaves
+  // one level (in the sideways workspace picker it moves between chips
+  // first, and leaves from the first chip).
+  function trayNavIndexes() {
+    var rows = trayMenuRows()
+    var out = []
+    for (var i = 0; i < rows.length; i++)
+      if (rows[i] && !rows[i].isSeparator && rows[i].enabled) out.push(i)
+    return out
+  }
+  function trayNavMove(delta) {
+    var indexes = trayNavIndexes()
+    if (indexes.length === 0) { trayNavIndex = -1; return }
+    var pos = indexes.indexOf(trayNavIndex)
+    if (pos < 0) pos = delta > 0 ? -1 : 0
+    trayNavIndex = indexes[(pos + delta + indexes.length) % indexes.length]
+  }
+  function trayNavCurrent() {
+    var rows = trayMenuRows()
+    return trayNavIndex >= 0 && trayNavIndex < rows.length ? rows[trayNavIndex] : null
+  }
+  // The same for the notification history list, keeping the selection
+  // scrolled into view.
+  function notifNavMove(delta) {
+    var count = notificationEntries.length
+    if (count === 0) { notifNavIndex = -1; return }
+    var pos = notifNavIndex
+    if (pos < 0 || pos >= count) pos = delta > 0 ? -1 : 0
+    notifNavIndex = (pos + delta + count) % count
+    if (notifList) {
+      var top = notifNavIndex * 46
+      var bottom = top + 44
+      if (top < notifList.contentY) notifList.contentY = top
+      else if (bottom > notifList.contentY + notifList.height)
+        notifList.contentY = bottom - notifList.height
+    }
+  }
+  function notifNavCurrent() {
+    return notifNavIndex >= 0 && notifNavIndex < notificationEntries.length
+      ? notificationEntries[notifNavIndex] : null
+  }
   function trayIconSymbolic(icon) {
     var name = String(icon || "").split("?")[0]
     return name.slice(-9) === "-symbolic"
   }
-  onTrayMenuOpenChanged: if (trayMenuOpen) Qt.callLater(function() { if (keyCatcher) keyCatcher.forceActiveFocus() })
+  onTrayMenuOpenChanged: if (trayMenuOpen) {
+    trayNavIndex = -1
+    Qt.callLater(function() { if (keyCatcher) keyCatcher.forceActiveFocus() })
+  }
+  onTrayMenuDepthChanged: trayNavIndex = -1
   onTrayItemsChanged: if (trayMenuOwner && trayItems.indexOf(trayMenuOwner) === -1) closeTrayMenu()
   // ---- Native controls: the same services the bar's own panels use.
   readonly property var netDevices: Networking.devices ? Networking.devices.values : []
@@ -3929,13 +3980,41 @@ Item {
       id: keyCatcher
       anchors.fill: parent
       focus: (root.settingsMenuOpen || root.trayMenuOpen) && !root.wifiPromptOpen
-      Keys.onEscapePressed: {
-        if (root.wifiPromptOpen) root.closeWifiPrompt()
-        else if (root.trayMenuOpen) {
-          if (root.trayMenuDepth > 0) root.leaveTraySubmenu()
-          else root.closeTrayMenu()
-        } else if (root.settingsContextOpen) root.closeSettingsContext()
-        else root.closeSettingsMenu()
+      Keys.onPressed: function(event) {
+        if (event.key === Qt.Key_Escape) {
+          if (root.wifiPromptOpen) root.closeWifiPrompt()
+          else if (root.trayMenuOpen) {
+            if (root.trayMenuDepth > 0) root.leaveTraySubmenu()
+            else root.closeTrayMenu()
+          } else if (root.settingsContextOpen) root.closeSettingsContext()
+          else root.closeSettingsMenu()
+          return
+        }
+        if (root.wifiPromptOpen || root.settingsContextOpen) return
+        if (root.trayMenuOpen && !root.settingsMenuOpen) {
+          if (event.key === Qt.Key_Down) { root.trayNavMove(1); event.accepted = true }
+          else if (event.key === Qt.Key_Up) { root.trayNavMove(-1); event.accepted = true }
+          else if (event.key === Qt.Key_Right) {
+            var cur = root.trayNavCurrent()
+            if (cur && cur.hasChildren) { root.triggerTrayEntry(cur); event.accepted = true }
+            else if (root.trayWindowMoveOpen) { root.trayNavMove(1); event.accepted = true }
+          }
+          else if (event.key === Qt.Key_Left) {
+            if (root.trayWindowMoveOpen && root.trayNavIndex > 0) { root.trayNavMove(-1); event.accepted = true }
+            else if (root.trayMenuDepth > 0) { root.leaveTraySubmenu(); event.accepted = true }
+          }
+          else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+            var picked = root.trayNavCurrent()
+            if (picked) { root.triggerTrayEntry(picked); event.accepted = true }
+          }
+        } else if (root.settingsMenuOpen && root.settingsFocus === "notifications") {
+          if (event.key === Qt.Key_Down) { root.notifNavMove(1); event.accepted = true }
+          else if (event.key === Qt.Key_Up) { root.notifNavMove(-1); event.accepted = true }
+          else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+            var entry = root.notifNavCurrent()
+            if (entry) { root.activateNotification(entry); event.accepted = true }
+          }
+        }
       }
     }
 
@@ -5587,11 +5666,12 @@ Item {
                   model: root.notificationEntries
                   delegate: Item {
                     required property var modelData
+                    required property int index
                     width: parent.width; height: 44
                     Rectangle {
                       anchors.fill: parent
                       radius: 6
-                      color: notifRowMouse.containsMouse ? root.chip : "transparent"
+                      color: (notifRowMouse.containsMouse || root.notifNavIndex === index) ? root.chip : "transparent"
                     }
                     Rectangle {
                       x: 4; width: 30; height: 30; radius: 8
@@ -5655,6 +5735,7 @@ Item {
                       anchors.fill: parent
                       hoverEnabled: true
                       cursorShape: Qt.PointingHandCursor
+                      onEntered: root.notifNavIndex = index
                       onClicked: root.activateNotification(modelData)
                     }
                   }
@@ -5781,13 +5862,16 @@ Item {
                 model: root.trayWindowMoveOpen ? root.trayMenuRows() : []
                 delegate: Rectangle {
                   required property var modelData
+                  required property int index
                   readonly property bool current: root.trayMoveWindow !== null
                     && modelData.workspaceId === Number(root.trayMoveWindow.workspaceId)
+                  readonly property bool selected: root.trayNavIndex === index
                   width: 36; height: 36; radius: 10
                   color: current ? root.fg
-                    : (trayMoveChipMouse.containsMouse ? root.chip : "transparent")
+                    : ((selected || trayMoveChipMouse.containsMouse) ? root.chip : "transparent")
                   border.width: current ? 0 : 1
-                  border.color: Qt.rgba(root.dim.r, root.dim.g, root.dim.b, 0.35)
+                  border.color: selected && !current ? root.fg
+                    : Qt.rgba(root.dim.r, root.dim.g, root.dim.b, 0.35)
                   T {
                     anchors.centerIn: parent
                     text: modelData.text
@@ -5799,7 +5883,7 @@ Item {
                     anchors.fill: parent
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
-                    onEntered: root.showTip("Move to workspace " + String(modelData.workspaceId), parent)
+                    onEntered: { root.trayNavIndex = index; root.showTip("Move to workspace " + String(modelData.workspaceId), parent) }
                     onExited: root.hideTip(parent)
                     onClicked: {
                       root.performWindowAction("moveToWorkspace", root.trayMoveWindow, modelData.workspaceId)
@@ -5818,6 +5902,7 @@ Item {
                 model: root.trayMenuRows()
                 delegate: Item {
                   required property var modelData
+                  required property int index
                   width: trayMenuColumn.width
                   height: modelData.isSeparator ? 9 : 28
                   opacity: modelData.enabled ? 1 : 0.45
@@ -5831,7 +5916,7 @@ Item {
                     visible: !modelData.isSeparator
                     anchors.fill: parent
                     radius: 6
-                    color: trayEntryMouse.containsMouse && modelData.enabled ? root.chip : "transparent"
+                    color: (trayEntryMouse.containsMouse || root.trayNavIndex === index) && modelData.enabled ? root.chip : "transparent"
                   }
                   G {
                     visible: !modelData.isSeparator && modelData.buttonType !== QsMenuButtonType.None
@@ -5889,6 +5974,7 @@ Item {
                     hoverEnabled: true
                     enabled: !modelData.isSeparator && modelData.enabled
                     cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                    onEntered: root.trayNavIndex = index
                     onClicked: root.triggerTrayEntry(modelData)
                   }
                   // Window rows carry a close button so a list of same-app

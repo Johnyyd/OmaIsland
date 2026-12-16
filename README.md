@@ -150,7 +150,10 @@ at the row's right for what else can be done with it — minimize or restore,
 toggle floating or pinned (their current state is checked; the state is read
 fresh from Hyprland when the actions open), move it to another workspace from
 a sideways row of number chips (the current workspace filled in), or close it. Pinning a tiled window floats it first, as Hyprland
-requires a floating window to pin. When the app also publishes a tray menu,
+requires a floating window to pin. These menus are keyboard-navigable while
+they hold focus: ↑/↓ select a row, → opens its submenu (or moves along the
+workspace chips), ← goes back a level (or to the previous chip), and Enter
+confirms. When the app also publishes a tray menu,
 the list ends with "App menu". Middle-click closes
 the app's most recent window, or runs a tray item's secondary action. Apps that
 publish no D-Bus menu, such as Windows apps under Wine, draw their own context
@@ -216,7 +219,9 @@ footer, or `menu notifications` over IPC — lists what this session saw merged
 with the service's own history file (24 hours), plus the notification
 center's archive when that plugin is installed (30 days). Clicking a row
 opens its source: the notification's `--exec` command when it carries one,
-else the sending app's window, else its site, else the app itself.
+else the sending app's window, else its site, else the app itself. The list
+is keyboard-navigable while it holds focus: ↑/↓ move through it (scrolling
+the selection into view) and Enter opens the selected notification.
 
 ## Launcher
 
