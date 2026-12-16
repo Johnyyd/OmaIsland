@@ -2464,7 +2464,8 @@ Item {
   readonly property int barWidgetRowHeight: {
     if (barWidgets.length === 0) return 0
     var rows = Math.ceil(barWidgets.length / 12)
-    return 6 + rows * 26 + (rows - 1) * 8
+    // Spacing, the Plugins caption above the flow, and the flow itself.
+    return 6 + 19 + rows * 26 + (rows - 1) * 8
   }
   Timer { id: panelFold; interval: 600; onTriggered: root.hovered = false }
   onPanelOpenChanged: if (panelOpen && panelFold.running) { panelFold.stop(); hovered = false }
@@ -5024,6 +5025,11 @@ Item {
           // Other bar widgets. These are discovered from the live bar layout,
           // so a third-party plugin gets a chip without the Island knowing
           // about it in advance. Wrapping keeps a crowded bar inside the card.
+          T {
+            visible: root.barWidgets.length > 0
+            text: "Plugins"
+            font.pixelSize: 10
+          }
           Flow {
             width: parent.width
             spacing: 8
