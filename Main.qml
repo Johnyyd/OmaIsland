@@ -748,6 +748,33 @@ Item {
   // ---- Volume
   readonly property var sink: Pipewire.defaultAudioSink
   PwObjectTracker { objects: root.sink ? [root.sink] : [] }
+  // Output devices for the controls page picker, current default first.
+  readonly property var audioSinks: {
+    var values = Pipewire.nodes ? Pipewire.nodes.values : []
+    var out = []
+    for (var i = 0; i < values.length; i++) {
+      var node = values[i]
+      if (!node || !node.isSink || node.isStream) continue
+      out.push(node)
+    }
+    var current = Pipewire.defaultAudioSink
+    out.sort(function(a, b) {
+      var ad = current && a.id === current.id ? 0 : 1
+      var bd = current && b.id === current.id ? 0 : 1
+      if (ad !== bd) return ad - bd
+      var an = String(a.description || a.nickname || a.name || "")
+      var bn = String(b.description || b.nickname || b.name || "")
+      return an < bn ? -1 : an > bn ? 1 : 0
+    })
+    return out
+  }
+  readonly property int audioSinkListHeight: audioSinks.length === 0 ? 0
+    : 6 + audioSinks.length * 24 + (audioSinks.length - 1) * 2
+  function setAudioSink(node) {
+    if (!node) return
+    try { Pipewire.preferredDefaultAudioSink = node }
+    catch (e) { Quickshell.execDetached(["wpctl", "set-default", String(node.id)]) }
+  }
   readonly property real vol: sink && sink.audio ? sink.audio.volume : -1
   readonly property bool muted: sink && sink.audio ? sink.audio.muted : false
   readonly property var source: Pipewire.defaultAudioSource
@@ -3981,7 +4008,7 @@ Item {
     if (takeover === "workspace" || takeover === "caps") return 44
     if (settingsMenuOpen) return maxCardH
     if (expanded) return page === 0 ? (hasMedia ? 188 : 140)
-      : (page === 1 ? ((root.source !== null ? 168 : 140) + (root.trayRowVisible ? 36 : 0) + root.barWidgetRowHeight)
+      : (page === 1 ? ((root.source !== null ? 168 : 140) + (root.trayRowVisible ? 36 : 0) + root.barWidgetRowHeight + root.audioSinkListHeight)
       : (page === 2 ? 184 : maxCardH))
     return compactH
   }
@@ -4246,7 +4273,7 @@ Item {
       // rectangle the tallest card fits in, so the cursor cannot outrun it.
       readonly property bool wide: root.hovered || root.settingsMenuOpen || root.trayMenuOpen || root.forcedOpen || root.launcherOpen
       readonly property real spanW: root.launcherOpen ? root.launcherWidth : root.maxCardW
-      readonly property real spanH: root.launcherOpen ? root.launcherHeight : root.maxCardH
+      readonly property real spanH: root.launcherOpen ? root.launcherHeight : Math.max(root.maxCardH, root.targetH)
       x: wide ? (parent.width - spanW) / 2 - root.hoverMargin : pill.x
       y: 0
       width: wide ? spanW + 2 * root.hoverMargin : pill.width
@@ -4976,6 +5003,61 @@ Item {
             panelId: "omarchy.audio"
             onMoved: function(v) { if (root.sink && root.sink.audio) root.sink.audio.volume = v }
             onMute: root.toggleMute()
+          }
+
+          Column {
+            visible: root.audioSinks.length > 0
+            width: parent.width
+            spacing: 2
+            Repeater {
+              model: root.audioSinks
+              delegate: Item {
+                required property var modelData
+                readonly property bool isDefault: Pipewire.defaultAudioSink !== null
+                  && Pipewire.defaultAudioSink.id === modelData.id
+                width: parent.width; height: 24
+                Rectangle {
+                  anchors.fill: parent
+                  radius: 6
+                  color: sinkRowMouse.containsMouse ? root.chip : "transparent"
+                }
+                G {
+                  x: 2; width: 18
+                  anchors.verticalCenter: parent.verticalCenter
+                  horizontalAlignment: Text.AlignHCenter
+                  text: isDefault ? "󰄬" : ""
+                  color: root.fg; font.pixelSize: 11
+                }
+                G {
+                  x: 22; width: 18
+                  anchors.verticalCenter: parent.verticalCenter
+                  horizontalAlignment: Text.AlignHCenter
+                  text: "󰕾"
+                  color: isDefault ? root.fg : root.dim
+                  font.pixelSize: 13
+                }
+                T {
+                  x: 44; width: parent.width - 44 - 52
+                  anchors.verticalCenter: parent.verticalCenter
+                  text: String(modelData.description || modelData.nickname || modelData.name || "")
+                  elide: Text.ElideRight
+                  color: isDefault ? root.fg : root.dim
+                }
+                T {
+                  anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                  text: modelData.audio && modelData.audio.muted ? "Muted"
+                    : (modelData.audio ? Math.round(modelData.audio.volume * 100) + "%" : "")
+                  color: root.dim; font.pixelSize: 10
+                }
+                MouseArea {
+                  id: sinkRowMouse
+                  anchors.fill: parent
+                  hoverEnabled: true
+                  cursorShape: Qt.PointingHandCursor
+                  onClicked: root.setAudioSink(modelData)
+                }
+              }
+            }
           }
 
           SliderRow {
