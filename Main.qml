@@ -353,6 +353,7 @@ Item {
   property real tValue: 0
   property bool keepToast: false
   property bool hovered: false
+  property double lastHoverRefresh: 0
   property bool peek: false
   property bool forcedOpen: false
   property bool settingsMenuOpen: false
@@ -468,6 +469,11 @@ Item {
       if (root.settingsMenuOpen) root.closeSettingsMenu()
       if (root.trayMenuOpen) root.closeTrayMenu()
     }
+  }
+  Timer {
+    id: pageResetTimer
+    interval: 350
+    onTriggered: if (!root.hovered) root.page = 0
   }
   // Layer-shell hover can go stale; while expanded, ask Hyprland where the
   // pointer really is and start the leave grace when it has left the zone.
@@ -1200,11 +1206,28 @@ Item {
     if (!launcherCommandsProc.running) launcherCommandsProc.running = true
   }
   function syncWifiScanner() {
-    if (wifiDevice) wifiDevice.scannerEnabled = hovered || (settingsMenuOpen && settingsFocus === "wifi")
+    // Scanning on every hover churned NetworkManager for no visible gain;
+    // saved and connected networks are known without it, and the Wi-Fi
+    // section turns scanning on when it opens.
+    if (wifiDevice) wifiDevice.scannerEnabled = settingsMenuOpen && settingsFocus === "wifi"
   }
   onHoveredChanged: {
-    if (hovered) { refreshStatus(); if (!sudoProc.running) sudoProc.running = true }
-    else page = 0
+    if (hovered) {
+      pageResetTimer.stop()
+      // Refreshing the full status probe on every hover entry spawned
+      // several subprocesses right at hover-in; throttle to 10s (the
+      // 30s background timer keeps it honest in between).
+      var nowS = Date.now() / 1000
+      if (nowS - lastHoverRefresh > 10) {
+        lastHoverRefresh = nowS
+        refreshStatus()
+        if (!sudoProc.running) sudoProc.running = true
+      }
+    } else {
+      // Resetting the page here retargeted the shrink mid-flight; let
+      // the pill fold first, and cancel if the pointer returns quickly.
+      pageResetTimer.restart()
+    }
     syncWifiScanner()
   }
   onSettingsFocusChanged: {
@@ -4396,8 +4419,8 @@ Item {
       radius: Math.min(root.targetH / 2, 28)
 
       Behavior on y      { NumberAnimation { duration: Style.duration(root.tucked ? 140 : 180); easing.type: Easing.OutCubic } }
-      Behavior on width  { SpringAnimation { spring: 4.8; damping: 0.45; epsilon: 0.3 } }
-      Behavior on height { SpringAnimation { spring: 4.8; damping: 0.45; epsilon: 0.3 } }
+      Behavior on width  { NumberAnimation { duration: Style.duration(220); easing.type: Easing.OutCubic } }
+      Behavior on height { NumberAnimation { duration: Style.duration(220); easing.type: Easing.OutCubic } }
       Behavior on radius { NumberAnimation { duration: Style.duration(180); easing.type: Easing.OutCubic } }
 
       property real hAcc: 0
