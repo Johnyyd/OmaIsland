@@ -492,7 +492,7 @@ Item {
   }
   Timer {
     id: cursorPosWatch
-    interval: 500
+    interval: 1000
     repeat: true
     running: root.hovered && root.autoHide
     onTriggered: if (!cursorPosProc.running) cursorPosProc.running = true
@@ -696,7 +696,24 @@ Item {
   }
   // The source app's icon for a history row, resolved like an Apps row icon.
   // Empty when nothing names the app, so the row draws its initial instead.
+  // Row icons resolve through the app library (index lookups, themed path
+  // probes) and recompute for every row on every entries change, so cache
+  // the final URL per app/icon/theme revision. The holder is mutated in
+  // place, never reassigned, so calling this from bindings cannot loop
+  // them (see desktopEntryForAppId).
+  property var notifIconCache: ({})
   function notificationRowIcon(entry) {
+    if (!entry) return ""
+    var lib = root.shell ? root.shell.appLibrary : null
+    var key = String(lib && lib.themeRevision !== undefined ? lib.themeRevision : 0)
+      + "|" + String(entry.appIcon || "") + "|" + String(entry.app || "")
+    var cache = root.notifIconCache
+    if (key in cache) return cache[key]
+    var url = notificationRowIconUncached(entry)
+    cache[key] = url
+    return url
+  }
+  function notificationRowIconUncached(entry) {
     if (!entry) return ""
     var iconName = String(entry.appIcon || "").trim()
     if (iconName.indexOf("/") === 0) return "file://" + iconName
@@ -4362,7 +4379,10 @@ Item {
       Behavior on opacity { NumberAnimation { duration: Style.duration(220); easing.type: Easing.OutCubic } }
       Behavior on color { ColorAnimation { duration: Style.duration(220) } }
       layer.enabled: opacity > 0.01
-      layer.effect: MultiEffect { blurEnabled: true; blur: 1.0; blurMax: 28 }
+      // Persistent glows (playing, recording, privacy indicators) only
+      // need a soft halo; reserve the full blur for transient takeovers,
+      // since the blurred layer re-renders whenever the pill changes.
+      layer.effect: MultiEffect { blurEnabled: true; blur: 1.0; blurMax: root.takeover !== "" ? 28 : 14 }
     }
 
     Rectangle {
