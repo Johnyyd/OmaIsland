@@ -29,6 +29,14 @@
     "one": "%1 unread",
     "other": "%1 unread"
   },
+  "clipboard.title": "Clipboard",
+  "clipboard.search": "Search clipboard…",
+  "clipboard.empty": "Nothing copied yet.",
+  "clipboard.noResults": "No matches.",
+  "clipboard.count": {
+    "one": "%1 item",
+    "other": "%1 items"
+  },
   "wifi.title": "Wi-Fi",
   "wifi.networks": "NETWORKS",
   "wifi.available": "%1 found",

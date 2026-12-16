@@ -15,6 +15,7 @@ import qs.Commons as Commons
 import qs.Ui as Ui
 import "BatteryModel.js" as BatteryModel
 import "NotificationModel.js" as NotificationModel
+import "ClipboardModel.js" as ClipboardModel
 import "LauncherModel.js" as LauncherModel
 import "IslandMenus.js" as IslandMenus
 import "Lyrics.js" as Lyrics
@@ -358,7 +359,7 @@ Item {
   property string settingsFocus: "battery"
   property string pendingSettingsFocus: "battery"
   property bool menuSwitching: false
-  readonly property var menuSections: ["battery", "wifi", "bluetooth", "weather", "clocks", "agents", "notifications"]
+  readonly property var menuSections: ["battery", "wifi", "bluetooth", "weather", "clocks", "agents", "notifications", "clipboard"]
   property bool pendingLyricsPage: false
   property bool settingsContextOpen: false
   property string settingsContextKind: ""
@@ -1105,6 +1106,13 @@ Item {
   }
   onSettingsFocusChanged: {
     if (settingsFocus === "notifications") { notifNavIndex = -1; markNotificationsRead() }
+    if (settingsFocus === "clipboard") {
+      clipNavIndex = -1
+      clipQuery = ""
+      if (clipSearchInput) clipSearchInput.text = ""
+      // Double-deferred so the search field wins focus over keyCatcher.
+      Qt.callLater(function() { Qt.callLater(function() { if (clipSearchInput) clipSearchInput.forceActiveFocus() }) })
+    }
     closeSettingsContext()
     syncWifiScanner()
     if (root.settingsFocus !== "bluetooth") {
@@ -2654,6 +2662,12 @@ Item {
     }
     if (settingsMenuOpen) {
       if (settingsFocus === "notifications") { notifNavIndex = -1; markNotificationsRead() }
+      if (settingsFocus === "clipboard") {
+        clipNavIndex = -1
+        clipQuery = ""
+        if (clipSearchInput) clipSearchInput.text = ""
+        Qt.callLater(function() { Qt.callLater(function() { if (clipSearchInput) clipSearchInput.forceActiveFocus() }) })
+      }
       if (settingsFocus === "weather") refreshWeather(true)
       else if (settingsFocus === "agents") refreshAgents()
       Qt.callLater(function() { if (keyCatcher) keyCatcher.forceActiveFocus() })
@@ -3259,6 +3273,56 @@ Item {
     return notifNavIndex >= 0 && notifNavIndex < notificationEntries.length
       ? notificationEntries[notifNavIndex] : null
   }
+  // Clipboard history: the clipboard plugin's archive file, newest first.
+  // The copy helpers address entries by their index in that file, so the
+  // parsed rows keep it. Clicking (or Enter) copies through the same
+  // helpers the plugin's own panel uses, without pasting into the app.
+  property var clipboardEntries: []
+  property string clipQuery: ""
+  property int clipNavIndex: -1
+  readonly property var clipFilteredEntries: ClipboardModel.filterEntries(
+    root.clipboardEntries, root.clipQuery, 100)
+  FileView {
+    id: clipHistoryFile
+    path: root.homeDir + "/.local/state/omarchy/clipboard-history.json"
+    watchChanges: true
+    printErrors: false
+    onLoaded: root.clipboardEntries = ClipboardModel.parseHistory(text(), 200)
+    onLoadFailed: root.clipboardEntries = []
+    onFileChanged: reload()
+  }
+  function clipNavMove(delta) {
+    var count = clipFilteredEntries.length
+    if (count === 0) { clipNavIndex = -1; return }
+    var pos = clipNavIndex
+    if (pos < 0 || pos >= count) pos = delta > 0 ? -1 : 0
+    clipNavIndex = (pos + delta + count) % count
+    if (clipList) {
+      var top = clipNavIndex * 46
+      var bottom = top + 44
+      if (top < clipList.contentY) clipList.contentY = top
+      else if (bottom > clipList.contentY + clipList.height)
+        clipList.contentY = bottom - clipList.height
+    }
+  }
+  function clipNavCurrent() {
+    return clipNavIndex >= 0 && clipNavIndex < clipFilteredEntries.length
+      ? clipFilteredEntries[clipNavIndex] : null
+  }
+  function clipActivateCurrent() {
+    var entry = clipNavCurrent()
+    if (entry) copyClipboardEntry(entry)
+  }
+  function copyClipboardEntry(entry) {
+    if (!entry) return
+    closeSettingsMenu()
+    if (entry.type === "image")
+      Quickshell.execDetached(["omarchy-clipboard-paste-file", "--copy-only",
+        String(entry.mime || "image/png"), String(entry.path || "")])
+    else
+      Quickshell.execDetached(["omarchy-clipboard-paste-text", "--copy-only",
+        "--history-index", String(entry.index)])
+  }
   function trayIconSymbolic(icon) {
     var name = String(icon || "").split("?")[0]
     return name.slice(-9) === "-symbolic"
@@ -3492,6 +3556,7 @@ Item {
     : settingsFocus === "clocks" ? strings.t("clocks.title")
     : settingsFocus === "agents" ? strings.t("agents.title")
     : settingsFocus === "notifications" ? strings.t("notifications.title")
+    : settingsFocus === "clipboard" ? strings.t("clipboard.title")
     : strings.t("battery.title")
   readonly property string settingsGlyph: settingsFocus === "wifi"
       ? (root.connectedWifi ? "󰤨" : (Networking.wifiEnabled ? "󰤭" : "󰤮"))
@@ -3502,6 +3567,7 @@ Item {
     : settingsFocus === "clocks" ? "󰥔"
     : settingsFocus === "agents" ? "󱚣"
     : settingsFocus === "notifications" ? "󰂚"
+    : settingsFocus === "clipboard" ? "󰅌"
     : root.batteryGlyph
   readonly property string settingsStatus: settingsFocus === "wifi" ? root.wifiLabel
     : settingsFocus === "bluetooth" ? root.btLabel
@@ -3512,6 +3578,10 @@ Item {
       ? (root.notificationEntries.length > 0
          ? strings.tn("notifications.count", root.notificationEntries.length).arg(root.notificationEntries.length)
          : strings.t("notifications.empty"))
+    : settingsFocus === "clipboard"
+      ? (root.clipboardEntries.length > 0
+         ? strings.tn("clipboard.count", root.clipboardEntries.length).arg(root.clipboardEntries.length)
+         : strings.t("clipboard.empty"))
     : root.batteryStateLabel + (root.batteryInfo.rate ? " · " + root.batteryReading("rate") : "")
 
   // ---- Battery: live UPower state, readings and the persisted 24-hour tally.
@@ -4051,6 +4121,14 @@ Item {
           else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
             var entry = root.notifNavCurrent()
             if (entry) { root.activateNotification(entry); event.accepted = true }
+          }
+        } else if (root.settingsMenuOpen && root.settingsFocus === "clipboard"
+                   && !(clipSearchInput && clipSearchInput.activeFocus)) {
+          if (event.key === Qt.Key_Down) { root.clipNavMove(1); event.accepted = true }
+          else if (event.key === Qt.Key_Up) { root.clipNavMove(-1); event.accepted = true }
+          else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+            var clipPicked = root.clipNavCurrent()
+            if (clipPicked) { root.copyClipboardEntry(clipPicked); event.accepted = true }
           }
         }
       }
@@ -4839,7 +4917,7 @@ Item {
             model: [
               { g: "󰹑", n: "Screenshot", c: ["omarchy", "capture", "screenshot"] },
               { g: "󰈊", n: "Color picker", c: ["hyprpicker", "-a"] },
-              { g: "󰅌", n: "Clipboard history", c: ["omarchy", "menu", "clipboard"] },
+              { g: "󰅌", n: "Clipboard history", section: "clipboard" },
               { g: "󰞅", n: "Emoji picker", c: ["omarchy", "menu", "emoji"] },
               { g: "󰊄", n: "Copy text from screen", c: ["omarchy", "capture", "text"] },
               { g: "󰌾", n: "Lock screen", c: ["omarchy", "system", "lock"] }
@@ -4850,7 +4928,7 @@ Item {
               glyphSize: 18
               glyph: modelData.g
               tip: modelData.n
-              onHit: root.launch(modelData.c)
+              onHit: modelData.section ? root.toggleSettingsMenu(modelData.section) : root.launch(modelData.c)
             }
           }
         }
@@ -5006,6 +5084,7 @@ Item {
               IconBtn {
                 visible: root.settingsFocus === "weather" || root.settingsFocus === "clocks"
                   || root.settingsFocus === "agents" || root.settingsFocus === "notifications"
+                  || root.settingsFocus === "clipboard"
                 glyph: "󰑓"; box: 24; ink: root.dim
                 tip: strings.t("menu.refresh")
                 anchors.verticalCenter: parent.verticalCenter
@@ -5016,6 +5095,7 @@ Item {
                     notifHistoryFile.reload()
                     notifArchiveFile.reload()
                   }
+                  else if (root.settingsFocus === "clipboard") clipHistoryFile.reload()
                   else root.refreshStatus()
                 }
               }
@@ -5795,6 +5875,150 @@ Item {
               width: parent.width
               visible: root.notificationEntries.length === 0
               text: strings.t("notifications.empty")
+              wrapMode: Text.WordWrap
+              font.pixelSize: 10
+            }
+          }
+
+          // ---- Clipboard history: the plugin's archive, newest first.
+          //      The search field filters it; click (or Enter) copies again.
+          Column {
+            opacity: root.settingsFocus === "clipboard" ? 1 : 0
+            visible: opacity > 0.01
+            x: 18; y: 54; width: parent.width - 36
+            spacing: 3
+
+            Item {
+              width: parent.width; height: 18
+              T {
+                anchors.verticalCenter: parent.verticalCenter
+                text: strings.t("notifications.recent").toUpperCase(); font.pixelSize: 10
+              }
+              T {
+                anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                text: root.clipboardEntries.length > 0
+                  ? strings.tn("clipboard.count", root.clipboardEntries.length).arg(root.clipboardEntries.length) : ""
+                font.pixelSize: 9
+              }
+            }
+            Rectangle {
+              width: parent.width; height: 28; radius: 8; color: root.chip
+              T {
+                visible: clipSearchInput.text === "" && !clipSearchInput.activeFocus
+                anchors { left: parent.left; leftMargin: 10; verticalCenter: parent.verticalCenter }
+                text: strings.t("clipboard.search")
+                color: root.dim; font.pixelSize: 11
+              }
+              TextInput {
+                id: clipSearchInput
+                anchors { left: parent.left; leftMargin: 10; right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
+                color: root.fg
+                font.family: Style.font.family
+                font.pixelSize: 11
+                clip: true
+                onTextChanged: { root.clipQuery = text; root.clipNavIndex = -1 }
+                Keys.onPressed: function(event) {
+                  if (event.key === Qt.Key_Down) { root.clipNavMove(1); event.accepted = true }
+                  else if (event.key === Qt.Key_Up) { root.clipNavMove(-1); event.accepted = true }
+                  else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) { root.clipActivateCurrent(); event.accepted = true }
+                  else if (event.key === Qt.Key_Escape) {
+                    if (text !== "") text = ""
+                    else root.closeSettingsMenu()
+                    event.accepted = true
+                  }
+                }
+              }
+            }
+            Flickable {
+              id: clipList
+              width: parent.width
+              height: Math.min(clipColumn.implicitHeight, root.maxCardH - 54 - 52 - 8)
+              contentWidth: width
+              contentHeight: clipColumn.implicitHeight
+              clip: true
+              boundsBehavior: Flickable.StopAtBounds
+              flickableDirection: Flickable.VerticalFlick
+              interactive: contentHeight > height
+              Column {
+                id: clipColumn
+                width: clipList.width
+                spacing: 2
+                Repeater {
+                  model: root.clipFilteredEntries
+                  delegate: Item {
+                    required property var modelData
+                    required property int index
+                    width: parent.width; height: 44
+                    Rectangle {
+                      anchors.fill: parent
+                      radius: 6
+                      color: (clipRowMouse.containsMouse || root.clipNavIndex === index) ? root.chip : "transparent"
+                    }
+                    Rectangle {
+                      x: 4; width: 30; height: 30; radius: 8
+                      anchors.verticalCenter: parent.verticalCenter
+                      color: root.chip
+                      Image {
+                        id: clipThumb
+                        anchors.centerIn: parent
+                        width: 22; height: 22
+                        source: modelData.type === "image" ? "file://" + modelData.path : ""
+                        sourceSize: Qt.size(44, 44)
+                        fillMode: Image.PreserveAspectFit
+                        asynchronous: true
+                        visible: modelData.type === "image" && status === Image.Ready
+                      }
+                      G {
+                        anchors.centerIn: parent
+                        visible: !clipThumb.visible
+                        text: modelData.type === "image" ? "IMG" : "󰅌"
+                        color: root.dim
+                        font.pixelSize: modelData.type === "image" ? 8 : 13
+                        font.bold: modelData.type === "image"
+                      }
+                    }
+                    Column {
+                      x: 42; width: parent.width - 52
+                      anchors.verticalCenter: parent.verticalCenter
+                      spacing: 1
+                      T {
+                        width: parent.width
+                        text: ClipboardModel.kindLabel(modelData)
+                        elide: Text.ElideRight
+                        font.pixelSize: 9; font.bold: true
+                      }
+                      T {
+                        width: parent.width
+                        text: ClipboardModel.previewText(modelData)
+                        elide: Text.ElideRight
+                        color: root.fg
+                        font.pixelSize: 11; font.bold: true
+                      }
+                    }
+                    MouseArea {
+                      id: clipRowMouse
+                      anchors.fill: parent
+                      hoverEnabled: true
+                      cursorShape: Qt.PointingHandCursor
+                      onEntered: root.clipNavIndex = index
+                      onClicked: root.copyClipboardEntry(modelData)
+                    }
+                  }
+                }
+              }
+            }
+
+            T {
+              width: parent.width
+              visible: root.clipboardEntries.length === 0
+              text: strings.t("clipboard.empty")
+              wrapMode: Text.WordWrap
+              font.pixelSize: 10
+            }
+            T {
+              width: parent.width
+              visible: root.clipboardEntries.length > 0 && root.clipFilteredEntries.length === 0
+              text: strings.t("clipboard.noResults")
               wrapMode: Text.WordWrap
               font.pixelSize: 10
             }

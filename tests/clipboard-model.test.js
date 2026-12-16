@@ -1,0 +1,52 @@
+const test = require("node:test")
+const assert = require("node:assert/strict")
+const Clipboard = require("../ClipboardModel.js")
+
+test("parses the plugin history, dropping unusable rows but keeping file indexes", () => {
+  const raw = JSON.stringify([
+    { type: "text", text: "newest copy" },
+    { type: "text", text: "   " },
+    "a bare string the plugin never writes",
+    { type: "image", path: "/home/u/.local/state/omarchy/clipboard-images/a.png", mime: "image/png" },
+    { type: "image", path: "" },
+    { type: "text", text: "oldest copy" }
+  ])
+  const rows = Clipboard.parseHistory(raw, 0)
+  assert.deepEqual(rows.map(r => [r.index, r.type]), [[0, "text"], [3, "image"], [5, "text"]])
+  assert.equal(rows[1].mime, "image/png")
+  assert.deepEqual(Clipboard.parseHistory("", 10), [])
+  assert.deepEqual(Clipboard.parseHistory("not json", 10), [])
+  assert.deepEqual(Clipboard.parseHistory("{}", 10), [])
+})
+
+test("caps the parsed list and cuts very long texts", () => {
+  const many = JSON.stringify(Array.from({ length: 10 }, (_, i) => ({ type: "text", text: "entry " + i })))
+  assert.equal(Clipboard.parseHistory(many, 3).length, 3)
+  assert.equal(Clipboard.parseHistory(many, 0).length, 10)
+  const long = Clipboard.normalizeEntry({ type: "text", text: "x".repeat(9000) }, 0)
+  assert.equal(long.text.length, 8192)
+})
+
+test("filters by every query word, case-insensitively, in text and image metadata", () => {
+  const rows = Clipboard.parseHistory(JSON.stringify([
+    { type: "text", text: "Hello Island world" },
+    { type: "text", text: "hello there" },
+    { type: "image", path: "/tmp/Screenshot 2026.png", mime: "image/png" },
+    { type: "image", path: "/tmp/photo.jpg", mime: "image/jpeg" }
+  ]), 0)
+  assert.deepEqual(Clipboard.filterEntries(rows, "HELLO", 0).map(r => r.index), [0, 1])
+  assert.deepEqual(Clipboard.filterEntries(rows, "hello world", 0).map(r => r.index), [0])
+  assert.deepEqual(Clipboard.filterEntries(rows, "screenshot", 0).map(r => r.index), [2])
+  assert.deepEqual(Clipboard.filterEntries(rows, "jpeg", 0).map(r => r.index), [3])
+  assert.deepEqual(Clipboard.filterEntries(rows, "", 0).map(r => r.index), [0, 1, 2, 3])
+  assert.deepEqual(Clipboard.filterEntries(rows, "hello", 1).map(r => r.index), [0])
+  assert.deepEqual(Clipboard.filterEntries(rows, "absent", 0), [])
+})
+
+test("previews collapse whitespace and name images by file", () => {
+  assert.equal(Clipboard.previewText({ type: "text", text: "line one\n\n  line\ttwo " }), "line one line two")
+  assert.equal(Clipboard.previewText({ type: "image", path: "/a/b/shot.png", mime: "image/png" }), "shot.png")
+  assert.equal(Clipboard.kindLabel({ type: "image", mime: "image/jpeg" }), "image/jpeg")
+  assert.equal(Clipboard.kindLabel({ type: "text" }), "Text")
+  assert.equal(Clipboard.previewText(null), "")
+})

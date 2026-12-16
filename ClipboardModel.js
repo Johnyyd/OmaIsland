@@ -1,0 +1,101 @@
+// Helpers for the Island's native clipboard history: parsing the clipboard
+// plugin's history file, keeping each entry's index into that file (the
+// copy helpers address entries by it), and filtering by a search query.
+// Kept pure (no QML) so node can test them.
+
+function textOf(value) {
+  return String(value === undefined || value === null ? "" : value)
+}
+
+function basename(path) {
+  var out = textOf(path)
+  var ix = out.lastIndexOf("/")
+  return ix >= 0 ? out.slice(ix + 1) : out
+}
+
+// One stored row shape, or null for anything unusable. The index is the
+// entry's position in the file array, before any filtering, because the
+// paste helpers address history entries by it.
+function normalizeEntry(value, index) {
+  if (!value || typeof value !== "object") return null
+  var type = String(value.type || "")
+  if (type === "text") {
+    var body = textOf(value.text)
+    if (body.trim() === "") return null
+    return { index: index, type: "text", text: body.slice(0, 8192), mime: "text/plain", path: "" }
+  }
+  if (type === "image") {
+    var path = textOf(value.path)
+    if (path === "") return null
+    return { index: index, type: "image", text: "", mime: textOf(value.mime) || "image/png", path: path }
+  }
+  return null
+}
+
+// clipboard-history.json as the plugin writes it: a JSON array, newest
+// first. A limit of 0 or less means no cap.
+function parseHistory(raw, limit) {
+  var parsed = null
+  try { parsed = JSON.parse(textOf(raw)) } catch (e) { return [] }
+  if (!Array.isArray(parsed)) return []
+  var max = Math.max(0, Math.floor(Number(limit) || 0))
+  var out = []
+  for (var i = 0; i < parsed.length; i++) {
+    var entry = normalizeEntry(parsed[i], i)
+    if (entry) out.push(entry)
+    if (max > 0 && out.length >= max) break
+  }
+  return out
+}
+
+function haystack(entry) {
+  if (!entry) return ""
+  if (entry.type === "image") return ("image " + entry.mime + " " + basename(entry.path)).toLowerCase()
+  return textOf(entry.text).toLowerCase()
+}
+
+// Every query word must appear, case-insensitively, in the entry text (or
+// its mime/file name for images). Order is preserved; limit 0 = no cap.
+function filterEntries(entries, query, limit) {
+  var list = Array.isArray(entries) ? entries : []
+  var q = textOf(query).toLowerCase().trim()
+  var terms = q === "" ? [] : q.split(/\s+/)
+  var max = Math.max(0, Math.floor(Number(limit) || 0))
+  var out = []
+  for (var i = 0; i < list.length; i++) {
+    var entry = list[i]
+    if (!entry) continue
+    if (terms.length > 0) {
+      var hay = haystack(entry)
+      var ok = true
+      for (var t = 0; t < terms.length; t++)
+        if (hay.indexOf(terms[t]) < 0) { ok = false; break }
+      if (!ok) continue
+    }
+    out.push(entry)
+    if (max > 0 && out.length >= max) break
+  }
+  return out
+}
+
+// One-line preview for a row: whitespace collapsed, cut short.
+function previewText(entry) {
+  if (!entry) return ""
+  if (entry.type === "image") return basename(entry.path) || entry.mime || "Image"
+  return textOf(entry.text).replace(/\s+/g, " ").trim().slice(0, 160)
+}
+
+function kindLabel(entry) {
+  if (!entry) return ""
+  return entry.type === "image" ? (entry.mime || "Image") : "Text"
+}
+
+if (typeof module !== "undefined") {
+  module.exports = {
+    normalizeEntry: normalizeEntry,
+    parseHistory: parseHistory,
+    filterEntries: filterEntries,
+    previewText: previewText,
+    kindLabel: kindLabel
+  }
+}

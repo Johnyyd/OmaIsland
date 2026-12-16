@@ -62,7 +62,12 @@ a fresh screenshot, media and a hovering cursor.
   clock card's footer: this session's notifications merged with the
   notification service's archive, newest first. Clicking one opens its source,
   the way its own card would: it runs the notification's command, focuses the
-  sending app's window, opens its site, or launches the app.
+  sending app's window, opens its site, or launches the app. Until the history
+  is opened, new arrivals badge the bell chip with a red unread count.
+- The clipboard history also lives in the Island: the system page's clipboard
+  button (or `menu clipboard`) opens a searchable list of everything copied,
+  newest first, with image thumbnails for image entries. Picking one puts it
+  back on the clipboard through the clipboard plugin's own copy helpers.
 - A full launcher in the pill: Super+Alt+Space turns the Island into a search
   field for applications, open windows, Omarchy commands, files and folders,
   and the web. Results are keyboard-navigable (arrows, Tab, Enter, Escape) and
@@ -221,7 +226,17 @@ center's archive when that plugin is installed (30 days). Clicking a row
 opens its source: the notification's `--exec` command when it carries one,
 else the sending app's window, else its site, else the app itself. The list
 is keyboard-navigable while it holds focus: ↑/↓ move through it (scrolling
-the selection into view) and Enter opens the selected notification.
+the selection into view) and Enter opens the selected notification. Arrivals
+since the history was last opened badge the bell chip with a red count; the
+read marker persists in `~/.local/state/omarchy/oma-island-notifications.json`.
+
+The system page's clipboard button opens the clipboard history inside the
+Island instead of Omarchy's panel: the newest 200 entries from the clipboard
+plugin's archive (`clipboard-history.json`), searchable from the field at the
+top. Escape clears the search first, then closes; ↑/↓ and Enter work like in
+the notification list, and copies go through the plugin's own paste helpers
+(`omarchy-clipboard-paste-text` / `-file` with `--copy-only`), so images and
+the plugin's bookkeeping behave exactly as in its own panel.
 
 ## Launcher
 
