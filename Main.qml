@@ -1231,46 +1231,6 @@ Item {
       return "invalid"
     }
     function scroll(dir: string): string { root.scrollVolume(dir === "up" ? 1 : -1); return "ok" }
-    // TEMP verification routes: remove before commit.
-    function winmenu(label: string): string {
-      var needle = String(label || "").toLowerCase()
-      var items = root.appRowItems
-      for (var i = 0; i < items.length; i++) {
-        var item = items[i]
-        if (item.kind !== "app") continue
-        if (needle === "" || String(item.label || "").toLowerCase().indexOf(needle) >= 0) {
-          root.openWindowMenu(item)
-          if (item.windows.length > 0)
-            root.openWindowActions({ window: item.windows[0],
-              text: String(item.windows[0].title || item.label) })
-          return "menu-open"
-        }
-      }
-      return "none"
-    }
-    function winprobe(): string {
-      var rows = root.trayMenuRows()
-      var desc = []
-      for (var i = 0; i < rows.length; i++) {
-        var r = rows[i]
-        desc.push(String(r.text) + "|hc=" + String(r.hasChildren)
-          + "|act=" + String(r.action)
-          + "|win=" + String(!!r.window)
-          + "|kids=" + String(r.children ? r.children.length : -1))
-      }
-      return "depth=" + root.trayMenuDepth + " title=" + root.trayMenuTitle
-        + " rows=[" + desc.join(";") + "]"
-    }
-    function wintrigger(): string {
-      var rows = root.trayMenuRows()
-      for (var i = 0; i < rows.length; i++) {
-        if (String(rows[i].text || "") === "Move to workspace") {
-          root.triggerTrayEntry(rows[i])
-          return root.winprobe()
-        }
-      }
-      return "move-row-not-found depth=" + root.trayMenuDepth
-    }
     function tray(action: string, id: string): string {
       if (String(action) !== "open") return "invalid"
       var items = root.trayItems
@@ -2906,6 +2866,12 @@ Item {
   property var windowMenuApp: null
   readonly property bool trayMenuOpen: trayMenuOwner !== null || windowMenuApp !== null
   readonly property int trayMenuDepth: trayMenuStack.length
+  // The move-to-workspace level lays its numbered workspaces out sideways
+  // instead of as a tall list; its opener carries the window being moved.
+  readonly property bool trayWindowMoveOpen: windowMenuApp !== null && trayMenuDepth > 0
+    && !!(trayMenuStack[trayMenuDepth - 1].opener || {}).windowMove
+  readonly property var trayMoveWindow: trayWindowMoveOpen
+    ? trayMenuStack[trayMenuDepth - 1].opener.window : null
   readonly property var trayMenuEntries: {
     var model = trayMenuDepth > 0 ? trayMenuStack[trayMenuDepth - 1].opener.children
       : trayMenuOpener.children
@@ -3015,7 +2981,6 @@ Item {
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
-        console.log("WINPROPS finish depth=" + root.trayMenuDepth + " pending=" + String(!!root.pendingWinActions))
         var pending = root.pendingWinActions
         root.pendingWinActions = null
         if (!pending) return
@@ -3051,17 +3016,17 @@ Item {
     if (!winPropsProc.running) winPropsProc.running = true
   }
   function enterWindowSubmenu(entry, title) {
-    console.log("ENTERWIN title=" + String(title) + " kids=" + String(entry && entry.children ? entry.children.length : -1))
     if (!entry) return
     var children = entry.children || []
     var name = String(title || "")
+    var win = entry.window
     // Defer the push out of the clicked row's own handler: swapping the
     // repeater model while that delegate is being torn down leaves the
     // model stale (Qt rejects the assignment), so the card would keep
     // showing this level instead of the workspace list.
     Qt.callLater(function() {
       var stack = root.trayMenuStack.slice()
-      stack.push({ opener: { children: children }, title: name })
+      stack.push({ opener: { children: children, windowMove: true, window: win }, title: name })
       root.trayMenuStack = stack
       if (root.trayMenuList) root.trayMenuList.contentY = 0
     })
@@ -3123,7 +3088,6 @@ Item {
   }
   Component { id: trayOpenerComponent; QsMenuOpener {} }
   function resetTrayMenu() {
-    console.log("RESETMENU len=" + trayMenuStack.length)
     var openers = trayMenuStack
     trayMenuStack = []
     for (var i = openers.length - 1; i >= 0; i--) {
@@ -3164,7 +3128,6 @@ Item {
     Qt.callLater(function() { if (keyCatcher) keyCatcher.forceActiveFocus() })
   }
   function closeTrayMenu() {
-    console.log("CLOSEMENU depth=" + trayMenuStack.length + " owner=" + String(!!trayMenuOwner) + " winApp=" + String(!!windowMenuApp))
     resetTrayMenu()
     trayMenuOwner = null
     windowMenuApp = null
@@ -3179,7 +3142,6 @@ Item {
     if (trayMenuList) trayMenuList.contentY = 0
   }
   function leaveTraySubmenu() {
-    console.log("LEAVE depth=" + trayMenuStack.length)
     if (trayMenuStack.length === 0) return
     var stack = trayMenuStack.slice()
     var top = stack.pop()
@@ -3195,9 +3157,6 @@ Item {
     else item.activate()
   }
   function triggerTrayEntry(entry) {
-    console.log("TRIGGER text=" + String(entry && entry.text) + " hc=" + String(entry && entry.hasChildren)
-      + " act=" + String(entry && entry.action) + " win=" + String(!!(entry && entry.window))
-      + " kids=" + String(entry && entry.children ? entry.children.length : -1))
     if (!entry || entry.isSeparator || !entry.enabled) return
     if (entry.action) {
       performWindowAction(entry.action, entry.window, entry.workspaceId)
@@ -3219,7 +3178,6 @@ Item {
     var name = String(icon || "").split("?")[0]
     return name.slice(-9) === "-symbolic"
   }
-  onTrayMenuDepthChanged: console.log("DEPTH now=" + trayMenuDepth)
   onTrayMenuOpenChanged: if (trayMenuOpen) Qt.callLater(function() { if (keyCatcher) keyCatcher.forceActiveFocus() })
   onTrayItemsChanged: if (trayMenuOwner && trayItems.indexOf(trayMenuOwner) === -1) closeTrayMenu()
   // ---- Native controls: the same services the bar's own panels use.
@@ -3752,6 +3710,7 @@ Item {
     if (menuSwitching) return compactH
     if (launcherOpen) return launcherHeight
     if (trayMenuOpen) {
+      if (trayWindowMoveOpen) return 118
       var rows = trayMenuRows()
       var content = 0
       for (var i = 0; i < rows.length; i++) content += rows[i].isSeparator ? 9 : 28
@@ -5805,13 +5764,54 @@ Item {
             x: 14; y: 50; width: parent.width - 28
             height: Math.max(0, parent.height - 62)
             contentWidth: width
-            contentHeight: trayMenuColumn.implicitHeight
+            contentHeight: root.trayWindowMoveOpen ? trayMoveRow.implicitHeight : trayMenuColumn.implicitHeight
             clip: true
             boundsBehavior: Flickable.StopAtBounds
             flickableDirection: Flickable.VerticalFlick
             interactive: contentHeight > height
+            // Move-to-workspace: the numbered workspaces laid out sideways
+            // as chips instead of a tall list. The current one is filled.
+            Row {
+              id: trayMoveRow
+              visible: root.trayWindowMoveOpen
+              anchors.horizontalCenter: parent.horizontalCenter
+              y: 8
+              spacing: 6
+              Repeater {
+                model: root.trayWindowMoveOpen ? root.trayMenuRows() : []
+                delegate: Rectangle {
+                  required property var modelData
+                  readonly property bool current: root.trayMoveWindow !== null
+                    && modelData.workspaceId === Number(root.trayMoveWindow.workspaceId)
+                  width: 36; height: 36; radius: 10
+                  color: current ? root.fg
+                    : (trayMoveChipMouse.containsMouse ? root.chip : "transparent")
+                  border.width: current ? 0 : 1
+                  border.color: Qt.rgba(root.dim.r, root.dim.g, root.dim.b, 0.35)
+                  T {
+                    anchors.centerIn: parent
+                    text: modelData.text
+                    color: current ? "#000000" : root.fg
+                    font.pixelSize: 14; font.bold: current
+                  }
+                  MouseArea {
+                    id: trayMoveChipMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onEntered: root.showTip("Move to workspace " + String(modelData.workspaceId), parent)
+                    onExited: root.hideTip(parent)
+                    onClicked: {
+                      root.performWindowAction("moveToWorkspace", root.trayMoveWindow, modelData.workspaceId)
+                      root.closeTrayMenu()
+                    }
+                  }
+                }
+              }
+            }
             Column {
               id: trayMenuColumn
+              visible: !root.trayWindowMoveOpen
               width: trayMenuList.width
               spacing: 0
               Repeater {

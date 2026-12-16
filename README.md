@@ -148,8 +148,8 @@ primary action. Right-click a running app for a list of its windows: click a
 row to focus it, its trailing close button to end that window, or the chevron
 at the row's right for what else can be done with it — minimize or restore,
 toggle floating or pinned (their current state is checked; the state is read
-fresh from Hyprland when the actions open), move it to another numbered
-workspace, or close it. Pinning a tiled window floats it first, as Hyprland
+fresh from Hyprland when the actions open), move it to another workspace from
+a sideways row of number chips (the current workspace filled in), or close it. Pinning a tiled window floats it first, as Hyprland
 requires a floating window to pin. When the app also publishes a tray menu,
 the list ends with "App menu". Middle-click closes
 the app's most recent window, or runs a tray item's secondary action. Apps that
