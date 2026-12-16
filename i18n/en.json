@@ -25,6 +25,10 @@
     "one": "%1 notification",
     "other": "%1 notifications"
   },
+  "notifications.unread": {
+    "one": "%1 unread",
+    "other": "%1 unread"
+  },
   "wifi.title": "Wi-Fi",
   "wifi.networks": "NETWORKS",
   "wifi.available": "%1 found",

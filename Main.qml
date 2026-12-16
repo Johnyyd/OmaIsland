@@ -539,6 +539,44 @@ Item {
   //      so the file follows it here and the two copies dedupe by content.
   property var memoryNotifications: []
   property int notifNavIndex: -1
+  // The bell chip badges notifications that arrived after the history was
+  // last opened. The marker persists in Island's own state file; on first
+  // run (no file) everything already archived counts as read.
+  property double notifLastSeen: -1
+  FileView {
+    id: notifSeenFile
+    path: root.stateDir + "/omarchy/oma-island-notifications.json"
+    watchChanges: true
+    atomicWrites: true
+    printErrors: false
+    onFileChanged: reload()
+    onLoaded: {
+      var parsedSeen = -1
+      try {
+        var parsed = JSON.parse(text())
+        if (parsed && isFinite(Number(parsed.lastSeen))) parsedSeen = Number(parsed.lastSeen)
+      } catch (e) { /* keep the in-memory marker */ }
+      root.notifLastSeen = Math.max(parsedSeen, root.notifLastSeen)
+      if (root.notifLastSeen < 0) root.notifLastSeen = Date.now() / 1000
+    }
+    onLoadFailed: root.notifLastSeen = Math.max(root.notifLastSeen, Date.now() / 1000)
+  }
+  readonly property int notifUnread: notifLastSeen < 0 ? 0
+    : notificationEntries.filter(function(e) { return e.ts > notifLastSeen }).length
+  function saveNotifLastSeen() {
+    if (notifLastSeen < 0) return
+    var data = JSON.stringify({ lastSeen: Math.round(notifLastSeen * 1000) / 1000 })
+    if (data !== notifSeenFile.text()) notifSeenFile.setText(data)
+  }
+  function markNotificationsRead() {
+    var target = Math.max(Date.now() / 1000, notifLastSeen)
+    if (notificationEntries.length > 0) target = Math.max(target, notificationEntries[0].ts)
+    if (target !== notifLastSeen) {
+      notifLastSeen = target
+      saveNotifLastSeen()
+    }
+  }
+  onNotificationEntriesChanged: if (settingsMenuOpen && settingsFocus === "notifications") markNotificationsRead()
   property var notificationHistoryEntries: []
   // The notification center plugin archives into its own store and keeps it
   // for thirty days; when it is not installed the file is simply absent.
@@ -1066,7 +1104,7 @@ Item {
     syncWifiScanner()
   }
   onSettingsFocusChanged: {
-    if (settingsFocus === "notifications") notifNavIndex = -1
+    if (settingsFocus === "notifications") { notifNavIndex = -1; markNotificationsRead() }
     closeSettingsContext()
     syncWifiScanner()
     if (root.settingsFocus !== "bluetooth") {
@@ -1303,7 +1341,7 @@ Item {
         widgets: root.barWidgets.map(function(w) { return w.id }),
         apps: root.appRowItems.map(function(a) { return a.label }),
         openWindows: root.launcherWindowItems.length,
-        notifications: root.notificationEntries.length })
+        notifications: root.notificationEntries.length, notifUnread: root.notifUnread })
     }
   }
 
@@ -2615,7 +2653,7 @@ Item {
       if (wifiPromptOpen) closeWifiPrompt()
     }
     if (settingsMenuOpen) {
-      if (settingsFocus === "notifications") notifNavIndex = -1
+      if (settingsFocus === "notifications") { notifNavIndex = -1; markNotificationsRead() }
       if (settingsFocus === "weather") refreshWeather(true)
       else if (settingsFocus === "agents") refreshAgents()
       Qt.callLater(function() { if (keyCatcher) keyCatcher.forceActiveFocus() })
@@ -4614,11 +4652,21 @@ Item {
             RoundChip {
               box: 24
               glyph: "󰂚"
+              ink: root.notifUnread > 0 ? root.urgent : root.fg
+              active: root.notifUnread > 0
+              activeFill: Qt.rgba(root.urgent.r, root.urgent.g, root.urgent.b, 0.22)
               tip: strings.t("notifications.title")
-                + (root.notificationEntries.length > 0
-                   ? " · " + strings.tn("notifications.count", root.notificationEntries.length).arg(root.notificationEntries.length)
+                + (root.notifUnread > 0
+                   ? " · " + strings.tn("notifications.unread", root.notifUnread).arg(root.notifUnread)
                    : "")
               onHit: root.toggleSettingsMenu("notifications")
+            }
+            T {
+              visible: root.notifUnread > 0
+              text: root.notifUnread > 9 ? "9+" : String(root.notifUnread)
+              color: root.urgent
+              font.pixelSize: 10; font.bold: true
+              anchors.verticalCenter: parent.verticalCenter
             }
           }
         }
