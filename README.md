@@ -32,7 +32,8 @@ a fresh screenshot, media and a hovering cursor.
   still shows the time; the seek bar uses the player's full track length.
 - Clicking the battery, Wi-Fi or Bluetooth icon opens its own menu inside the
   Island, built from Omarchy's own live services: battery percentage, health,
-  24-hour history and power profiles; nearby/saved Wi-Fi networks with a radio
+  24-hour history, power profiles and the charge left in wireless accessories
+  (headset, mouse, keyboard); nearby/saved Wi-Fi networks with a radio
   switch; paired and discovered Bluetooth devices with a radio switch and
   on-demand scanning. Wi-Fi and Bluetooth rows scroll, and right-clicking a row
   (or its trailing dots) opens connect/disconnect, forget, trust and settings
@@ -100,8 +101,9 @@ a fresh screenshot, media and a hovering cursor.
 
 Hover the Island. Battery, Wi-Fi and Bluetooth shortcuts sit in the top-right
 corner; Weather, World clock and AI usage sit in the first-card footer. Each
-icon opens its own section, with one entry point per menu. Battery shows details
-and power profiles; Wi-Fi lists nearby networks; Bluetooth lists devices;
+icon opens its own section, with one entry point per menu. Battery shows details,
+power profiles and the charge left in wireless accessories; Wi-Fi lists nearby
+networks; Bluetooth lists devices;
 Weather shows current conditions and forecast; World clock lists local and
 configured zones; AI usage lists provider records. The controls card keeps only
 the output, microphone and display sliders, so those controls are not repeated

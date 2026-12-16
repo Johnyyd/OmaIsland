@@ -1536,6 +1536,9 @@ Item {
         lyrics: root.lyricsEnabled, lyricIdx: root.lyricIndex, lyricLines: root.hasSyncedLines ? root.lyrics.lines.length : 0,
         pillW: Math.round(pill.width), pillY: Math.round(pill.y),
         wifi: root.wifiLabel, bt: root.btLabel, bright: Math.round(Math.max(0, root.brightVal) * 100), tucked: root.tucked, home: root.desktopEmpty, peek: root.peek,
+        accessories: root.accessoryDevices.map(function(d) {
+          return { name: root.accessoryName(d), type: UPowerDeviceType.toString(d.type), pct: root.accessoryPercent(d) }
+        }),
         panel: root.panelOpen, hovered: root.hovered, forced: root.forcedOpen,
         settingsMenu: root.settingsMenuOpen, settingsFocus: root.settingsFocus,
         menuSwitching: root.menuSwitching, pendingSettingsFocus: root.pendingSettingsFocus,
@@ -3872,6 +3875,65 @@ Item {
     return UPower.onBattery ? strings.t("battery.discharging") : strings.t("battery.charging")
   }
 
+  // ---- Wireless accessories: UPower lists the headset, mouse, keyboard and
+  //      similar devices that report a charge level, and pushes changes over
+  //      D-Bus, so this costs no polling. The laptop battery and the AC line
+  //      come from the same model and are filtered out.
+  function isAccessoryBattery(device) {
+    if (!device) return false
+    var type = device.type
+    if (type === UPowerDeviceType.Battery || type === UPowerDeviceType.LinePower
+        || type === UPowerDeviceType.Ups || type === UPowerDeviceType.Monitor
+        || type === UPowerDeviceType.Network || type === UPowerDeviceType.Modem) return false
+    // Unknown devices are only interesting when they still name themselves;
+    // otherwise they are another power supply without a charge level.
+    if (type === UPowerDeviceType.Unknown && String(device.model || "") === "") return false
+    return true
+  }
+  readonly property var accessoryDevices: {
+    var all = UPower.devices ? UPower.devices.values : []
+    var out = []
+    for (var i = 0; i < all.length; i++)
+      if (root.isAccessoryBattery(all[i])) out.push(all[i])
+    return out
+  }
+  function accessoryGlyph(type) {
+    if (type === UPowerDeviceType.Mouse || type === UPowerDeviceType.Touchpad) return "󰍽"
+    if (type === UPowerDeviceType.Keyboard) return "󰌌"
+    if (type === UPowerDeviceType.Headset || type === UPowerDeviceType.Headphones) return "󰋋"
+    if (type === UPowerDeviceType.Speakers || type === UPowerDeviceType.OtherAudio) return "󰓃"
+    if (type === UPowerDeviceType.Phone) return "󰏲"
+    if (type === UPowerDeviceType.Tablet) return "󰓶"
+    if (type === UPowerDeviceType.GamingInput) return "󰊴"
+    if (type === UPowerDeviceType.Pen) return "󰏪"
+    if (type === UPowerDeviceType.Wearable) return "󰖟"
+    return "󰂐"
+  }
+  function accessoryName(device) {
+    if (!device) return strings.t("battery.deviceAccessory")
+    var model = String(device.model || "").trim()
+    if (model !== "") return model
+    var type = device.type
+    if (type === UPowerDeviceType.Headset) return strings.t("battery.deviceHeadset")
+    if (type === UPowerDeviceType.Headphones) return strings.t("battery.deviceHeadphones")
+    if (type === UPowerDeviceType.Mouse) return strings.t("battery.deviceMouse")
+    if (type === UPowerDeviceType.Keyboard) return strings.t("battery.deviceKeyboard")
+    if (type === UPowerDeviceType.Touchpad) return strings.t("battery.deviceTouchpad")
+    if (type === UPowerDeviceType.Speakers || type === UPowerDeviceType.OtherAudio) return strings.t("battery.deviceSpeakers")
+    if (type === UPowerDeviceType.Phone) return strings.t("battery.devicePhone")
+    if (type === UPowerDeviceType.Tablet) return strings.t("battery.deviceTablet")
+    if (type === UPowerDeviceType.GamingInput) return strings.t("battery.deviceGamepad")
+    if (type === UPowerDeviceType.Wearable) return strings.t("battery.deviceWatch")
+    if (type === UPowerDeviceType.Pen) return strings.t("battery.devicePen")
+    return strings.t("battery.deviceAccessory")
+  }
+  function accessoryPercent(device) {
+    var value = Number(device ? device.percentage : 0)
+    if (!isFinite(value)) return 0
+    return Math.max(0, Math.min(100, Math.round(value * 100)))
+  }
+  readonly property int accessoryCount: Math.min(3, accessoryDevices.length)
+
   // ---- Charger arrival: a green fill, a popping bolt and a light sweep.
   readonly property bool acOnline: !UPower.onBattery
   property bool powerReady: false
@@ -4307,7 +4369,8 @@ Item {
     if (takeover === "volume" || takeover === "brightness") return 48
     if (takeover === "charging" || takeover === "unplugged") return 58
     if (takeover === "workspace" || takeover === "caps") return 44
-    if (settingsMenuOpen) return maxCardH
+    if (settingsMenuOpen) return settingsFocus === "battery" && root.accessoryCount > 0
+      ? maxCardH + 20 : maxCardH
     if (expanded) return page === 0 ? (hasMedia ? 188 : 140)
       : (page === 1 ? ((root.source !== null ? 168 : 140) + (root.trayRowVisible ? 36 : 0) + root.barWidgetRowHeight + root.audioSinkListHeight + root.audioSourceListHeight)
       : (page === 2 ? 184 : maxCardH))
@@ -5938,6 +6001,57 @@ Item {
                   color: root.fg; font.pixelSize: 9
                 }
                 MouseArea { anchors.fill: parent; onClicked: root.setPowerProfile(modelData) }
+              }
+            }
+          }
+
+          // ---- Accessories: the charge left in a headset, mouse or keyboard.
+          T {
+            opacity: root.settingsFocus === "battery" && root.accessoryCount > 0 ? 1 : 0
+            visible: opacity > 0.01
+            x: 18; y: 222; text: strings.t("battery.accessories").toUpperCase(); font.pixelSize: 8
+          }
+          Row {
+            opacity: root.settingsFocus === "battery" && root.accessoryCount > 0 ? 1 : 0
+            visible: opacity > 0.01
+            x: 18; y: 234; width: parent.width - 36; height: 22
+            spacing: 6
+            Repeater {
+              model: root.accessoryDevices.slice(0, 3)
+              delegate: Rectangle {
+                required property var modelData
+                readonly property int pct: root.accessoryPercent(modelData)
+                width: (parent.width - 6 * (root.accessoryCount - 1)) / Math.max(1, root.accessoryCount)
+                height: 22; radius: 6
+                color: root.chip
+                G {
+                  id: accessoryGlyphText
+                  anchors { left: parent.left; leftMargin: 8; verticalCenter: parent.verticalCenter }
+                  text: root.accessoryGlyph(modelData.type)
+                  font.pixelSize: 12
+                }
+                T {
+                  id: accessoryPct
+                  anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter }
+                  text: pct + "%"
+                  color: root.fg; font.pixelSize: 10; font.bold: true
+                }
+                T {
+                  anchors {
+                    left: accessoryGlyphText.right; leftMargin: 5
+                    right: accessoryPct.left; rightMargin: 4
+                    verticalCenter: parent.verticalCenter
+                  }
+                  text: root.accessoryName(modelData)
+                  elide: Text.ElideRight
+                  font.pixelSize: 9
+                }
+                MouseArea {
+                  anchors.fill: parent
+                  hoverEnabled: true
+                  onEntered: root.showTip(root.accessoryName(modelData) + " · " + pct + "%", parent)
+                  onExited: root.hideTip(parent)
+                }
               }
             }
           }
