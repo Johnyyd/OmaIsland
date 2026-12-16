@@ -14,22 +14,23 @@ a fresh screenshot, media and a hovering cursor.
 > by **Ezz El Dine Ayman ([@Fantomas175](https://github.com/Fantomas175))** —
 > all credit for the original plugin and its design is theirs. The lineage this
 > fork continues is **OmaIsland**, built by **Kushal Meghani
-> ([@KushalMeghani1644](https://github.com/KushalMeghani1644))**, which added the
-> battery/Wi-Fi/Bluetooth menus, tray apps, notifications, live lyrics and the
-> native weather, world-clock and AI-usage menus. This copy is **Tri Nguyen's
+> ([@KushalMeghani1644](https://github.com/KushalMeghani1644))**, which turned
+> the notch into the floating pill and added the battery/Wi-Fi/Bluetooth menus,
+> tray apps, notifications, live lyrics and the native weather, world-clock and
+> AI-usage menus. This copy is **Tri Nguyen's
 > ([@Johnyyd](https://github.com/Johnyyd))** personal fork: it starts from
 > OmaIsland 1.19.0 and develops the pill for one setup, adding the features in
 > [What this fork adds](#what-this-fork-adds). For the originals see
 > [Island](https://github.com/Fantomas175/omarchy-island-plugin) and
 > [OmaIsland](https://github.com/KushalMeghani1644/OmaIsland). The live-lyrics
 > page additionally borrows LRC parsing and candidate-scoring logic from the
-> [crmne.lyrics](https://github.com/crmne/lyrics) plugin (MIT, © Carmine
+> [crmne.lyrics](https://github.com/crmne/omarchy-lyrics) plugin (MIT, © Carmine
 > Paolino). All of these projects are MIT-licensed; this fork stays MIT.
 
 ## Features
 
 The list below covers what the Island already does upstream — the original
-plugin's pill, plus everything OmaIsland brought on top of it. The changes made
+plugin's notch, plus everything OmaIsland brought on top of it. The changes made
 in this fork are in the next section.
 
 - The notch became a floating pill with battery, Wi-Fi and Bluetooth quick
@@ -456,17 +457,18 @@ node --test tests/
 
 - **[Island](https://github.com/Fantomas175/omarchy-island-plugin)** — the
   original Dynamic Island notch for the Omarchy shell, by **Ezz El Dine Ayman
-  ([@Fantomas175](https://github.com/Fantomas175))**: the pill, its cards,
-  media controls, takeovers and status toggles all come from there.
+  ([@Fantomas175](https://github.com/Fantomas175))**: the notch, its media
+  controls, takeovers and status toggles all come from there.
 - **[OmaIsland](https://github.com/KushalMeghani1644/OmaIsland)** — the
   maintained fork this project is based on, by **Kushal Meghani
-  ([@KushalMeghani1644](https://github.com/KushalMeghani1644))**: the
-  battery/Wi-Fi/Bluetooth menus, tray apps, notification takeovers, live lyrics
-  card, launcher, and the native weather, world-clock and AI-usage menus are
-  their work. This fork starts from its 1.19.0 release.
-- **[crmne.lyrics](https://github.com/crmne/lyrics)** — LRC parsing and the
-  candidate-scoring approach behind the lyrics lookup, by **Carmine Paolino**
-  (MIT).
+  ([@KushalMeghani1644](https://github.com/KushalMeghani1644))**: the notch
+  became the floating pill and its cards, and the battery/Wi-Fi/Bluetooth menus,
+  tray apps, notification takeovers, live lyrics card, launcher and the native
+  weather, world-clock and AI-usage menus are their work. This fork starts from
+  its 1.19.0 release.
+- **[crmne.lyrics](https://github.com/crmne/omarchy-lyrics)** — LRC parsing and
+  the candidate-scoring approach behind the lyrics lookup, by **Carmine Paolino**
+  (MIT). Adopted in `Lyrics.js`.
 
 **This fork** is maintained by **Tri Nguyen
 ([@Johnyyd](https://github.com/Johnyyd))** for personal use. It is not the
@@ -477,5 +479,6 @@ original design to [Island's](https://github.com/Fantomas175/omarchy-island-plug
 ## License
 
 MIT — © 2026 Ezz El Dine Ayman (original Island), © 2026 Kushal Meghani
-(OmaIsland), © 2026 Tri Nguyen (this fork's changes). See
+(OmaIsland), © 2026 Tri Nguyen (this fork's changes), plus © 2026 Carmine
+Paolino for the LRC parsing and candidate scoring adapted in `Lyrics.js`. See
 [LICENSE](LICENSE).

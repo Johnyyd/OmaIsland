@@ -4,9 +4,10 @@
 // island touches it.
 //
 // The LRC parsing, metadata cleaning and candidate scoring are adapted from
-// the crmne.lyrics plugin's Model.js (MIT, Copyright (c) 2026 Carmine
-// Paolino), reshaped for a single-card island: plain functions, no state, and
-// hard caps on everything that came off the network.
+// the crmne.lyrics plugin's Model.js (https://github.com/crmne/omarchy-lyrics,
+// MIT, Copyright (c) 2026 Carmine Paolino), reshaped for a single-card island:
+// plain functions, no state, and hard caps on everything that came off the
+// network.
 
 // Junk MPRIS metadata carries that a lyrics database does not.
 var BRACKETED_NOISE = /\s*[([][^)\]]*\b(remaster(ed)?|remix|live|acoustic|version|edit|mix|mono|stereo|deluxe|bonus|expanded|explicit|anniversary|feat\.?|featuring|with)\b[^)\]]*[)\]]/gi
