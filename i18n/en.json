@@ -40,6 +40,13 @@
     "one": "%1 item",
     "other": "%1 items"
   },
+  "screenshot.title": "Screenshot",
+  "timer.title": "Focus timer",
+  "timer.start": "Start",
+  "timer.pause": "Pause",
+  "timer.reset": "Reset",
+  "timer.ready": "Ready",
+  "timer.done": "Focus complete",
   "wifi.title": "Wi-Fi",
   "wifi.networks": "NETWORKS",
   "wifi.available": "%1 found",

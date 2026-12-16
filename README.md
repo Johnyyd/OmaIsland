@@ -71,6 +71,11 @@ a fresh screenshot, media and a hovering cursor.
   button (or `menu clipboard`) opens a searchable list of everything copied,
   newest first, with image thumbnails for image entries. Picking one puts it
   back on the clipboard through the clipboard plugin's own copy helpers.
+- A focus timer counts down in the Island itself: pick 15, 25 or 50 minutes
+  from its footer chip (or `menu timer`), and the remaining time rides along
+  on the compact pill — holding it up against auto-hide — until it finishes
+  with a takeover flash. New screenshots flash their own thumbnail the same
+  way; tap it to open the image.
 - A full launcher in the pill: Super+Alt+Space turns the Island into a search
   field for applications, open windows, Omarchy commands, files and folders,
   and the web. Results are keyboard-navigable (arrows, Tab, Enter, Escape) and
@@ -241,6 +246,14 @@ top. Escape clears the search first, then closes; ↑/↓ and Enter work like in
 the notification list, and copies go through the plugin's own paste helpers
 (`omarchy-clipboard-paste-text` / `-file` with `--copy-only`), so images and
 the plugin's bookkeeping behave exactly as in its own panel.
+
+The focus timer section (footer chip, or `menu timer`) sets 15, 25 or 50
+minutes and starts, pauses and resets from there; Space toggles start/pause
+while it is open. While a timer is active the compact pill stays up showing
+the remaining time and does not tuck away, and finishing flashes a takeover.
+The timer is session-only — restarting the shell clears it, unlike Omarchy's
+own reminders, which survive. New screenshots take over the pill with their
+thumbnail and file name instead of a plain peek; tapping it opens the image.
 
 ## Launcher
 

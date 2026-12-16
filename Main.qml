@@ -359,7 +359,7 @@ Item {
   property string settingsFocus: "battery"
   property string pendingSettingsFocus: "battery"
   property bool menuSwitching: false
-  readonly property var menuSections: ["battery", "wifi", "bluetooth", "weather", "clocks", "agents", "notifications", "clipboard"]
+  readonly property var menuSections: ["battery", "wifi", "bluetooth", "weather", "clocks", "agents", "notifications", "clipboard", "timer"]
   property bool pendingLyricsPage: false
   property bool settingsContextOpen: false
   property string settingsContextKind: ""
@@ -3586,6 +3586,7 @@ Item {
     : settingsFocus === "agents" ? strings.t("agents.title")
     : settingsFocus === "notifications" ? strings.t("notifications.title")
     : settingsFocus === "clipboard" ? strings.t("clipboard.title")
+    : settingsFocus === "timer" ? strings.t("timer.title")
     : strings.t("battery.title")
   readonly property string settingsGlyph: settingsFocus === "wifi"
       ? (root.connectedWifi ? "󰤨" : (Networking.wifiEnabled ? "󰤭" : "󰤮"))
@@ -3597,6 +3598,7 @@ Item {
     : settingsFocus === "agents" ? "󱚣"
     : settingsFocus === "notifications" ? "󰂚"
     : settingsFocus === "clipboard" ? "󰅌"
+    : settingsFocus === "timer" ? "󰅐"
     : root.batteryGlyph
   readonly property string settingsStatus: settingsFocus === "wifi" ? root.wifiLabel
     : settingsFocus === "bluetooth" ? root.btLabel
@@ -3611,6 +3613,8 @@ Item {
       ? (root.clipboardEntries.length > 0
          ? strings.tn("clipboard.count", root.clipboardEntries.length).arg(root.clipboardEntries.length)
          : strings.t("clipboard.empty"))
+    : settingsFocus === "timer"
+      ? (root.timerActive ? root.timerFormat(root.timerRemaining) : strings.t("timer.ready"))
     : root.batteryStateLabel + (root.batteryInfo.rate ? " · " + root.batteryReading("rate") : "")
 
   // ---- Battery: live UPower state, readings and the persisted 24-hour tally.
@@ -3801,7 +3805,7 @@ Item {
 
   // ---- Ambient glow: what the island is currently telling you, in a colour.
   readonly property color glowColor: {
-    if (takeover === "notif") return accent
+    if (takeover === "notif" || takeover === "screenshot" || takeover === "timer") return accent
     if (takeover === "caps") return accent
     if (takeover === "charging") return green
     if (takeover === "unplugged") return orange
@@ -3817,7 +3821,7 @@ Item {
     : (takeover !== "" ? 0.55 : (glowColor.a > 0 ? 0.28 : 0))
 
   // ---- Geometry. A floating capsule that grows downward when it has news.
-  readonly property real compactW: (hasMedia ? 222 : 132) + activeCount * 20
+  readonly property real compactW: (hasMedia ? 222 : 132) + activeCount * 20 + (timerActive ? 48 : 0)
   readonly property real compactH: 32
   readonly property real topGap: 4
   readonly property real maxCardW: 460
@@ -3846,8 +3850,10 @@ Item {
     }
     return false
   }
+  // A running (or paused mid-way) focus timer holds the pill up so its
+  // countdown stays glanceable instead of tucking away.
   readonly property bool tucked: autoHide && !menuSwitching && !desktopEmpty
-    && takeover === "" && !expanded && !panelOpen
+    && takeover === "" && !expanded && !panelOpen && !timerActive
   function peekPop(ms) {
     peek = true
     peekTimer.interval = Math.max(1000, ms || 3000)
@@ -3862,6 +3868,15 @@ Item {
       ? String(env) : Quickshell.env("HOME") + "/Pictures/Screenshots"
   }
   property string lastShot: ""
+  readonly property string screenshotTakeoverSource: {
+    if (takeover !== "screenshot" || lastShot === "") return ""
+    return "file://" + encodeURI(screenshotDir + "/" + lastShot)
+  }
+  function openLastScreenshot() {
+    if (lastShot === "") return
+    Quickshell.execDetached(["xdg-open", screenshotDir + "/" + lastShot])
+    endTakeover()
+  }
   Process {
     id: shotProc
     command: ["sh", "-c", "ls -t1 \"$1\" 2>/dev/null | head -1", "sh", root.screenshotDir]
@@ -3873,7 +3888,8 @@ Item {
     var changed = name !== lastShot
     lastShot = name
     if (first || !changed) return
-    peekPop(4000)
+    showTakeover("screenshot", "", strings.t("screenshot.title"), name, 0, 4000)
+    if (takeover !== "screenshot") peekPop(4000)
   }
   FileView {
     path: root.screenshotDir + "/"
@@ -3882,11 +3898,63 @@ Item {
     onFileChanged: if (!shotProc.running) shotProc.running = true
   }
 
+  // ---- Focus timer: counts down in the Island itself and shows the
+  //      remaining time on the compact pill while it runs. Session-only.
+  property int timerDuration: 25 * 60
+  property int timerRemaining: 25 * 60
+  property bool timerRunning: false
+  property double timerEndAt: 0
+  readonly property bool timerActive: timerRunning
+    || (timerRemaining > 0 && timerRemaining < timerDuration)
+  Timer {
+    id: timerTick
+    interval: 1000
+    repeat: true
+    running: root.timerRunning
+    onTriggered: {
+      var left = Math.max(0, Math.round((root.timerEndAt - Date.now()) / 1000))
+      root.timerRemaining = left
+      if (left <= 0) root.finishTimer()
+    }
+  }
+  function timerFormat(sec) {
+    var total = Math.max(0, Math.round(sec))
+    var m = Math.floor(total / 60)
+    var s = total % 60
+    return (m < 10 ? "0" : "") + m + ":" + (s < 10 ? "0" : "") + s
+  }
+  function timerToggle() {
+    if (timerRunning) {
+      timerRemaining = Math.max(0, Math.round((timerEndAt - Date.now()) / 1000))
+      timerRunning = false
+    } else {
+      if (timerRemaining <= 0) timerRemaining = timerDuration
+      timerEndAt = Date.now() + timerRemaining * 1000
+      timerRunning = true
+    }
+  }
+  function timerReset() {
+    timerRunning = false
+    timerRemaining = timerDuration
+  }
+  function timerSetDuration(sec) {
+    if (timerRunning) return
+    timerDuration = sec
+    timerRemaining = sec
+  }
+  function finishTimer() {
+    timerRunning = false
+    timerRemaining = 0
+    showTakeover("timer", "", strings.t("timer.done"), timerFormat(timerDuration), 0, 6000)
+    if (takeover !== "timer") peekPop(3000)
+  }
+
   readonly property real targetW: {
     if (menuSwitching) return compactW
     if (launcherOpen) return launcherWidth
     if (trayMenuOpen) return maxCardW
-    if (takeover === "notif") return 380
+    if (takeover === "notif" || takeover === "screenshot") return 380
+    if (takeover === "timer") return 300
     if (takeover === "volume" || takeover === "brightness") return 260
     if (takeover === "charging" || takeover === "unplugged") return 284
     if (takeover === "workspace") return 130
@@ -3904,7 +3972,8 @@ Item {
       for (var i = 0; i < rows.length; i++) content += rows[i].isSeparator ? 9 : 28
       return Math.max(132, Math.min(maxCardH, 62 + content + 4))
     }
-    if (takeover === "notif") return 64
+    if (takeover === "notif" || takeover === "screenshot") return 64
+    if (takeover === "timer") return 52
     if (takeover === "volume" || takeover === "brightness") return 48
     if (takeover === "charging" || takeover === "unplugged") return 58
     if (takeover === "workspace" || takeover === "caps") return 44
@@ -4163,6 +4232,8 @@ Item {
             var clipPicked = root.clipNavCurrent()
             if (clipPicked) { root.copyClipboardEntry(clipPicked); event.accepted = true }
           }
+        } else if (root.settingsMenuOpen && root.settingsFocus === "timer") {
+          if (event.key === Qt.Key_Space) { root.timerToggle(); event.accepted = true }
         }
       }
     }
@@ -4349,6 +4420,13 @@ Item {
             elide: Text.ElideRight
             anchors.verticalCenter: parent.verticalCenter
           }
+          T {
+            visible: root.timerActive
+            text: root.timerFormat(root.timerRemaining)
+            color: root.timerRunning ? root.fg : root.dim
+            font.pixelSize: pill.baseFont.pixelSize; font.bold: true
+            anchors.verticalCenter: parent.verticalCenter
+          }
           Repeater {
             model: root.privacyItems.filter(function(i) { return i.on })
             delegate: G {
@@ -4417,6 +4495,84 @@ Item {
             box: 28
             anchors.verticalCenter: parent.verticalCenter
             onHit: root.dismissNotification()
+          }
+        }
+
+        // ---- Screenshot takeover: the new capture itself, tap to open it.
+        Row {
+          anchors { fill: parent; leftMargin: 18; rightMargin: 14 }
+          spacing: 12
+          opacity: root.takeover === "screenshot" ? 1 : 0
+          visible: opacity > 0
+          Behavior on opacity { NumberAnimation { duration: Style.duration(130) } }
+          Rectangle {
+            width: 36; height: 36; radius: 10; color: root.chip
+            anchors.verticalCenter: parent.verticalCenter
+            clip: true
+            Image {
+              id: shotThumb
+              anchors.fill: parent
+              source: root.screenshotTakeoverSource
+              fillMode: Image.PreserveAspectCrop
+              asynchronous: true
+              visible: status === Image.Ready && String(source || "").length > 0
+            }
+            G {
+              anchors.centerIn: parent
+              visible: !shotThumb.visible
+              text: "󰹑"
+              color: root.fg; font.pixelSize: 16
+            }
+          }
+          Column {
+            anchors.verticalCenter: parent.verticalCenter
+            width: parent.width - 100
+            spacing: 1
+            T {
+              width: parent.width
+              text: root.tTitle; elide: Text.ElideRight
+              color: root.fg; font.pixelSize: 14; font.bold: true
+            }
+            T {
+              width: parent.width
+              text: root.tBody; elide: Text.ElideRight
+              font.pixelSize: 12
+            }
+            TapHandler { onTapped: root.openLastScreenshot() }
+          }
+          IconBtn {
+            glyph: "󰅖"
+            ink: root.dim
+            box: 28
+            anchors.verticalCenter: parent.verticalCenter
+            onHit: root.endTakeover()
+          }
+        }
+
+        // ---- Focus timer complete flash
+        Row {
+          anchors.centerIn: parent
+          spacing: 10
+          opacity: root.takeover === "timer" ? 1 : 0
+          visible: opacity > 0
+          Behavior on opacity { NumberAnimation { duration: Style.duration(100) } }
+          G {
+            text: "󰅐"
+            color: root.accent
+            font.pixelSize: 18
+            anchors.verticalCenter: parent.verticalCenter
+          }
+          Column {
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 0
+            T {
+              text: root.tTitle
+              color: root.fg; font.pixelSize: 14; font.bold: true
+            }
+            T {
+              text: root.tBody
+              font.pixelSize: 11
+            }
           }
         }
 
@@ -4776,6 +4932,23 @@ Item {
               visible: root.notifUnread > 0
               text: root.notifUnread > 9 ? "9+" : String(root.notifUnread)
               color: root.urgent
+              font.pixelSize: 10; font.bold: true
+              anchors.verticalCenter: parent.verticalCenter
+            }
+            RoundChip {
+              box: 24
+              glyph: "󰅐"
+              ink: root.timerRunning ? root.fg : root.dim
+              active: root.timerRunning
+              activeFill: root.chip
+              tip: strings.t("timer.title")
+                + (root.timerActive ? " · " + root.timerFormat(root.timerRemaining) : "")
+              onHit: root.toggleSettingsMenu("timer")
+            }
+            T {
+              visible: root.timerActive
+              text: root.timerFormat(root.timerRemaining)
+              color: root.timerRunning ? root.fg : root.dim
               font.pixelSize: 10; font.bold: true
               anchors.verticalCenter: parent.verticalCenter
             }
@@ -6092,6 +6265,81 @@ Item {
               text: strings.t("clipboard.noResults")
               wrapMode: Text.WordWrap
               font.pixelSize: 10
+            }
+          }
+
+          // ---- Focus timer: presets, the countdown, start/pause/reset.
+          Column {
+            opacity: root.settingsFocus === "timer" ? 1 : 0
+            visible: opacity > 0.01
+            x: 18; y: 54; width: parent.width - 36
+            spacing: 12
+
+            T {
+              width: parent.width
+              horizontalAlignment: Text.AlignHCenter
+              text: root.timerFormat(root.timerRemaining)
+              color: root.timerRunning ? root.fg : root.dim
+              font.pixelSize: 36; font.bold: true
+            }
+            Row {
+              anchors.horizontalCenter: parent.horizontalCenter
+              spacing: 8
+              Repeater {
+                model: [900, 1500, 3000]
+                delegate: Rectangle {
+                  required property int modelData
+                  readonly property bool chosen: root.timerDuration === modelData
+                  width: 56; height: 28; radius: 14
+                  color: chosen ? root.chip : "transparent"
+                  border.width: 1
+                  border.color: chosen ? root.fg : Qt.rgba(root.dim.r, root.dim.g, root.dim.b, 0.55)
+                  opacity: root.timerRunning ? 0.45 : 1
+                  T {
+                    anchors.centerIn: parent
+                    text: Math.round(modelData / 60) + "m"
+                    color: root.fg; font.pixelSize: 12; font.bold: chosen
+                  }
+                  MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.timerSetDuration(modelData)
+                  }
+                }
+              }
+            }
+            Row {
+              anchors.horizontalCenter: parent.horizontalCenter
+              spacing: 10
+              Rectangle {
+                width: 104; height: 34; radius: 17
+                color: root.fg
+                T {
+                  anchors.centerIn: parent
+                  text: root.timerRunning ? strings.t("timer.pause") : strings.t("timer.start")
+                  color: "#000000"; font.pixelSize: 13; font.bold: true
+                }
+                MouseArea {
+                  anchors.fill: parent
+                  cursorShape: Qt.PointingHandCursor
+                  onClicked: root.timerToggle()
+                }
+              }
+              Rectangle {
+                width: 84; height: 34; radius: 17
+                color: "transparent"
+                border.width: 1; border.color: Qt.rgba(root.dim.r, root.dim.g, root.dim.b, 0.55)
+                T {
+                  anchors.centerIn: parent
+                  text: strings.t("timer.reset")
+                  color: root.fg; font.pixelSize: 13
+                }
+                MouseArea {
+                  anchors.fill: parent
+                  cursorShape: Qt.PointingHandCursor
+                  onClicked: root.timerReset()
+                }
+              }
             }
           }
 
