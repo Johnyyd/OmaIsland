@@ -123,6 +123,17 @@ test("finds a native app window by name slug and prefers the recent one", () => 
     [win({ address: "", appId: "com.mitchellh.ghostty" })]), null)
 })
 
+test("mergeNormalized merges pre-normalised rows the same way", () => {
+  const session = [{ key: "", app: "Orca", appIcon: "", summary: "Build finished", body: "All tests pass", source: "", link: "", execArgv: "", senderPid: 0, urgency: 1, ts: NOW - 605, closedTs: 0 }]
+  const storedRows = [Notifications.normalizeEntry(stored({ execArgv: '["omarchy-open","orca"]', senderPid: 5192 }))]
+  const merged = Notifications.mergeNormalized(session, storedRows, 10)
+  assert.equal(merged.length, 1)
+  assert.equal(merged[0].execArgv, '["omarchy-open","orca"]')
+  assert.equal(merged[0].senderPid, 5192)
+  // Inputs are not mutated by the fill-in merge.
+  assert.equal(session[0].execArgv, "")
+})
+
 test("entry identity prefers the stored key and falls back to a composite", () => {
   assert.equal(Notifications.entryId({ key: "nmx1", ts: 5, app: "Orca", summary: "Done" }), "nmx1")
   assert.equal(Notifications.entryId({ key: "", ts: 5, app: "Orca", summary: "Done" }), "5|Orca|Done")

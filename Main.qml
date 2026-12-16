@@ -607,7 +607,7 @@ Item {
   // for thirty days; when it is not installed the file is simply absent.
   property var notificationArchiveEntries: []
   readonly property var notificationEntries: {
-    var merged = NotificationModel.mergeEntries(
+    var merged = NotificationModel.mergeNormalized(
       root.memoryNotifications,
       root.notificationHistoryEntries.concat(root.notificationArchiveEntries), 100)
     return merged.filter(function(e) {
@@ -2775,9 +2775,28 @@ Item {
   }
   // Open windows, grouped by their desktop entry, so the Apps row shows every
   // running app and not only the handful that publish a tray icon.
+  // Desktop-entry lookups run per window and per history row, and the
+  // heuristic miss path scans every entry, so cache by app id until the
+  // applications list itself changes.
+  property var desktopEntryCache: ({ values: null, byId: ({}) })
   function desktopEntryForAppId(appId) {
     var id = String(appId || "").trim()
-    if (!id) return null
+    if (id === "") return null
+    // Mutate the holder instead of reassigning properties: this runs from
+    // bindings (runningApps, row icons), and property writes mid-evaluation
+    // would loop those bindings.
+    var cache = root.desktopEntryCache
+    var values = DesktopEntries.applications ? DesktopEntries.applications.values : []
+    if (cache.values !== values) {
+      cache.values = values
+      cache.byId = ({})
+    }
+    if (id in cache.byId) return cache.byId[id]
+    var found = desktopEntryLookup(id)
+    cache.byId[id] = found
+    return found
+  }
+  function desktopEntryLookup(id) {
     try {
       var found = DesktopEntries.heuristicLookup(id)
       if (found) return found
@@ -3203,7 +3222,10 @@ Item {
       Hyprland.dispatch('hl.dsp.window.move({ workspace = "'
         + String(Math.round(Number(workspaceId))) + '", follow = false, ' + target + ' })')
   }
-  function trayMenuRows() {
+  // A bound property, not a function: several bindings (the delegate
+  // model, the card height, keyboard navigation) read the rows, and each
+  // read used to rebuild them from scratch.
+  readonly property var trayMenuRows: {
     if (windowMenuApp) {
       if (trayMenuDepth === 0) return windowMenuRows()
       var kids = trayMenuStack[trayMenuDepth - 1].opener.children
@@ -3324,7 +3346,7 @@ Item {
   // one level (in the sideways workspace picker it moves between chips
   // first, and leaves from the first chip).
   function trayNavIndexes() {
-    var rows = trayMenuRows()
+    var rows = trayMenuRows
     var out = []
     for (var i = 0; i < rows.length; i++)
       if (rows[i] && !rows[i].isSeparator && rows[i].enabled) out.push(i)
@@ -3338,7 +3360,7 @@ Item {
     trayNavIndex = indexes[(pos + delta + indexes.length) % indexes.length]
   }
   function trayNavCurrent() {
-    var rows = trayMenuRows()
+    var rows = trayMenuRows
     return trayNavIndex >= 0 && trayNavIndex < rows.length ? rows[trayNavIndex] : null
   }
   // The same for the notification history list, keeping the selection
@@ -3465,6 +3487,7 @@ Item {
     interval: 2000
     repeat: true
     running: root.settingsMenuOpen
+      && (root.settingsFocus === "wifi" || root.settingsFocus === "bluetooth")
     triggeredOnStart: true
     onTriggered: root.menuTick++
   }
@@ -3705,7 +3728,7 @@ Item {
   property real chargePop: 1
   property real chargeSheen: 0
   Timer {
-    interval: 2000; running: true
+    interval: 2000; running: true; repeat: false
     onTriggered: { root.lastAcOnline = root.acOnline; root.powerReady = true }
   }
   NumberAnimation {
@@ -4026,7 +4049,7 @@ Item {
     if (launcherOpen) return launcherHeight
     if (trayMenuOpen) {
       if (trayWindowMoveOpen) return 118
-      var rows = trayMenuRows()
+      var rows = trayMenuRows
       var content = 0
       for (var i = 0; i < rows.length; i++) content += rows[i].isSeparator ? 9 : 28
       return Math.max(132, Math.min(maxCardH, 62 + content + 4))
@@ -4459,14 +4482,18 @@ Item {
                 required property int index
                 x: index * 4.5
                 width: 3; radius: 1.5
+                height: 14
                 anchors.verticalCenter: parent.verticalCenter
+                transformOrigin: Item.Center
+                scale: 0.3
                 color: root.playing ? root.green : root.dim
-                height: 4
-                SequentialAnimation on height {
+                // Scale, not height: animating a layout property would
+                // re-run the row layout on every frame.
+                SequentialAnimation on scale {
                   running: root.playing && view.idle
                   loops: Animation.Infinite
-                  NumberAnimation { to: 14; duration: modelData; easing.type: Easing.InOutSine }
-                  NumberAnimation { to: 3; duration: modelData * 0.9; easing.type: Easing.InOutSine }
+                  NumberAnimation { to: 1; duration: modelData; easing.type: Easing.InOutSine }
+                  NumberAnimation { to: 0.21; duration: modelData * 0.9; easing.type: Easing.InOutSine }
                 }
               }
             }
@@ -6073,7 +6100,7 @@ Item {
                 width: agentList.width
                 spacing: 2
                 Repeater {
-                  model: root.agentRows
+                  model: root.settingsMenuOpen && root.settingsFocus === "agents" ? root.agentRows : []
                   delegate: Item {
                     required property var modelData
                     width: parent.width; height: modelData.limits.length > 0 ? 60 : 48
@@ -6208,7 +6235,7 @@ Item {
                 width: notifList.width
                 spacing: 2
                 Repeater {
-                  model: root.notificationEntries
+                  model: root.settingsMenuOpen && root.settingsFocus === "notifications" ? root.notificationEntries : []
                   delegate: Item {
                     required property var modelData
                     required property int index
@@ -6381,7 +6408,7 @@ Item {
                 width: clipList.width
                 spacing: 2
                 Repeater {
-                  model: root.clipFilteredEntries
+                  model: root.settingsMenuOpen && root.settingsFocus === "clipboard" ? root.clipFilteredEntries : []
                   delegate: Item {
                     required property var modelData
                     required property int index
@@ -6643,7 +6670,7 @@ Item {
               y: 8
               spacing: 6
               Repeater {
-                model: root.trayWindowMoveOpen ? root.trayMenuRows() : []
+                model: root.trayWindowMoveOpen ? root.trayMenuRows : []
                 delegate: Rectangle {
                   required property var modelData
                   required property int index
@@ -6683,7 +6710,7 @@ Item {
               width: trayMenuList.width
               spacing: 0
               Repeater {
-                model: root.trayMenuRows()
+                model: root.trayMenuRows
                 delegate: Item {
                   required property var modelData
                   required property int index
@@ -6841,7 +6868,7 @@ Item {
               y: lyricCard.height / 2 - lyricCard.lineH / 2 - root.lyricIndex * (lyricCard.lineH + spacing)
               Behavior on y { NumberAnimation { duration: Style.duration(160); easing.type: Easing.OutCubic } }
               Repeater {
-                model: root.hasSyncedLines ? root.lyrics.lines : []
+                model: root.hasSyncedLines && root.page === root.lyricsPage ? root.lyrics.lines : []
                 delegate: T {
                   required property int index
                   required property var modelData

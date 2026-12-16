@@ -112,33 +112,62 @@ function sameNotification(a, b) {
 // Newest first, one row per notification. Where the session copy and the
 // stored copy describe the same notification, the stored one's command,
 // sender pid and link fill the gaps the D-Bus copy never carried.
-function mergeEntries(session, stored, limit) {
+// The merge itself, for rows already normalised (the shell keeps them
+// normalised, so re-normalising on every invalidation is wasted work).
+// Duplicates are bucketed by app+summary+body, so the candidate check
+// only scans rows that could actually match.
+function mergeNormalized(session, stored, limit) {
   var combined = []
   var lists = [stored, session]
   for (var l = 0; l < lists.length; l++) {
     var list = Array.isArray(lists[l]) ? lists[l] : []
-    for (var i = 0; i < list.length; i++) {
-      var entry = normalizeEntry(list[i])
-      if (entry) combined.push(entry)
-    }
+    for (var i = 0; i < list.length; i++)
+      if (list[i]) combined.push(Object.assign({}, list[i]))
   }
   combined.sort(function(a, b) { return b.ts - a.ts })
   var out = []
+  var buckets = {}
   for (var j = 0; j < combined.length; j++) {
+    var candidate = combined[j]
+    var key = String(candidate.app || "").toLowerCase() + "|"
+      + String(candidate.summary || "").toLowerCase() + "|"
+      + String(candidate.body || "").toLowerCase()
+    var bucket = buckets[key] || []
     var found = null
-    for (var k = 0; k < out.length; k++)
-      if (sameNotification(out[k], combined[j])) { found = out[k]; break }
-    if (!found) { out.push(combined[j]); continue }
-    if (!found.execArgv && combined[j].execArgv) found.execArgv = combined[j].execArgv
-    if (!found.senderPid && combined[j].senderPid) found.senderPid = combined[j].senderPid
-    if (!found.link && combined[j].link) found.link = combined[j].link
-    if (!found.appIcon && combined[j].appIcon) found.appIcon = combined[j].appIcon
-    if (!found.glyph && combined[j].glyph) found.glyph = combined[j].glyph
-    if (!found.source && combined[j].source) found.source = combined[j].source
-    if (combined[j].ts > found.ts) found.ts = combined[j].ts
-    if (combined[j].closedTs > found.closedTs) found.closedTs = combined[j].closedTs
+    for (var k = 0; k < bucket.length; k++)
+      if (Math.abs(numberOf(bucket[k].ts) - numberOf(candidate.ts)) <= DUPLICATE_WINDOW_SECONDS) {
+        found = bucket[k]
+        break
+      }
+    if (!found) {
+      out.push(candidate)
+      bucket.push(candidate)
+      buckets[key] = bucket
+      continue
+    }
+    if (!found.execArgv && candidate.execArgv) found.execArgv = candidate.execArgv
+    if (!found.senderPid && candidate.senderPid) found.senderPid = candidate.senderPid
+    if (!found.link && candidate.link) found.link = candidate.link
+    if (!found.appIcon && candidate.appIcon) found.appIcon = candidate.appIcon
+    if (!found.glyph && candidate.glyph) found.glyph = candidate.glyph
+    if (!found.source && candidate.source) found.source = candidate.source
+    if (candidate.ts > found.ts) found.ts = candidate.ts
+    if (candidate.closedTs > found.closedTs) found.closedTs = candidate.closedTs
   }
   return out.slice(0, Math.max(0, Number(limit) || HISTORY_LIMIT))
+}
+
+function mergeEntries(session, stored, limit) {
+  function normalized(list) {
+    var out = []
+    var src = Array.isArray(list) ? list : []
+    for (var i = 0; i < src.length; i++) {
+      var entry = normalizeEntry(src[i])
+      if (entry) out.push(entry)
+    }
+    return out
+  }
+  return mergeNormalized(normalized(session), normalized(stored), limit)
 }
 
 // The command an --exec notification runs, only ever a plain argv of strings.
@@ -304,6 +333,7 @@ if (typeof module !== "undefined") {
     normalizeEntry: normalizeEntry,
     parseHistory: parseHistory,
     mergeEntries: mergeEntries,
+    mergeNormalized: mergeNormalized,
     parseExecArgv: parseExecArgv,
     hostnameOf: hostnameOf,
     findWindow: findWindow,
