@@ -587,6 +587,16 @@ Item {
   property int nStage: 0
   property var nStrings: []
   property var nActions: []
+  property bool nInString: false
+  property string nStringBuf: ""
+  function pushNotificationString(val) {
+    if (root.nStage === 1) {
+      root.nStrings.push(val.slice(0, 512))
+      if (root.nStrings.length === 4) root.nStage = 2
+    } else if (root.nActions.length < 20) {
+      root.nActions.push(val.slice(0, 128))
+    }
+  }
   Process {
     id: dbusMon
     running: true
@@ -594,19 +604,34 @@ Item {
     stdout: SplitParser {
       onRead: function(line) {
         if (line.indexOf("method call") === 0) {
-          if (line.indexOf("member=Notify") !== -1) { root.nStage = 1; root.nStrings = []; root.nActions = [] }
+          if (line.indexOf("member=Notify") !== -1) {
+            root.nStage = 1
+            root.nStrings = []
+            root.nActions = []
+            root.nInString = false
+            root.nStringBuf = ""
+          }
           return
         }
         if (root.nStage === 0) return
+        if (root.nInString) {
+          if (/"$/.test(line) && !/\\"$/.test(line)) {
+            root.nInString = false
+            if (root.nStringBuf.length < 512) root.nStringBuf += " " + line.slice(0, -1)
+            root.pushNotificationString(root.nStringBuf)
+            root.nStringBuf = ""
+          } else if (root.nStringBuf.length < 512) {
+            root.nStringBuf += " " + line
+          }
+          return
+        }
         var t = line.trim()
         if (root.nStage === 2) { if (t === "array [") root.nStage = 3; return }
         if (root.nStage === 3 && t === "]") { root.nStage = 0; root.finishNotification(); return }
         var m = line.match(/^\s*string "(.*)"$/)
-        if (!m) return
-        if (root.nStage === 1) {
-          root.nStrings.push(m[1].slice(0, 512))
-          if (root.nStrings.length === 4) root.nStage = 2
-        } else if (root.nActions.length < 20) root.nActions.push(m[1].slice(0, 128))
+        if (m) { root.pushNotificationString(m[1]); return }
+        var open = line.match(/^\s*string "(.*)$/)
+        if (open) { root.nInString = true; root.nStringBuf = open[1].slice(0, 512) }
       }
     }
   }
@@ -1369,7 +1394,7 @@ Item {
     closeSettingsContext()
     syncWifiScanner()
     if (root.settingsFocus !== "bluetooth") {
-      root.btAdapter.discovering = false
+      if (root.btAdapter) root.btAdapter.discovering = false
       root.btOwesStop = false
     }
   }
@@ -2059,9 +2084,9 @@ Item {
 
   function launcherProviderLabel(provider, value) {
     if (provider === "power-profiles") {
-      if (value === "power-saver") return strings.t("menu.powerProfilePowerSaver")
-      if (value === "balanced") return strings.t("menu.powerProfileBalanced")
-      if (value === "performance") return strings.t("menu.powerProfilePerformance")
+      if (value === "power-saver") return strings.t("battery.profilePowerSaver")
+      if (value === "balanced") return strings.t("battery.profileBalanced")
+      if (value === "performance") return strings.t("battery.profilePerformance")
     }
     return value
   }
@@ -4435,7 +4460,7 @@ Item {
   //      convention; an unloadable one falls back to the bundled cat.
   readonly property bool spriteOn: Settings.spriteEnabled(settings)
   readonly property int spriteFrames: Settings.spriteFrameCount(settings)
-  readonly property string spriteDefaultSource: Qt.resolvedUrl("assets/sprite-cat.png").toString()
+  readonly property string spriteDefaultSource: Qt.resolvedUrl("assets/frieren.png").toString()
   readonly property string spriteRequestedSource: {
     var p = Settings.spriteSheetPath(settings)
     if (p === "") return ""
@@ -6184,8 +6209,8 @@ Item {
 
         // Storage: every filesystem on the machine, mounted ones first.
         Item {
-          visible: root.driveRows.length > 0
           opacity: view.card2 ? 1 : 0
+          visible: opacity > 0 && root.driveRows.length > 0
           x: 18; y: 128; width: parent.width - 36; height: visible ? 14 : 0
           Behavior on opacity { NumberAnimation { duration: Style.duration(160) } }
           T {
@@ -6201,8 +6226,9 @@ Item {
           }
         }
         Column {
-          visible: root.driveRows.length > 0
           opacity: view.card2 ? 1 : 0
+          visible: opacity > 0 && root.driveRows.length > 0
+          enabled: view.card2
           x: 18; y: 146; width: parent.width - 36
           spacing: 4
           Behavior on opacity { NumberAnimation { duration: Style.duration(160) } }

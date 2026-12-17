@@ -45,9 +45,9 @@ function spriteSheetPath(value) {
 // Frame count of the sheet (frame 1 idle, 2..N the animation chain),
 // clamped so a stray value cannot break the display width math.
 function spriteFrameCount(value) {
-  if (!isRecord(value)) return 4
+  if (!isRecord(value)) return 5
   var n = Math.round(Number(value.spriteFrames))
-  if (!isFinite(n)) return 4
+  if (!isFinite(n)) return 5
   return Math.max(1, Math.min(16, n))
 }
 

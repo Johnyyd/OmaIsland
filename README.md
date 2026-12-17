@@ -465,8 +465,8 @@ the whole contract:
 
 A one-frame sheet is therefore a static mascot; a two-frame sheet jumps
 between its resting pose and one alternate pose. Start from the bundled
-sheet — copy `assets/sprite-template.png` (identical to the default cat) and
-paint over it — then point the settings at your file, ideally outside the
+sheet — copy `assets/sprite-template.png` (the bundled 5-frame Frieren
+sheet: frame 1 idle, frames 2–5 casting) and paint over it — then point the settings at your file, ideally outside the
 plugin folder so updates don't overwrite it:
 
 ```json

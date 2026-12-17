@@ -90,7 +90,7 @@ list_widgets() {
         (.barWidget.category // ""),
         (.entryPoints.barWidget // ""),
         (.entryPoints.service // "")
-      ] | .[]' "$manifest" 2>/dev/null)
+      ] | map(tostring | gsub("[\r\n]+"; " ")) | .[]' "$manifest" 2>/dev/null)
       name=${fields[0]:-$id}
       category=${fields[1]:-}
       bar=${fields[2]:-}

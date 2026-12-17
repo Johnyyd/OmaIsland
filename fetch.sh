@@ -15,6 +15,11 @@ max=$1
 url=$2
 shift 2
 
+if ! [[ $max =~ ^[0-9]+$ ]]; then
+  echo "usage: fetch.sh <max-bytes> <url> [curl args...]" >&2
+  exit 2
+fi
+
 # Read one byte past the budget so a response can be identified as oversized
 # instead of being silently truncated. --max-filesize aborts curl once the
 # response reaches the cap (curl 8.4+ also aborts unknown-length transfers),

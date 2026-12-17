@@ -100,13 +100,13 @@ test("sprite sheet path only accepts a non-empty string", () => {
   assert.equal(Settings.spriteSheetPath(null), "")
 })
 
-test("sprite frame count defaults to 4 and clamps to 1..16", () => {
-  assert.equal(Settings.spriteFrameCount({}), 4)
+test("sprite frame count defaults to 5 and clamps to 1..16", () => {
+  assert.equal(Settings.spriteFrameCount({}), 5)
   assert.equal(Settings.spriteFrameCount({ spriteFrames: 1 }), 1)
   assert.equal(Settings.spriteFrameCount({ spriteFrames: 6 }), 6)
   assert.equal(Settings.spriteFrameCount({ spriteFrames: 0 }), 1)
   assert.equal(Settings.spriteFrameCount({ spriteFrames: 99 }), 16)
   assert.equal(Settings.spriteFrameCount({ spriteFrames: "3" }), 3)
-  assert.equal(Settings.spriteFrameCount({ spriteFrames: "junk" }), 4)
-  assert.equal(Settings.spriteFrameCount(null), 4)
+  assert.equal(Settings.spriteFrameCount({ spriteFrames: "junk" }), 5)
+  assert.equal(Settings.spriteFrameCount(null), 5)
 })
