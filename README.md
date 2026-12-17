@@ -114,7 +114,15 @@ describe each one in full.
   the Wi-Fi networks as Connected, Not connected or No cable, the header shows
   `Ethernet · <interface> · <Wi-Fi state>`, and the card's network chip switches
   to the Ethernet glyph while a wired connection is up. It comes straight from
-  NetworkManager's device list, so nothing polls.
+  NetworkManager's device list, so nothing polls. The interface carrying the
+  default route is starred with its address and gateway (`★ enp0s20u4 —
+  10.38.151.1 · via 10.38.151.25`), read from one bounded snapshot when the
+  menu opens. The **Prefer wired** chip in the Ethernet header (or
+  `preferwired` over IPC) pins the wired profile's route metric below Wi-Fi's
+  so a tether carries the default route while plugged in, and clears the
+  metrics again when switched off; the choice persists. A Tailscale row under
+  the network list shows its state, IPv4 address and exit-node use when the
+  CLI is installed, and clicking it brings the tunnel down or up.
 - **Performance and feel**: idle hot paths trimmed, icon caching, cheaper glow,
   no cursor polling while idle, and smoother hover-in/retract.
 
@@ -124,8 +132,10 @@ Hover the Island. Battery, Wi-Fi and Bluetooth shortcuts sit in the top-right
 corner; Weather, World clock and AI usage sit in the first-card footer. Each
 icon opens its own section, with one entry point per menu. Battery shows details,
 power profiles and the charge left in wireless accessories; Wi-Fi lists wired
-Ethernet interfaces (connected first, with link speed when reported) above
-nearby networks; Bluetooth lists devices;
+Ethernet interfaces above nearby networks — the default-route interface is
+starred with its IP and gateway, a Prefer wired chip pins the wired route, and
+a Tailscale row shows the tunnel state when the CLI is installed; Bluetooth lists
+devices;
 Weather shows current conditions and forecast; World clock lists local and
 configured zones; AI usage lists provider records. The controls card keeps only
 the output, microphone and display sliders, so those controls are not repeated
@@ -430,7 +440,8 @@ OmaIsland relies on the tools that ship with Omarchy: `omarchy` /
 `omarchy-shell`, `wpctl` (PipeWire), `pactl`, `fuser`, `powerprofilesctl`, `jq`, and
 the `omarchy-network-wifi`, `omarchy-bluetooth`, `omarchy-brightness-display`,
 `omarchy-capture-screenrecording`, `omarchy-reminder` and `omarchy-toggle`
-helpers. It uses Quickshell's Qt 6 QML modules for media, networking, Bluetooth,
+helpers, plus `nmcli` and `ip` for the network snapshot; the Tailscale row
+needs the `tailscale` CLI and stays hidden without it. It uses Quickshell's Qt 6 QML modules for media, networking, Bluetooth,
 UPower, PipeWire and the system tray. The launcher uses `fd` for fast file
 name search when it is installed (it ships with Omarchy) and falls back to
 POSIX `find`; `xdg-open` and `gtk-launch` come with the desktop. No extra

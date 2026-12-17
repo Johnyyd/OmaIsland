@@ -18,6 +18,7 @@ import "NotificationModel.js" as NotificationModel
 import "ClipboardModel.js" as ClipboardModel
 import "LauncherModel.js" as LauncherModel
 import "IslandMenus.js" as IslandMenus
+import "NetworkModel.js" as NetworkModel
 import "Lyrics.js" as Lyrics
 import "Settings.js" as Settings
 import "SystemModel.js" as SystemModel
@@ -40,6 +41,8 @@ Item {
   readonly property string fetchScript: Qt.resolvedUrl("fetch.sh").toString().replace("file://", "")
   readonly property string searchScript: Qt.resolvedUrl("search.sh").toString().replace("file://", "")
   readonly property string barWidgetScript: Qt.resolvedUrl("bar-widgets.sh").toString().replace("file://", "")
+  readonly property string networkInfoScript: Qt.resolvedUrl("network-info.sh").toString().replace("file://", "")
+  readonly property string networkPreferScript: Qt.resolvedUrl("network-prefer.sh").toString().replace("file://", "")
   readonly property string homeDir: Quickshell.env("HOME") || ""
   readonly property int lyricsMaxBytes: 524288
   // wttr's j1 report carries current conditions and the next days in one
@@ -608,6 +611,10 @@ Item {
           root.clipPinnedKeys = parsed.clipPinned.map(String).filter(function(k) { return k !== "" }).slice(-1000)
         if (typeof parsed.lyricsOverlay === "boolean")
           root.lyricsOverlayOn = parsed.lyricsOverlay
+        if (typeof parsed.preferWired === "boolean") {
+          root.preferWired = parsed.preferWired
+          if (root.preferWired) Qt.callLater(function() { root.refreshNetworkInfo(true) })
+        }
         if (parsed.timer && typeof parsed.timer === "object" && !root.timerEndAt) {
           var t = parsed.timer
           if (isFinite(Number(t.duration)) && Number(t.duration) > 0)
@@ -641,6 +648,7 @@ Item {
       clipHidden: root.clipHiddenKeys,
       clipPinned: root.clipPinnedKeys,
       lyricsOverlay: root.lyricsOverlayOn,
+      preferWired: root.preferWired,
       timer: {
         duration: root.timerFocusDuration,
         phase: root.timerPhase,
@@ -1462,6 +1470,10 @@ Item {
       root.setLyricsOverlay(!root.lyricsOverlayOn)
       return root.lyricsOverlayOn ? "on" : "off"
     }
+    function preferwired(): string {
+      root.togglePreferWired()
+      return root.preferWired ? "on" : "off"
+    }
     function launcher(): string {
       root.toggleLauncher()
       return root.launcherOpen ? "open" : "closed"
@@ -1536,6 +1548,7 @@ Item {
         lyrics: root.lyricsEnabled, lyricIdx: root.lyricIndex, lyricLines: root.hasSyncedLines ? root.lyrics.lines.length : 0,
         pillW: Math.round(pill.width), pillY: Math.round(pill.y),
         wifi: root.wifiLabel, networkStatus: root.networkStatus, ethernet: root.wiredRows,
+        preferWired: root.preferWired, uplink: (root.networkInfo && root.networkInfo.uplink) || null, tailscale: root.tailscaleInfo,
         bt: root.btLabel, bright: Math.round(Math.max(0, root.brightVal) * 100), tucked: root.tucked, home: root.desktopEmpty, peek: root.peek,
         accessories: root.accessoryDevices.map(function(d) {
           return { name: root.accessoryName(d), type: UPowerDeviceType.toString(d.type), pct: root.accessoryPercent(d) }
@@ -2882,6 +2895,7 @@ Item {
       }
       if (settingsFocus === "weather") refreshWeather(true)
       else if (settingsFocus === "agents") refreshAgents()
+      else if (settingsFocus === "wifi") refreshNetworkInfo(true)
       Qt.callLater(function() { if (keyCatcher) keyCatcher.forceActiveFocus() })
     }
   }
@@ -3623,18 +3637,130 @@ Item {
     : (connectedWifi && connectedWifi.name) ? String(connectedWifi.name)
     : (wifiDevice && wifiDevice.connected) ? "Connected"
     : "Not connected"
+  // ---- Uplink, preferred route and Tailscale. Quickshell's Networking API
+  //      says which interfaces are connected but not which carries the
+  //      default route, so one bounded snapshot (network-info.sh) fills the
+  //      gap when the network menu opens or devices change under it; nothing
+  //      polls while the menu is shut, except to keep a preferred wired
+  //      route honoured when a cable or tether appears.
+  property bool preferWired: false
+  property var networkInfo: ({})
+  property var tailscaleInfo: ({ present: false, running: false, online: false, state: "", ip: "", hostname: "", exitNode: false })
+  property bool tailscaleBusy: false
+  property var networkLinks: ({ wiredCon: "", wiredDev: "", wifiCon: "", wifiDev: "" })
+  property string preferWiredKey: ""
+  property double networkInfoAt: 0
+  Timer {
+    id: networkRefreshTimer
+    interval: 1200
+    onTriggered: root.refreshNetworkInfo(true)
+  }
+  Process {
+    id: networkInfoProc
+    command: [root.networkInfoScript]
+    stdout: StdioCollector { waitForEnd: true; onStreamFinished: root.applyNetworkInfo(text) }
+  }
+  Process {
+    id: tailscaleToggleProc
+    stdout: StdioCollector { waitForEnd: true }
+    stderr: StdioCollector { waitForEnd: true }
+    onExited: { root.tailscaleBusy = false; networkRefreshTimer.restart() }
+  }
+  function refreshNetworkInfo(force) {
+    if (networkInfoProc.running) return
+    var now = Date.now()
+    if (!force && root.networkInfoAt > 0 && now - root.networkInfoAt < 4000) return
+    root.networkInfoAt = now
+    networkInfoProc.running = true
+  }
+  function applyNetworkInfo(raw) {
+    var parsed = NetworkModel.parseNetworkInfo(raw)
+    root.networkInfo = parsed
+    root.tailscaleInfo = parsed.tailscale
+    root.networkLinks = NetworkModel.preferLinks(parsed.connections)
+    if (root.preferWired) root.maybeApplyPreferWired()
+    else if (root.preferWiredKey !== "") root.applyPreferWiredMode(false)
+  }
+  onNetDevicesChanged: {
+    if (root.preferWired || (root.settingsMenuOpen && root.settingsFocus === "wifi"))
+      root.refreshNetworkInfo(false)
+  }
+  function preferLinkKey(links) {
+    return String(links.wiredCon || "") + "|" + String(links.wiredDev || "")
+      + "|" + String(links.wifiCon || "") + "|" + String(links.wifiDev || "")
+  }
+  function applyPreferWiredMode(on) {
+    var links = root.networkLinks || {}
+    if (on) {
+      if (!links.wiredCon) return
+      var key = root.preferLinkKey(links)
+      if (key === root.preferWiredKey) return
+      root.preferWiredKey = key
+    } else {
+      if (!links.wiredCon && !links.wifiCon) return
+      root.preferWiredKey = ""
+    }
+    Quickshell.execDetached([root.networkPreferScript, on ? "on" : "off",
+      String(links.wiredCon || ""), String(links.wiredDev || ""),
+      String(links.wifiCon || ""), String(links.wifiDev || "")])
+    networkRefreshTimer.restart()
+  }
+  function maybeApplyPreferWired() {
+    if (root.preferWired) root.applyPreferWiredMode(true)
+  }
+  function togglePreferWired() {
+    root.preferWired = !root.preferWired
+    root.saveIslandState()
+    if (root.preferWired) {
+      root.refreshNetworkInfo(true)
+      root.maybeApplyPreferWired()
+    } else if (root.networkLinks.wiredCon || root.networkLinks.wifiCon) {
+      root.applyPreferWiredMode(false)
+    } else {
+      // No active profiles known yet; the refresh callback restores once
+      // network-info.sh reports them.
+      root.refreshNetworkInfo(true)
+    }
+  }
+  function tailscaleDetail() {
+    var t = root.tailscaleInfo || {}
+    if (root.tailscaleBusy) return strings.t("wifi.working")
+    if (t.state === "NeedsLogin") return strings.t("wifi.tailscaleLogin")
+    if (t.running && t.online) {
+      var out = strings.t("wifi.connected")
+      if (t.ip) out += " · " + t.ip
+      if (t.exitNode) out += " · " + strings.t("wifi.exitNode")
+      return out
+    }
+    if (t.running) return strings.t("wifi.tailscaleConnecting")
+    return strings.t("wifi.notConnected")
+  }
+  function toggleTailscale() {
+    var t = root.tailscaleInfo || {}
+    if (root.tailscaleBusy || !t.present || tailscaleToggleProc.running) return
+    root.tailscaleBusy = true
+    tailscaleToggleProc.command = ["tailscale", t.running ? "down" : "up"]
+    tailscaleToggleProc.running = true
+  }
   // Ethernet interfaces NetworkManager reports — the built-in NIC and a phone
   // sharing its connection over USB both land here, reactively, no polling.
   readonly property var wiredRows: {
+    var up = root.networkInfo && root.networkInfo.uplink ? root.networkInfo.uplink : null
+    var addrs = root.networkInfo && root.networkInfo.addresses ? root.networkInfo.addresses : ({})
     var out = []
     for (var i = 0; i < netDevices.length; i++) {
       var d = netDevices[i]
       if (!d || d.type !== DeviceType.Wired) continue
+      var name = String(d.name || "")
+      var isDefault = !!(up && up.iface === name)
       out.push({
-        name: String(d.name || ""),
+        name: name,
         connected: !!d.connected,
         link: d.hasLink === true,
-        speed: Number(d.linkSpeed) || 0
+        speed: Number(d.linkSpeed) || 0,
+        isDefault: isDefault,
+        ip: (addrs[name] && addrs[name].ipv4) || (isDefault && up ? String(up.local || "") : ""),
+        gateway: isDefault && up ? String(up.gateway || "") : ""
       })
     }
     out.sort(function(a, b) {
@@ -3653,17 +3779,32 @@ Item {
   // is open: header (16) + gap (6) + rows and their spacing, plus the gaps
   // around the block.
   readonly property real wiredMenuExtra: wiredRows.length > 0 ? 26 + 27 * wiredRows.length : 0
+  // A Tailscale row under the Wi-Fi list costs one more row when present.
+  readonly property real wifiMenuExtra: wiredMenuExtra
+    + (root.tailscaleInfo && root.tailscaleInfo.present ? 27 : 0)
+  function uplinkDetail(row) {
+    var parts = []
+    if (row.ip) parts.push(row.ip)
+    if (row.gateway) parts.push(strings.t("wifi.via").arg(row.gateway))
+    return parts.length ? parts.join(" · ") : strings.t("wifi.defaultRoute")
+  }
   function wiredDetail(row) {
     if (!row) return ""
     if (row.connected) {
+      if (row.isDefault) return root.uplinkDetail(row)
       var speed = Number(row.speed) || 0
       return strings.t("wifi.connected") + (speed > 0 ? " · " + strings.t("wifi.ethernetSpeed").arg(speed) : "")
     }
     return row.link ? strings.t("wifi.ethernetNotConnected") : strings.t("wifi.ethernetNoCable")
   }
   readonly property string networkStatus: {
-    if (!root.ethernetConnected) return root.wifiLabel
-    return strings.t("wifi.ethernet") + " · " + String(root.connectedWired.name || "") + " · " + root.wifiLabel
+    var up = root.networkInfo && root.networkInfo.uplink ? root.networkInfo.uplink : null
+    var wifiText = root.wifiLabel
+    if (up && root.wifiDevice && up.iface === root.wifiDevice.name) wifiText += " ★"
+    if (!root.ethernetConnected) return wifiText
+    var ethText = strings.t("wifi.ethernet") + " · " + String(root.connectedWired.name || "")
+    if (up && up.iface === root.connectedWired.name) ethText = "★ " + ethText
+    return ethText + " · " + wifiText
   }
 
   readonly property var btAdapter: Bluetooth.defaultAdapter
@@ -3700,18 +3841,26 @@ Item {
     var tick = root.menuTick
     if (tick < 0) return []
     var nets = root.wifiDevice && root.wifiDevice.networks ? root.wifiDevice.networks.values : []
+    var up = root.networkInfo && root.networkInfo.uplink ? root.networkInfo.uplink : null
+    var addrs = root.networkInfo && root.networkInfo.addresses ? root.networkInfo.addresses : ({})
+    var wifiName = root.wifiDevice ? String(root.wifiDevice.name || "") : ""
     var rows = []
     for (var i = 0; i < nets.length; i++) {
       var n = nets[i]
       if (!n || !n.name || String(n.name) === "") continue
       if (!n.connected && !n.known && !(Number(n.signalStrength) > 0.05)) continue
+      var isConn = !!n.connected
+      var isDefault = !!(isConn && up && wifiName !== "" && up.iface === wifiName)
       rows.push({
         ssid: String(n.name),
-        connected: !!n.connected,
+        connected: isConn,
         known: !!n.known,
         signal: Number(n.signalStrength) || 0,
         secured: root.wifiIsSecured(n.security),
-        enterprise: n.security === WifiSecurityType.WpaEap || n.security === WifiSecurityType.Wpa2Eap
+        enterprise: n.security === WifiSecurityType.WpaEap || n.security === WifiSecurityType.Wpa2Eap,
+        isDefault: isDefault,
+        ip: isDefault ? ((addrs[wifiName] && addrs[wifiName].ipv4) || String(up.local || "")) : "",
+        gateway: isDefault ? String(up.gateway || "") : ""
       })
     }
     rows.sort(function(a, b) {
@@ -3720,6 +3869,14 @@ Item {
       return b.signal - a.signal
     })
     return rows
+  }
+  function wifiRowDetail(row) {
+    if (!row) return ""
+    if (row.connected) {
+      if (row.isDefault) return root.uplinkDetail(row)
+      return strings.t("wifi.connected")
+    }
+    return row.known ? strings.t("wifi.saved") : (row.secured ? "󰌾" : "")
   }
   function wifiNetworkFor(ssid) {
     var nets = root.wifiDevice && root.wifiDevice.networks ? root.wifiDevice.networks.values : []
@@ -4415,10 +4572,10 @@ Item {
     if (takeover === "workspace" || takeover === "caps") return 44
     if (settingsMenuOpen) {
       if (settingsFocus === "battery" && root.accessoryCount > 0) return maxCardH + 20
-      if (settingsFocus === "wifi" && root.wiredRows.length > 0) {
+      if (settingsFocus === "wifi" && root.wifiMenuExtra > 0) {
         var wifiCount = root.wifiNetworkRows.length
         var wifiListH = wifiCount > 0 ? Math.min(wifiCount * 27 - 2, maxCardH - 54 - 16 - 8) : 0
-        return Math.max(maxCardH, 54 + 18 + root.wiredMenuExtra + wifiListH + 6)
+        return Math.max(maxCardH, 54 + 18 + root.wifiMenuExtra + wifiListH + 6)
       }
       return maxCardH
     }
@@ -6124,6 +6281,27 @@ Item {
                 text: strings.t("wifi.ethernet").toUpperCase()
                 font.pixelSize: 9
               }
+              Rectangle {
+                visible: root.wiredRows.length > 0
+                anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                width: 112; height: 16; radius: 8
+                color: root.preferWired ? root.chip : "transparent"
+                border.color: root.preferWired ? root.fg : Qt.rgba(root.dim.r, root.dim.g, root.dim.b, 0.45)
+                border.width: 1
+                T {
+                  anchors.centerIn: parent
+                  text: (root.preferWired ? "✓ " : "") + strings.t("wifi.preferWired")
+                  color: root.preferWired ? root.fg : root.dim
+                  font.pixelSize: 9
+                }
+                MouseArea {
+                  anchors.fill: parent
+                  hoverEnabled: true
+                  onEntered: root.showTip(strings.t("wifi.preferWired"), parent)
+                  onExited: root.hideTip(parent)
+                  onClicked: root.togglePreferWired()
+                }
+              }
             }
             Repeater {
               model: root.wiredRows
@@ -6132,7 +6310,7 @@ Item {
                 rowData: modelData
                 showMenu: false
                 glyph: "󰈀"
-                name: modelData.name
+                name: (modelData.isDefault ? "★ " : "") + modelData.name
                 connected: modelData.connected
                 detail: root.wiredDetail(modelData)
               }
@@ -6170,11 +6348,9 @@ Item {
                     required property var modelData
                     rowData: modelData
                     glyph: root.wifiSignalGlyph(modelData.signal)
-                    name: modelData.ssid
+                    name: (modelData.isDefault ? "★ " : "") + modelData.ssid
                     connected: modelData.connected
-                    detail: modelData.connected ? strings.t("wifi.connected")
-                      : (modelData.known ? strings.t("wifi.saved")
-                      : (modelData.secured ? "󰌾" : ""))
+                    detail: root.wifiRowDetail(modelData)
                     onActivated: root.pressWifiRow(modelData)
                     onMenu: {
                       var p = mapToItem(settingsMenuRoot, 0, 0)
@@ -6192,6 +6368,20 @@ Item {
                 : strings.t("wifi.none")
               wrapMode: Text.WordWrap
               font.pixelSize: 10
+            }
+            Item {
+              visible: root.tailscaleInfo && root.tailscaleInfo.present
+              width: parent.width; height: visible ? 25 : 0
+              MenuRow {
+                width: parent.width; height: 25
+                rowData: root.tailscaleInfo
+                showMenu: false
+                glyph: "󰖂"
+                name: strings.t("wifi.tailscale")
+                connected: !!(root.tailscaleInfo.running && root.tailscaleInfo.online)
+                detail: root.tailscaleDetail()
+                onActivated: root.toggleTailscale()
+              }
             }
           }
           // ---- Passphrase form for a new secured network. It replaces the list
