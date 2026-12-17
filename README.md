@@ -394,8 +394,8 @@ Early OmaIsland builds reused the original's ID, `maestro.island`. This fork
 uses its own ID, so remove the old copy before installing:
 
 ```sh
-omarchy plugin disable maestro.island
-omarchy plugin remove maestro.island
+omarchy plugin disable io.github.tringuyen.island
+omarchy plugin remove io.github.tringuyen.island
 ```
 
 Then install OmaIsland as above. If you kept settings under the old
