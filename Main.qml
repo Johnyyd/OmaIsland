@@ -1535,7 +1535,8 @@ Item {
         tip: root.tipText, tipPending: root.tipPending, tipCx: root.tipCx, clocks: root.clocks, takeover: root.takeover, expanded: root.expanded, w: root.targetW, h: root.targetH,
         lyrics: root.lyricsEnabled, lyricIdx: root.lyricIndex, lyricLines: root.hasSyncedLines ? root.lyrics.lines.length : 0,
         pillW: Math.round(pill.width), pillY: Math.round(pill.y),
-        wifi: root.wifiLabel, bt: root.btLabel, bright: Math.round(Math.max(0, root.brightVal) * 100), tucked: root.tucked, home: root.desktopEmpty, peek: root.peek,
+        wifi: root.wifiLabel, networkStatus: root.networkStatus, ethernet: root.wiredRows,
+        bt: root.btLabel, bright: Math.round(Math.max(0, root.brightVal) * 100), tucked: root.tucked, home: root.desktopEmpty, peek: root.peek,
         accessories: root.accessoryDevices.map(function(d) {
           return { name: root.accessoryName(d), type: UPowerDeviceType.toString(d.type), pct: root.accessoryPercent(d) }
         }),
@@ -3622,6 +3623,48 @@ Item {
     : (connectedWifi && connectedWifi.name) ? String(connectedWifi.name)
     : (wifiDevice && wifiDevice.connected) ? "Connected"
     : "Not connected"
+  // Ethernet interfaces NetworkManager reports — the built-in NIC and a phone
+  // sharing its connection over USB both land here, reactively, no polling.
+  readonly property var wiredRows: {
+    var out = []
+    for (var i = 0; i < netDevices.length; i++) {
+      var d = netDevices[i]
+      if (!d || d.type !== DeviceType.Wired) continue
+      out.push({
+        name: String(d.name || ""),
+        connected: !!d.connected,
+        link: d.hasLink === true,
+        speed: Number(d.linkSpeed) || 0
+      })
+    }
+    out.sort(function(a, b) {
+      if (a.connected !== b.connected) return a.connected ? -1 : 1
+      if (a.link !== b.link) return a.link ? -1 : 1
+      return a.name.localeCompare(b.name)
+    })
+    return out.slice(0, 3)
+  }
+  readonly property var connectedWired: {
+    for (var i = 0; i < wiredRows.length; i++) if (wiredRows[i].connected) return wiredRows[i]
+    return null
+  }
+  readonly property bool ethernetConnected: connectedWired !== null
+  // Pixels the Ethernet block adds above the Wi-Fi list when the network menu
+  // is open: header (16) + gap (6) + rows and their spacing, plus the gaps
+  // around the block.
+  readonly property real wiredMenuExtra: wiredRows.length > 0 ? 26 + 27 * wiredRows.length : 0
+  function wiredDetail(row) {
+    if (!row) return ""
+    if (row.connected) {
+      var speed = Number(row.speed) || 0
+      return strings.t("wifi.connected") + (speed > 0 ? " · " + strings.t("wifi.ethernetSpeed").arg(speed) : "")
+    }
+    return row.link ? strings.t("wifi.ethernetNotConnected") : strings.t("wifi.ethernetNoCable")
+  }
+  readonly property string networkStatus: {
+    if (!root.ethernetConnected) return root.wifiLabel
+    return strings.t("wifi.ethernet") + " · " + String(root.connectedWired.name || "") + " · " + root.wifiLabel
+  }
 
   readonly property var btAdapter: Bluetooth.defaultAdapter
   readonly property var btDevices: Bluetooth.devices ? Bluetooth.devices.values : []
@@ -3826,7 +3869,8 @@ Item {
     : settingsFocus === "timer" ? strings.t("timer.title")
     : strings.t("battery.title")
   readonly property string settingsGlyph: settingsFocus === "wifi"
-      ? (root.connectedWifi ? "󰤨" : (Networking.wifiEnabled ? "󰤭" : "󰤮"))
+      ? (root.ethernetConnected ? "󰈀"
+        : (root.connectedWifi ? "󰤨" : (Networking.wifiEnabled ? "󰤭" : "󰤮")))
     : settingsFocus === "bluetooth"
       ? (root.btAdapter && root.btAdapter.enabled ? (root.btConnectedName !== "" ? "󰂱" : "󰂯") : "󰂲")
     : settingsFocus === "weather"
@@ -3837,7 +3881,7 @@ Item {
     : settingsFocus === "clipboard" ? "󰅌"
     : settingsFocus === "timer" ? "󰅐"
     : root.batteryGlyph
-  readonly property string settingsStatus: settingsFocus === "wifi" ? root.wifiLabel
+  readonly property string settingsStatus: settingsFocus === "wifi" ? root.networkStatus
     : settingsFocus === "bluetooth" ? root.btLabel
     : settingsFocus === "weather" ? root.weatherMenuStatus
     : settingsFocus === "clocks" ? root.clocksMenuStatus
@@ -4369,8 +4413,15 @@ Item {
     if (takeover === "volume" || takeover === "brightness") return 48
     if (takeover === "charging" || takeover === "unplugged") return 58
     if (takeover === "workspace" || takeover === "caps") return 44
-    if (settingsMenuOpen) return settingsFocus === "battery" && root.accessoryCount > 0
-      ? maxCardH + 20 : maxCardH
+    if (settingsMenuOpen) {
+      if (settingsFocus === "battery" && root.accessoryCount > 0) return maxCardH + 20
+      if (settingsFocus === "wifi" && root.wiredRows.length > 0) {
+        var wifiCount = root.wifiNetworkRows.length
+        var wifiListH = wifiCount > 0 ? Math.min(wifiCount * 27 - 2, maxCardH - 54 - 16 - 8) : 0
+        return Math.max(maxCardH, 54 + 18 + root.wiredMenuExtra + wifiListH + 6)
+      }
+      return maxCardH
+    }
     if (expanded) return page === 0 ? (hasMedia ? 188 : 140)
       : (page === 1 ? ((root.source !== null ? 168 : 140) + (root.trayRowVisible ? 36 : 0) + root.barWidgetRowHeight + root.audioSinkListHeight + root.audioSourceListHeight)
       : (page === 2 ? 184 : maxCardH))
@@ -4525,6 +4576,7 @@ Item {
     property string name: ""
     property string detail: ""
     property bool connected: false
+    property bool showMenu: true
     signal activated()
     signal menu()
     width: parent ? parent.width : 0
@@ -4541,7 +4593,7 @@ Item {
       font.pixelSize: 11
     }
     T {
-      anchors { right: parent.right; rightMargin: 28; verticalCenter: parent.verticalCenter }
+      anchors { right: parent.right; rightMargin: menuRow.showMenu ? 28 : 14; verticalCenter: parent.verticalCenter }
       text: menuRow.detail
       font.pixelSize: 9
     }
@@ -4553,6 +4605,7 @@ Item {
       onClicked: function(mouse) { if (mouse.button === Qt.RightButton) menuRow.menu(); else menuRow.activated() }
     }
     IconBtn {
+      visible: menuRow.showMenu
       box: 20
       anchors { right: parent.right; rightMargin: 2; verticalCenter: parent.verticalCenter }
       glyph: "⋯"
@@ -6056,12 +6109,38 @@ Item {
             }
           }
 
-          // ---- Wi-Fi section: nearby and saved networks, connected first.
+          // ---- Wi-Fi section: wired interfaces first, then nearby and saved
+          //      networks, connected first.
           Column {
             opacity: root.settingsFocus === "wifi" && !root.wifiPromptOpen ? 1 : 0
             visible: opacity > 0.01
             x: 18; y: 54; width: parent.width - 36
             spacing: 2
+            Item {
+              visible: root.wiredRows.length > 0
+              width: parent.width; height: visible ? 16 : 0
+              T {
+                anchors.verticalCenter: parent.verticalCenter
+                text: strings.t("wifi.ethernet").toUpperCase()
+                font.pixelSize: 9
+              }
+            }
+            Repeater {
+              model: root.wiredRows
+              delegate: MenuRow {
+                required property var modelData
+                rowData: modelData
+                showMenu: false
+                glyph: "󰈀"
+                name: modelData.name
+                connected: modelData.connected
+                detail: root.wiredDetail(modelData)
+              }
+            }
+            Item {
+              visible: root.wiredRows.length > 0
+              width: parent.width; height: visible ? 6 : 0
+            }
             Item {
               width: parent.width; height: 16
               T { anchors.verticalCenter: parent.verticalCenter; text: strings.t("wifi.networks"); font.pixelSize: 9 }
@@ -7485,9 +7564,12 @@ Item {
           }
           RoundChip {
             box: 24
-            glyph: root.connectedWifi ? "󰤨" : (Networking.wifiEnabled ? "󰤭" : "󰤮")
-            ink: root.connectedWifi ? root.fg : root.dim
-            tip: "Wi-Fi settings"
+            glyph: root.ethernetConnected ? "󰈀"
+              : (root.connectedWifi ? "󰤨" : (Networking.wifiEnabled ? "󰤭" : "󰤮"))
+            ink: root.ethernetConnected || root.connectedWifi ? root.fg : root.dim
+            tip: root.ethernetConnected
+              ? strings.t("wifi.ethernet") + " · " + String(root.connectedWired.name || "")
+              : "Wi-Fi settings"
             onHit: root.toggleSettingsMenu("wifi")
           }
           RoundChip {

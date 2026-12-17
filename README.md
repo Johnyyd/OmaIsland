@@ -109,6 +109,12 @@ describe each one in full.
 - **Wireless accessory batteries** in the battery menu: the charge left in a
   headset, mouse or keyboard, read reactively from UPower.
 - **PipeWire device pickers** under the Output and Microphone sliders.
+- **Ethernet alongside Wi-Fi** in the network menu: wired interfaces — the
+  built-in port and a phone sharing its connection over USB — are listed above
+  the Wi-Fi networks as Connected, Not connected or No cable, the header shows
+  `Ethernet · <interface> · <Wi-Fi state>`, and the card's network chip switches
+  to the Ethernet glyph while a wired connection is up. It comes straight from
+  NetworkManager's device list, so nothing polls.
 - **Performance and feel**: idle hot paths trimmed, icon caching, cheaper glow,
   no cursor polling while idle, and smoother hover-in/retract.
 
@@ -117,8 +123,9 @@ describe each one in full.
 Hover the Island. Battery, Wi-Fi and Bluetooth shortcuts sit in the top-right
 corner; Weather, World clock and AI usage sit in the first-card footer. Each
 icon opens its own section, with one entry point per menu. Battery shows details,
-power profiles and the charge left in wireless accessories; Wi-Fi lists nearby
-networks; Bluetooth lists devices;
+power profiles and the charge left in wireless accessories; Wi-Fi lists wired
+Ethernet interfaces (connected first, with link speed when reported) above
+nearby networks; Bluetooth lists devices;
 Weather shows current conditions and forecast; World clock lists local and
 configured zones; AI usage lists provider records. The controls card keeps only
 the output, microphone and display sliders, so those controls are not repeated
