@@ -133,9 +133,10 @@ describe each one in full.
   opens it in the file manager.
 - **An 8-bit cat at the pill's right edge**: while the pill idles compact it
   lies still (frame 1) when nothing is playing and dances through frames
-  2–4 while music plays. Bring your own character with `spriteSheet` — see
-  [Custom sprite sheet](#custom-sprite-sheet) — or turn it off with
-  `"sprite": false`.
+  2–4 while music plays; it keeps dancing at the right edge of the lyrics
+  overlay pill too, with the lines giving it room. Bring your own character
+  with `spriteSheet` — see [Custom sprite sheet](#custom-sprite-sheet) — or
+  turn it off with `"sprite": false`.
 - **Performance and feel**: idle hot paths trimmed, icon caching, cheaper glow,
   no cursor polling while idle, and smoother hover-in/retract.
 
@@ -476,7 +477,9 @@ plugin folder so updates don't overwrite it:
 ```
 
 Paths may be `~/...`, absolute, or relative to the plugin folder. Retiming
-is intentionally not configurable: the dance steps every 170ms.
+is intentionally not configurable: the dance steps every 170ms. The sprite
+also keeps dancing at the right edge of the lyrics overlay pill, whose text
+column narrows to leave it room.
 
 ## Dependencies
 

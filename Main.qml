@@ -4460,7 +4460,8 @@ Item {
     id: spriteTimer
     interval: 170
     repeat: true
-    running: root.spriteOn && root.playing && !root.tucked && root.takeover === ""
+    running: root.spriteOn && root.playing && !root.tucked
+      && (root.takeover === "" || root.takeover === "lyrics")
       && !root.expanded && !root.settingsMenuOpen && !root.trayMenuOpen && !root.launcherOpen
     onTriggered: {
       var count = root.spriteFrames
@@ -5359,11 +5360,12 @@ Item {
         // ---- Lyrics overlay: current and next line, inside the pill.
         //      Tapping the pill turns it off (the lyrics-page chip too).
         Column {
-          anchors.centerIn: parent
+          anchors { left: parent.left; leftMargin: 18; verticalCenter: parent.verticalCenter }
           // Wrapping needs the final pill width up front: keyed off the
           // animating width, the height target would balloon while the pill
-          // grows from its compact size and then shrink again.
-          width: root.targetW - 36
+          // grows from its compact size and then shrink again. The sprite
+          // keeps the right-hand slot, so the text stops short of it.
+          width: root.targetW - 36 - (root.spriteOn ? root.spriteW + 10 : 0)
           visible: root.takeover === "lyrics" && !root.launcherOpen
             && !root.settingsMenuOpen && !root.trayMenuOpen
           TapHandler { onTapped: root.setLyricsOverlay(false) }
@@ -5393,6 +5395,26 @@ Item {
             id: lyricOverlayFade
             NumberAnimation { target: lyricOverlayLines; property: "opacity"; to: 0.25; duration: 90 }
             NumberAnimation { target: lyricOverlayLines; property: "opacity"; to: 1; duration: 160 }
+          }
+        }
+
+        // The sprite keeps dancing at the overlay pill's right edge.
+        Item {
+          visible: root.takeover === "lyrics" && root.spriteOn
+          anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
+          width: root.spriteW; height: 32
+          clip: true
+          TapHandler { onTapped: root.setLyricsOverlay(false) }
+          Image {
+            id: spriteOverlayImage
+            height: 32
+            width: parent.width * root.spriteFrames
+            x: -root.spriteFrame * parent.width
+            y: 0
+            source: root.spriteSource
+            smooth: false
+            asynchronous: true
+            onStatusChanged: if (status === Image.Error) root.spriteBroken = true
           }
         }
 
