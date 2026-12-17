@@ -126,6 +126,11 @@ describe each one in full.
   metrics again when switched off; the choice persists. A Tailscale row under
   the network list shows its state, IPv4 address and exit-node use when the
   CLI is installed, and clicking it brings the tunnel down or up.
+- **Storage in the system card**: every filesystem `lsblk` reports — internal
+  SSDs, mounted partitions and plugged-in USB drives, mounted or not — with
+  used/total, a usage bar and the disk model; swap, loop images and LUKS
+  containers are folded into their filesystems. Clicking a mounted volume
+  opens it in the file manager.
 - **Performance and feel**: idle hot paths trimmed, icon caching, cheaper glow,
   no cursor polling while idle, and smoother hover-in/retract.
 
@@ -445,7 +450,8 @@ OmaIsland relies on the tools that ship with Omarchy: `omarchy` /
 `omarchy-shell`, `wpctl` (PipeWire), `pactl`, `fuser`, `powerprofilesctl`, `jq`, and
 the `omarchy-network-wifi`, `omarchy-bluetooth`, `omarchy-brightness-display`,
 `omarchy-capture-screenrecording`, `omarchy-reminder` and `omarchy-toggle`
-helpers, plus `nmcli` and `ip` for the network snapshot; the Tailscale row
+helpers, plus `nmcli` and `ip` for the network snapshot and `lsblk` for the
+storage list; the Tailscale row
 needs the `tailscale` CLI and stays hidden without it. It uses Quickshell's Qt 6 QML modules for media, networking, Bluetooth,
 UPower, PipeWire and the system tray. The launcher uses `fd` for fast file
 name search when it is installed (it ships with Omarchy) and falls back to

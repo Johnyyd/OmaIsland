@@ -1482,6 +1482,63 @@ Item {
     triggeredOnStart: true
     onTriggered: { statFile.reload(); memFile.reload(); netFile.reload() }
   }
+  // ---- Storage: every filesystem lsblk reports, refreshed only while the
+  //      system card is up (plus once when it opens).
+  property var driveRows: []
+  Process {
+    id: drivesProc
+    command: ["lsblk", "-J", "-o", "NAME,PATH,SIZE,FSTYPE,FSUSED,FSAVAIL,FSUSE%,MOUNTPOINTS,RM,TYPE,MODEL,TRAN"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: root.driveRows = SystemModel.parseDrives(text)
+    }
+  }
+  Timer {
+    interval: 30000
+    repeat: true
+    running: root.expanded && root.page === 2
+    triggeredOnStart: true
+    onTriggered: if (!drivesProc.running) drivesProc.running = true
+  }
+  readonly property int drivesShown: Math.min(5, driveRows.length)
+  readonly property real drivesShift: driveRows.length > 0
+    ? 20 + drivesShown * 36 + Math.max(0, drivesShown - 1) * 4 : 0
+  function storageGlyph(row) {
+    return row && row.tran === "usb" ? "\u{F0A8B}" : "\u{F02DD}"
+  }
+  function storageRight(row) {
+    if (!row) return ""
+    if (row.mounted) {
+      if (row.used && row.size) return row.used + " / " + row.size
+      return row.pct !== null && row.pct !== undefined ? row.pct + "%" : row.size
+    }
+    return row.size + (row.fstype ? " · " + row.fstype : "")
+  }
+  function storageDetail(row) {
+    if (!row) return ""
+    if (row.mounted) {
+      var parts = []
+      if (row.model) parts.push(row.model)
+      if (row.fstype) parts.push(row.fstype)
+      if (row.mounts && row.mounts.length > 1)
+        parts.push(strings.t("storage.moreMounts").arg(row.mounts.length - 1))
+      return parts.join(" · ")
+    }
+    var out = strings.t("storage.notMounted")
+    if (row.model) out += " · " + row.model
+    return out
+  }
+  function storageTip(row) {
+    if (!row) return ""
+    var parts = []
+    if (row.path || row.name) parts.push(row.path || row.name)
+    if (row.model) parts.push(row.model)
+    if (row.tran) parts.push(row.tran)
+    if (row.fstype) parts.push(row.fstype)
+    if (row.mounts && row.mounts.length) parts.push(row.mounts.join(", "))
+    if (row.avail) parts.push(strings.t("storage.free").arg(row.avail))
+    return parts.join(" · ")
+  }
   // `omarchy-shell io.github.tringuyen.island <fn>`: drive and inspect
   // the island from scripts.
   ShellIpc {
@@ -1587,7 +1644,7 @@ Item {
       return JSON.stringify({ dnd: root.stDnd, night: root.stNight, awake: root.stAwake, sudo: root.stSudo,
         rec: root.stRec, rem: root.stRem, media: root.hasMedia, playing: root.playing, weather: root.weather,
         mic: root.micOn, cam: root.camOn, caps: root.capsState, page: root.page, pos: root.pos, len: root.len,
-        cpu: root.cpuNow, mem: root.memNow, rx: root.rxRate, tx: root.txRate,
+        cpu: root.cpuNow, mem: root.memNow, rx: root.rxRate, tx: root.txRate, drives: root.driveRows,
         tip: root.tipText, tipPending: root.tipPending, tipCx: root.tipCx, clocks: root.clocks, takeover: root.takeover, expanded: root.expanded, w: root.targetW, h: root.targetH,
         lyrics: root.lyricsEnabled, lyricIdx: root.lyricIndex, lyricOffset: root.lyricsOffset, lyricLines: root.hasSyncedLines ? root.lyrics.lines.length : 0,
         pillW: Math.round(pill.width), pillY: Math.round(pill.y),
@@ -4629,7 +4686,7 @@ Item {
     }
     if (expanded) return page === 0 ? (hasMedia ? 188 : 140)
       : (page === 1 ? ((root.source !== null ? 168 : 140) + (root.trayRowVisible ? 36 : 0) + root.barWidgetRowHeight + root.audioSinkListHeight + root.audioSourceListHeight)
-      : (page === 2 ? 184 : maxCardH))
+      : (page === 2 ? 184 + root.drivesShift : maxCardH))
     return compactH
   }
 
@@ -6038,9 +6095,85 @@ Item {
           }
         }
 
+        // Storage: every filesystem on the machine, mounted ones first.
+        Item {
+          visible: root.driveRows.length > 0
+          opacity: view.card2 ? 1 : 0
+          x: 18; y: 128; width: parent.width - 36; height: visible ? 14 : 0
+          Behavior on opacity { NumberAnimation { duration: Style.duration(160) } }
+          T {
+            anchors.verticalCenter: parent.verticalCenter
+            text: strings.t("storage.title").toUpperCase()
+            font.pixelSize: 9
+          }
+          T {
+            visible: root.driveRows.length > root.drivesShown
+            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+            text: strings.t("storage.more").arg(root.driveRows.length - root.drivesShown)
+            font.pixelSize: 9
+          }
+        }
+        Column {
+          visible: root.driveRows.length > 0
+          opacity: view.card2 ? 1 : 0
+          x: 18; y: 146; width: parent.width - 36
+          spacing: 4
+          Behavior on opacity { NumberAnimation { duration: Style.duration(160) } }
+          Repeater {
+            model: root.driveRows.slice(0, root.drivesShown)
+            delegate: Item {
+              required property var modelData
+              width: parent.width; height: 36
+              G {
+                anchors { left: parent.left; top: parent.top }
+                text: root.storageGlyph(modelData)
+                color: modelData.mounted ? root.fg : root.dim
+                font.pixelSize: 13
+              }
+              T {
+                x: 22; y: 0; width: parent.width - 22 - 130
+                text: modelData.mounted ? modelData.mount : modelData.name
+                elide: Text.ElideRight
+                color: modelData.mounted ? root.fg : root.dim
+                font.pixelSize: 10; font.bold: modelData.mounted
+              }
+              T {
+                anchors { right: parent.right; top: parent.top }
+                text: root.storageRight(modelData)
+                color: root.fg; font.pixelSize: 10
+              }
+              Rectangle {
+                x: 22; y: 17; width: parent.width - 22; height: 5; radius: 2.5
+                color: root.chip
+                Rectangle {
+                  height: parent.height; radius: 2.5
+                  width: parent.width * (modelData.pct !== null && modelData.pct !== undefined ? modelData.pct / 100 : 0)
+                  color: modelData.pct !== null && modelData.pct >= 85 ? root.urgent : root.accent
+                  Behavior on width { NumberAnimation { duration: Style.duration(220); easing.type: Easing.OutCubic } }
+                }
+              }
+              T {
+                x: 22; y: 25; width: parent.width - 22
+                text: root.storageDetail(modelData)
+                elide: Text.ElideRight
+                font.pixelSize: 9
+              }
+              MouseArea {
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: modelData.mounted ? Qt.PointingHandCursor : Qt.ArrowCursor
+                onEntered: root.showTip(root.storageTip(modelData), parent)
+                onExited: root.hideTip(parent)
+                onClicked: if (modelData.mounted && modelData.mount)
+                  Quickshell.execDetached(["xdg-open", modelData.mount])
+              }
+            }
+          }
+        }
+
         // Opacity: drag to change how see-through the pill is; saved on release.
         Row {
-          x: 18; y: 134; width: parent.width - 36; height: 20
+          x: 18; y: 134 + root.drivesShift; width: parent.width - 36; height: 20
           spacing: 10
           opacity: view.card2 ? 1 : 0
           visible: opacity > 0

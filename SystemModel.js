@@ -53,6 +53,71 @@ function rate(bytes) {
   return Math.round(value) + " B/s"
 }
 
+// `lsblk -J` flattened to the volumes worth showing: anything carrying a
+// filesystem, mounted or not. Parent disks lend their model/transport down
+// (a LUKS mapper under its partition reads as the disk it lives on), and a
+// container like LUKS itself is skipped in favour of the filesystem inside.
+function parseDrives(raw) {
+  var parsed = null
+  try { parsed = JSON.parse(String(raw || "")) } catch (e) { parsed = null }
+  var devices = parsed && Array.isArray(parsed.blockdevices) ? parsed.blockdevices : []
+  var out = []
+  function visit(dev, inherited) {
+    if (!dev) return
+    var info = inherited || { model: "", tran: "", rm: false }
+    if (dev.type === "disk") {
+      info = {
+        model: String(dev.model || ""),
+        tran: String(dev.tran || ""),
+        rm: dev.rm === true
+      }
+    }
+    var children = Array.isArray(dev.children) ? dev.children : []
+    var fstype = dev.fstype ? String(dev.fstype) : ""
+    var devName = String(dev.name || "")
+    if (fstype && children.length === 0 && fstype !== "swap" && devName.indexOf("loop") !== 0) {
+      var mounts = (Array.isArray(dev.mountpoints) ? dev.mountpoints : []).filter(function(m) { return !!m })
+      var mount = ""
+      if (mounts.indexOf("/") >= 0) mount = "/"
+      else if (mounts.length) {
+        mount = mounts[0]
+        for (var i = 1; i < mounts.length; i++)
+          if (mounts[i].length < mount.length) mount = mounts[i]
+      }
+      var pct = null
+      if (dev["fsuse%"] !== null && dev["fsuse%"] !== undefined) {
+        var parsedPct = parseInt(String(dev["fsuse%"]), 10)
+        if (isFinite(parsedPct)) pct = parsedPct
+      }
+      out.push({
+        name: String(dev.name || ""),
+        path: String(dev.path || ""),
+        size: String(dev.size || ""),
+        fstype: fstype,
+        used: dev.fsused ? String(dev.fsused) : "",
+        avail: dev.fsavail ? String(dev.fsavail) : "",
+        pct: pct,
+        mounts: mounts,
+        mount: mount,
+        mounted: mounts.length > 0,
+        removable: dev.rm === true || info.rm,
+        tran: String(dev.tran || info.tran || ""),
+        model: String(dev.model || info.model || "")
+      })
+    }
+    for (var c = 0; c < children.length; c++) visit(children[c], info)
+  }
+  for (var i = 0; i < devices.length; i++) visit(devices[i], null)
+  out.sort(function(a, b) {
+    if (a.mounted !== b.mounted) return a.mounted ? -1 : 1
+    if (a.mount === "/" && b.mount !== "/") return -1
+    if (b.mount === "/" && a.mount !== "/") return 1
+    if (a.mount && b.mount) return a.mount.localeCompare(b.mount)
+    return a.name.localeCompare(b.name)
+  })
+  return out
+}
+
 if (typeof module !== "undefined") {
-  module.exports = { cpu: cpu, cpuUsage: cpuUsage, memory: memory, network: network, rate: rate }
+  module.exports = { cpu: cpu, cpuUsage: cpuUsage, memory: memory, network: network, rate: rate, parseDrives: parseDrives }
 }
