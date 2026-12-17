@@ -123,17 +123,18 @@ The bottom bar lists one-word actions for `Esc`, `Ctrl+C`, `Ctrl+Shift+C`,
 
 ### `Esc` close menu
 
-`Esc` does **not** silently kill work. A [Vercel Labs `tui`](https://github.com/vercel-labs/tui)
-panel is composited over the dimmed terminal, with the shell, working
-directory, running command and elapsed time, and a pill-themed list:
+`Esc` does **not** silently kill work. A native QML card opens over the dimmed
+terminal, with the shell, working directory, running command and elapsed time,
+and a pill-themed list:
 
 1. **Stay** (`s` / `Enter`) — return to the terminal.
 2. **Keep running in background** (`b`) — hide the pill; shell and processes continue.
-3. **Fully close (kill)** (`k`) — kill the shell/process group and stop the renderer.
+3. **Fully close (kill)** (`k`) — kill the shell and its processes, then stop the renderer.
 
-`Up` / `Down` move, `Enter` chooses, `Esc` returns. Rows can also be clicked.
-The panel is drawn by `tui` and arrives as the same compact row stream as the
-terminal, so it costs one overlay, not a second window.
+`Up` / `Down` move, `Enter` chooses, `Esc` returns. Rows can also be clicked:
+the first click selects, the second click on the highlighted row chooses. The
+selected row is a flat, instant TUI-style block highlight, with no sliding
+animation.
 
 ### Background sessions
 
@@ -150,23 +151,26 @@ while hidden. `exit`, shell exit, kill and `terminalKill` clear the icon.
 - **`terminal`**: toggle open / hide. Hiding leaves session, output and processes.
 - **`terminalClose`**: hide only.
 - **`terminalCancel`**: send `Ctrl+C` to interrupt current foreground work.
-- **`terminalKill`**: hide, stop renderer, kill shell + tracked process group;
-  other processes are untouched; explicitly detached/setsid/nohup processes may
-  survive. `exit`, shell exit, `kill`, `Esc → Fully close (kill)`, and `terminalKill`
-  are explicitly distinct from `Esc → Keep running in background`.
+- **`terminalKill`**: hide, terminate the shell and every descendant process
+  (including jobs in their own process groups and children that ignore
+  `TERM`/`HUP`), then stop the renderer. Unrelated processes are untouched; a
+  job that was already reparented away from the shell (for example a
+  double-forked daemon) is no longer tracked and may survive. `exit`, shell
+  exit, `kill`, `Esc → Fully close (kill)`, and `terminalKill` are explicitly
+  distinct from `Esc → Keep running in background`.
 - **`terminalClear`**: clear rendered output.
 - `Esc` opens confirmation; `Esc` inside confirmation cancels.
 
 ### Bun setup
 
-Bun is used for the sidecar. `tui` runs under Bun; no Node.js is required.
+Bun is used for the sidecar; no Node.js is required.
 
 ```sh
 cd quick-terminal
 bun install
 ```
 
-Dependencies: `tui@^0.4.1`, `@xterm/headless`, Bun. `OMAISLAND_BUN` can point
+Dependencies: `@xterm/headless` and Bun. `OMAISLAND_BUN` can point
 to a specific Bun executable; otherwise `bun`, `$HOME/.bun/bin/bun`, or `PATH`
 is used. `OMAISLAND_TERMINAL_CWD` chooses working directory; otherwise home.
 

@@ -6,7 +6,6 @@
       "name": "omaisland-quick-terminal",
       "dependencies": {
         "@xterm/headless": "^6.0.0",
-        "tui": "^0.4.1",
       },
       "devDependencies": {
         "@types/bun": "^1.4.5",
@@ -22,8 +21,6 @@
     "@xterm/headless": ["@xterm/headless@6.0.0", "", {}, "sha512-5Yj1QINYCyzrZtf8OFIHi47iQtI+0qYFPHmouEfG8dHNxbZ9Tb9YGSuLcsEwj9Z+OL75GJqPyJbyoFer80a2Hw=="],
 
     "bun-types": ["bun-types@1.4.5", "", { "dependencies": { "@types/node": "*", "undici-types": "*" } }, "sha512-ECHn+9dhL3wv0G6u0+7dQvrnaimXiRDxxerYBmhTaLyJEEuvTPWk2Fye3XIf5Y++JIIiHKfQw4Z7V5D8KuiXbg=="],
-
-    "tui": ["tui@0.4.1", "", { "bin": { "tui": "bin/tui.js" } }, "sha512-GupKS3ViU7dPO8k+rV0+nrwsCUrPJswAcKqH2LC94c5IP7ftbh6Ux8GLkk2mwZftgmDf0KcefcuGUQV9Bvkzbw=="],
 
     "undici-types": ["undici-types@8.9.0", "", {}, "sha512-KTDyRTYX8sWmKXAikPHHSyc63CRPETMctyjKFupcC6OBLXT3xsN0e9aF7m+mIXutFWpUXuedtowG7iLOzp0kQg=="],
   }

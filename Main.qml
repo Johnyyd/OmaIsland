@@ -19,7 +19,6 @@ import "IslandMenus.js" as IslandMenus
 import "Lyrics.js" as Lyrics
 import "Settings.js" as Settings
 import "SystemModel.js" as SystemModel
-import "TerminalRender.js" as TerminalRender
 import "/usr/share/omarchy/shell/plugins/menu/MenuModel.js" as OmarchyMenuModel
 
 // OmaIsland: a Dynamic Island style pill. It idles as a clock, opens into
@@ -646,7 +645,12 @@ Item {
   property bool terminalOpen: false
   property var terminalRowsHtml: []
   property var terminalRowsBackground: []
-  property var terminalOverlay: null
+  // Escape menu content comes from the sidecar as plain data; the pill renders
+  // it natively so the menu shares the island's type, color and motion.
+  property var terminalMenu: null
+  // Kept one beat longer than `terminalMenu` so the menu can fade out instead
+  // of vanishing between frames.
+  property var terminalMenuLast: null
   property bool terminalDimmed: false
   property int terminalColumns: 80
   property int terminalRows: 24
@@ -2039,7 +2043,9 @@ Item {
   // ---- Quick terminal -----------------------------------------------------
   function terminalColorToHex(value) {
     var raw = value && value.toString ? value.toString() : String(value || "")
-    return TerminalRender.colorToHex(raw)
+    if (!raw || raw.charAt(0) !== "#") return raw || "#ffffff"
+    // QColor prints as #AARRGGBB; the sidecar wants #RRGGBB.
+    return raw.length === 9 ? "#" + raw.slice(3) : raw
   }
   function terminalPalette() {
     var blendedChip = Qt.rgba(root.fg.r * 0.12, root.fg.g * 0.12, root.fg.b * 0.12, 1)
@@ -2093,7 +2099,9 @@ Item {
         }
         terminalRowsHtml = nextHtml; terminalRowsBackground = nextBackgrounds
       }
-      terminalOverlay = message.overlay && Array.isArray(message.overlay.lines) ? message.overlay : null
+      var nextMenu = message.confirm === true && message.menu && Array.isArray(message.menu.items) ? message.menu : null
+      terminalMenu = nextMenu
+      if (nextMenu !== null) terminalMenuLast = nextMenu
       terminalDimmed = message.dimmed === true
       terminalCursor = message.cursor || null; terminalStatus = String(message.status || "ready")
       terminalRunning = message.running === true; terminalBackgroundCount = Number(message.background) || 0
@@ -2133,7 +2141,7 @@ Item {
   }
   function closeTerminal() {
     if (!terminalOpen) return
-    terminalOpen = false; terminalCursor = null; terminalConfirm = false; terminalDimmed = false; terminalOverlay = null
+    terminalOpen = false; terminalCursor = null; terminalConfirm = false; terminalDimmed = false; terminalMenu = null
     terminalBackgroundAlive = terminalProc.running; terminalStatus = "hidden"
     terminalFocusPrimeTimer.stop()
     if (forcedOpen) forcedOpen = false
@@ -2143,7 +2151,7 @@ Item {
   function killTerminal() {
     terminalSend({ type: "kill" }); if (terminalProc.running) terminalProc.running = false
     terminalProcReady = false; terminalPendingMessages = []
-    terminalRowsHtml = []; terminalRowsBackground = []; terminalOverlay = null; terminalCursor = null; terminalDimmed = false
+    terminalRowsHtml = []; terminalRowsBackground = []; terminalMenu = null; terminalCursor = null; terminalDimmed = false
     terminalRunning = false; terminalBackgroundCount = 0; terminalConfirm = false; terminalStatus = "killed"
     terminalBackgroundAlive = false; terminalBackgroundRunning = false; terminalBackgroundCommands = []
     terminalFocusPrimeTimer.stop()
@@ -6006,7 +6014,7 @@ Item {
                         y: 0
                         width: modelData.w * root.terminalCellW
                         height: root.terminalCellH
-                        color: modelData.c
+                        color: modelData["c"]
                       }
                     }
                     Text {
@@ -6024,51 +6032,239 @@ Item {
                 }
               }
 
-              // The `tui` escape menu is composited over the dimmed shell, so the
-              // terminal is still readable behind it.
+              // Escape menu. Native QML, not a character grid: the card uses the
+              // island's type and colours, and the selection is one flat block
+              // that snaps between rows instead of repainting cells.
               Item {
-                id: terminalOverlayItem
-                visible: root.terminalOverlay !== null
-                x: root.terminalOverlay ? Number(root.terminalOverlay.x) * root.terminalCellW : 0
-                y: root.terminalOverlay ? Number(root.terminalOverlay.y) * root.terminalCellH : 0
-                width: root.terminalOverlay ? Number(root.terminalOverlay.columns) * root.terminalCellW : 0
-                height: root.terminalOverlay ? Number(root.terminalOverlay.rows) * root.terminalCellH : 0
-                clip: true
-                z: 4
+                id: terminalMenuLayer
+                readonly property var menu: root.terminalMenu !== null ? root.terminalMenu : root.terminalMenuLast
+                readonly property var items: menu && Array.isArray(menu.items) ? menu.items : []
+                readonly property int selected: menu && items.length > 0
+                  ? Math.max(0, Math.min(items.length - 1, Number(menu.selected) || 0)) : -1
+                readonly property var current: selected >= 0 ? items[selected] : null
+                readonly property color selectionColor: current && current.tone === "danger" ? root.urgent : root.accent
+                readonly property int rowHeight: 46
+                anchors.fill: parent
+                z: 6
+                visible: opacity > 0.001
+                opacity: root.terminalMenu !== null ? 1 : 0
+                Behavior on opacity { NumberAnimation { duration: Style.duration(140); easing.type: Easing.OutCubic } }
+
+                // Clicks land on the menu or nowhere; never on the shell behind.
+                MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onClicked: {} }
 
                 Rectangle {
-                  anchors.fill: parent
-                  color: root.terminalOverlay && root.terminalOverlay.background ? root.terminalOverlay.background : "#141414"
-                }
+                  id: terminalMenuCard
+                  anchors.centerIn: parent
+                  width: Math.min(520, parent.width - 44)
+                  height: terminalMenuContent.height + 28
+                  radius: 14
+                  color: Qt.rgba(root.fg.r * 0.12, root.fg.g * 0.12, root.fg.b * 0.12, 1)
+                  border.width: 1
+                  border.color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.10)
+                  scale: root.terminalMenu !== null ? 1 : 0.96
+                  transformOrigin: Item.Center
+                  Behavior on scale { SpringAnimation { spring: 4.6; damping: 0.6 } }
 
-                Repeater {
-                  model: root.terminalOverlay ? root.terminalOverlay.lines : []
-                  delegate: Item {
-                    required property var modelData
-                    x: 0; y: modelData.y * root.terminalCellH
-                    width: terminalOverlayItem.width; height: root.terminalCellH
+                  Column {
+                    id: terminalMenuContent
+                    x: 18
+                    y: 14
+                    width: parent.width - 36
+                    spacing: 0
 
-                    Repeater {
-                      model: modelData.b || []
-                      delegate: Rectangle {
-                        required property var modelData
-                        x: modelData.x * root.terminalCellW
-                        y: 0
-                        width: modelData.w * root.terminalCellW
-                        height: root.terminalCellH
-                        color: modelData.c
+                    Item {
+                      width: parent.width
+                      height: 18
+                      T {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: terminalMenuLayer.menu ? String(terminalMenuLayer.menu.title || "") : ""
+                        color: root.accent
+                        font.pixelSize: 11
+                        font.weight: Font.DemiBold
+                        font.letterSpacing: 0.4
                       }
                     }
-                    Text {
-                      width: parent.width; height: parent.height
-                      text: modelData.h || ""
-                      textFormat: Text.RichText
-                      wrapMode: Text.NoWrap
-                      clip: true
-                      verticalAlignment: Text.AlignVCenter
-                      font.family: Style.font.family
-                      font.pixelSize: root.terminalFontSize
-                      renderType: Text.NativeRendering
+
+                    Item {
+                      width: parent.width
+                      height: 24
+                      Row {
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 8
+                        T {
+                          text: terminalMenuLayer.menu ? String(terminalMenuLayer.menu.shell || "") : ""
+                          color: root.fg
+                          font.pixelSize: 12
+                          font.weight: Font.DemiBold
+                        }
+                        T {
+                          width: Math.max(40, Math.min(implicitWidth, terminalMenuCard.width - 160))
+                          text: terminalMenuLayer.menu ? String(terminalMenuLayer.menu.cwd || "") : ""
+                          color: root.dim
+                          font.pixelSize: 11
+                          elide: Text.ElideMiddle
+                        }
+                      }
+                    }
+
+                    Item {
+                      width: parent.width
+                      height: 22
+                      Row {
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 7
+                        Rectangle {
+                          width: 7
+                          height: 7
+                          radius: 3.5
+                          anchors.verticalCenter: parent.verticalCenter
+                          color: terminalMenuLayer.menu && terminalMenuLayer.menu.state === "running" ? root.green
+                            : terminalMenuLayer.menu && terminalMenuLayer.menu.state === "shell idle" ? root.dim : root.urgent
+                        }
+                        T {
+                          anchors.verticalCenter: parent.verticalCenter
+                          text: {
+                            var menu = terminalMenuLayer.menu
+                            if (!menu) return ""
+                            var parts = []
+                            if (Array.isArray(menu.commands) && menu.commands.length > 0) parts.push(menu.commands.join(" · "))
+                            if (menu.state !== "running") parts.push(String(menu.state || "shell idle"))
+                            else if (parts.length === 0) parts.push("running")
+                            if (Number(menu.elapsed) > 0) parts.push(fmt(Number(menu.elapsed)))
+                            return parts.join("  ·  ")
+                          }
+                          color: root.dim
+                          font.pixelSize: 11
+                        }
+                      }
+                    }
+
+                    Item { width: parent.width; height: 12 }
+                    Rectangle { width: parent.width; height: 1; color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.08) }
+
+                    Item {
+                      width: parent.width
+                      height: terminalMenuLayer.rowHeight * Math.max(1, terminalMenuLayer.items.length)
+
+                      // TUI-style block selection: a flat row that snaps
+                      // straight to the active option with no animation.
+                      Rectangle {
+                        id: terminalMenuHighlight
+                        visible: terminalMenuLayer.selected >= 0
+                        x: 0
+                        y: terminalMenuLayer.selected * terminalMenuLayer.rowHeight
+                        width: parent.width
+                        height: terminalMenuLayer.rowHeight
+                        color: terminalMenuLayer.selectionColor
+                      }
+
+                      Repeater {
+                        model: terminalMenuLayer.items
+                        delegate: Item {
+                          id: terminalMenuRow
+                          required property int index
+                          required property var modelData
+                          y: index * terminalMenuLayer.rowHeight
+                          width: parent.width
+                          height: terminalMenuLayer.rowHeight
+
+                          readonly property bool active: terminalMenuLayer.selected === index
+                          readonly property bool danger: modelData && modelData.tone === "danger"
+
+                          MouseArea {
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                              if (terminalMenuRow.active) root.terminalSend({ type: "menu-choose", value: terminalMenuRow.modelData.value })
+                              else root.terminalSend({ type: "menu-select", value: terminalMenuRow.modelData.value })
+                            }
+                            onEntered: if (!terminalMenuRow.active) root.terminalSend({ type: "menu-select", value: terminalMenuRow.modelData.value })
+                          }
+
+                          T {
+                            x: 14
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.verticalCenterOffset: -7
+                            text: terminalMenuRow.modelData ? String(terminalMenuRow.modelData.label || "") : ""
+                            color: terminalMenuRow.active ? "#111111" : (terminalMenuRow.danger ? root.urgent : root.fg)
+                            font.pixelSize: 13
+                            font.weight: terminalMenuRow.active ? Font.DemiBold : Font.Medium
+                          }
+
+                          T {
+                            x: 14
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.verticalCenterOffset: 8
+                            text: terminalMenuRow.modelData ? String(terminalMenuRow.modelData.detail || "") : ""
+                            color: terminalMenuRow.active ? Qt.rgba(0, 0, 0, 0.68) : root.dim
+                            font.pixelSize: 11
+                          }
+
+                          Rectangle {
+                            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                            anchors.rightMargin: 12
+                            width: terminalMenuHint.width + 12
+                            height: 18
+                            radius: 4
+                            color: terminalMenuRow.active ? Qt.rgba(0, 0, 0, 0.18) : Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.06)
+                            T {
+                              id: terminalMenuHint
+                              anchors.centerIn: parent
+                              text: terminalMenuRow.modelData ? String(terminalMenuRow.modelData.hint || "") : ""
+                              color: terminalMenuRow.active ? Qt.rgba(0, 0, 0, 0.82) : root.dim
+                              font.pixelSize: 10
+                            }
+                          }
+                        }
+                      }
+                    }
+
+                    Item { width: parent.width; height: 14 }
+                    Rectangle { width: parent.width; height: 1; color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.08) }
+                    Item {
+                      width: parent.width
+                      height: 34
+                      Row {
+                        anchors.centerIn: parent
+                        spacing: 16
+                        Row {
+                          spacing: 5
+                          Rectangle {
+                            width: 27; height: 18; radius: 5
+                            color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.06)
+                            border.width: 1
+                            border.color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.07)
+                            T { anchors.centerIn: parent; text: "↑↓"; color: root.fg; font.pixelSize: 10 }
+                          }
+                          T { anchors.verticalCenter: parent.verticalCenter; text: "move"; color: root.dim; font.pixelSize: 10 }
+                        }
+                        T { anchors.verticalCenter: parent.verticalCenter; text: "·"; color: root.dim; font.pixelSize: 11 }
+                        Row {
+                          spacing: 5
+                          Rectangle {
+                            width: 42; height: 18; radius: 5
+                            color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.06)
+                            border.width: 1
+                            border.color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.07)
+                            T { anchors.centerIn: parent; text: "enter"; color: root.fg; font.pixelSize: 10 }
+                          }
+                          T { anchors.verticalCenter: parent.verticalCenter; text: "choose"; color: root.dim; font.pixelSize: 10 }
+                        }
+                        T { anchors.verticalCenter: parent.verticalCenter; text: "·"; color: root.dim; font.pixelSize: 11 }
+                        Row {
+                          spacing: 5
+                          Rectangle {
+                            width: 28; height: 18; radius: 5
+                            color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.06)
+                            border.width: 1
+                            border.color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.07)
+                            T { anchors.centerIn: parent; text: "esc"; color: root.fg; font.pixelSize: 10 }
+                          }
+                          T { anchors.verticalCenter: parent.verticalCenter; text: "back"; color: root.dim; font.pixelSize: 10 }
+                        }
+                      }
                     }
                   }
                 }
@@ -6093,17 +6289,7 @@ Item {
               MouseArea {
                 anchors.fill: parent
                 hoverEnabled: false
-                onClicked: {
-                  root.terminalSend({ type: "click", x: Math.floor(mouse.x / root.terminalCellW), y: Math.floor(mouse.y / root.terminalCellH) })
-                  terminalFocus.forceActiveFocus()
-                }
-                onWheel: function(wheel) {
-                  root.terminalSend({
-                    type: "wheel", x: Math.floor(wheel.x / root.terminalCellW), y: Math.floor(wheel.y / root.terminalCellH),
-                    direction: wheel.angleDelta.y > 0 ? "up" : "down"
-                  })
-                  wheel.accepted = true
-                }
+                onClicked: terminalFocus.forceActiveFocus()
               }
             }
 

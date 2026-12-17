@@ -1,16 +1,5 @@
 import { Terminal, type IBufferCell } from "@xterm/headless"
-import {
-  createTestApp,
-  defaultTheme,
-  drawBox,
-  Listbox,
-  paint,
-  text,
-  widthOf,
-  type Frame,
-  type Theme,
-} from "tui"
-import { readFileSync } from "node:fs"
+import { readFileSync, readdirSync } from "node:fs"
 
 // The renderer is deliberately quiet: the QML side only ever receives what
 // changed. Full-grid JSON was the quick terminal's slow path, so a frame is a
@@ -58,7 +47,6 @@ let renderPending = false
 let renderHidden = false
 let confirmMode = false
 let confirmChoice: ConfirmChoice = "stay"
-let confirmApp: ReturnType<typeof createTestApp> | null = null
 let columns = 80
 let rows = 24
 let palette: Record<string, string> = {}
@@ -177,11 +165,11 @@ function spanHtml(value: string, style: CellStyle): string {
   return '<font color="' + style.fg + '">' + inner + "</font>"
 }
 
-function lineFromCells(cells: RenderCell[], totalColumns: number, y: number): LinePayload {
+function lineFromCells(cells: RenderCell[], totalColumns: number, y: number, baseBg: Hex = themeBg()): LinePayload {
   let last = totalColumns - 1
   while (last >= 0) {
     const cell = cells[last]
-    if (cell && (cell.text.trim() !== "" || cell.style.bg !== themeBg())) break
+    if (cell && (cell.text.trim() !== "" || cell.style.bg !== baseBg)) break
     last--
   }
   let html = ""
@@ -197,7 +185,7 @@ function lineFromCells(cells: RenderCell[], totalColumns: number, y: number): Li
     if (cell.width === 0) continue
     if (!current || !sameStyle(current, cell.style)) { flush(); current = cell.style }
     run += cell.text || " "
-    if (cell.style.bg !== themeBg()) {
+    if (cell.style.bg !== baseBg) {
       const previous = backgrounds[backgrounds.length - 1]
       if (previous && previous.c === cell.style.bg && previous.x + previous.w === x) previous.w++
       else backgrounds.push({ x, w: 1, c: cell.style.bg })
@@ -233,30 +221,6 @@ function dirtyRows(force: boolean): LinePayload[] {
   return list
 }
 
-// ---- tui confirmation panel ------------------------------------------------
-
-function pillTheme(): Theme {
-  return {
-    ...defaultTheme,
-    primary: { fg: themeAccent(), bold: true },
-    muted: { fg: themeDim() },
-    highlight: { fg: themeFg(), bg: mixColor(themeChip(), themeFg(), 0.10), bold: true },
-    selected: { fg: themeAccent(), bold: true },
-    focusBorder: { fg: themeAccent() },
-    border: { fg: mixColor(themeDim(), themeBg(), 0.35) },
-    heading: { fg: themeFg(), bold: true },
-    destructive: { fg: themeUrgent(), bold: true },
-    warning: { fg: themeOrange() },
-    success: { fg: themeSuccess() },
-  }
-}
-
-function panelSize() {
-  const width = Math.max(18, Math.min(66, columns - 2))
-  const height = Math.max(8, Math.min(16, rows - 2))
-  return { width, height, x: Math.floor((columns - width) / 2), y: Math.floor((rows - height) / 2) }
-}
-
 function processSnapshot(): { running: boolean; commands: string[] } {
   const proc = shellProc
   if (!proc?.pid) return { running: false, commands: [] }
@@ -282,11 +246,18 @@ function processSnapshot(): { running: boolean; commands: string[] } {
   return { running: commands.length > 0, commands }
 }
 
-function readStat(pid: number): { pgrp: number; tpgid: number } | null {
+type ProcStat = { state: string; ppid: number; pgrp: number; tpgid: number }
+
+function readStat(pid: number): ProcStat | null {
   try {
     const value = readFileSync(`/proc/${pid}/stat`, "utf8")
     const rest = value.slice(value.lastIndexOf(")") + 2).split(" ")
-    return { pgrp: Number(rest[2]) || 0, tpgid: Number(rest[5]) || 0 }
+    return {
+      state: rest[0] || "?",
+      ppid: Number(rest[1]) || 0,
+      pgrp: Number(rest[2]) || 0,
+      tpgid: Number(rest[5]) || 0,
+    }
   } catch { return null }
 }
 
@@ -301,147 +272,63 @@ function comm(pid: number): string {
   try { return readFileSync(`/proc/${pid}/comm`, "utf8").trim() } catch { return "" }
 }
 
-function keycap(frame: Frame, x: number, y: number, label: string, active: boolean) {
-  const width = widthOf(label) + 2
-  paint(frame, { x, y, columns: width, rows: 1 }, {
-    bg: mixColor(themeChip(), themeFg(), active ? 0.20 : 0.08),
-  })
-  text(frame, x + 1, y, label, { fg: active ? themeFg() : themeDim(), bold: active })
-  return width
-}
+const SELF_PGID = readStat(process.pid)?.pgrp ?? 0
 
-function renderPanel(frame: Frame) {
-  const rect = frame.rect
-  paint(frame, rect, { bg: themeChip() })
-  const inner = drawBox(frame.cells, rect, {
-    border: "rounded",
-    style: frame.styles.style({ fg: mixColor(themeDim(), themeAccent(), 0.55) }),
-    title: " Close terminal? ",
-    titleStyle: frame.styles.style({ fg: themeAccent(), bold: true }),
-  })
-
-  const info = processSnapshot()
-  const cwdLabel = CWD.startsWith(HOME) ? "~" + CWD.slice(HOME.length) : CWD
-  const seconds = runningSince > 0 ? Math.max(0, Math.floor((Date.now() - runningSince) / 1000)) : 0
-  const elapsed = info.running && seconds > 0 ? "  " + formatElapsed(seconds) : ""
-  const status = info.running
-    ? "● " + info.commands.slice(0, 3).join(" · ") + " · running" + elapsed
-    : "● shell idle"
-  const compact = inner.rows < 14
-
-  if (!compact) {
-    text(frame, inner.x + 2, inner.y + 1, SHELL_NAME, { fg: themeFg(), bold: true }, inner)
-    text(frame, inner.x + 4 + widthOf(SHELL_NAME), inner.y + 1, cwdLabel, { fg: themeDim() }, inner)
-    text(frame, inner.x + 2, inner.y + 2, status, {
-      fg: info.running ? themeSuccess() : themeDim(),
-      bold: info.running,
-    }, inner)
+// The shell runs in its own session, and interactive job control puts each
+// foreground/background job in its own process group. Snapshot the whole
+// descendant tree so killing the session also reaches children that moved to
+// another group, instead of leaving orphaned jobs behind.
+function snapshotProcessTree(rootPid: number): { pids: number[]; pgids: number[] } {
+  const table = new Map<number, ProcStat>()
+  let entries: string[] = []
+  try { entries = readdirSync("/proc") } catch { /* /proc unavailable */ }
+  for (const name of entries) {
+    if (!/^\d+$/.test(name)) continue
+    const pid = Number(name)
+    const stat = readStat(pid)
+    if (stat) table.set(pid, stat)
   }
-
-  const itemY = inner.y + (compact ? 1 : 4)
-  const step = compact ? 1 : 3
-  const itemColumns = inner.columns - 2
-  Listbox.Root(
-    frame,
-    {
-      id: "escape-choices",
-      items: CONFIRM_ITEMS.map((item) => ({ value: item.value, label: item.label })),
-      value: confirmChoice,
-      loop: true,
-      autoFocus: true,
-      onValueChange: (value: string) => { confirmChoice = value as ConfirmChoice },
-    },
-    (root) => {
-      Listbox.Content(root, { x: inner.x + 1, y: itemY, columns: itemColumns, rows: step * CONFIRM_ITEMS.length }, (content) => {
-        CONFIRM_ITEMS.forEach((item, index) => {
-          Listbox.Item(content, { x: inner.x + 1, y: itemY + index * step, columns: itemColumns, rows: compact ? 1 : 2 }, (part) => {
-            const active = content.api.current() === item.value
-            const danger = item.tone === "danger"
-            const labelColor = danger ? themeUrgent() : (active ? themeFg() : themeDim())
-            if (active) {
-              paint(part.frame, part.rect, { bg: mixColor(themeChip(), themeFg(), 0.10) })
-              paint(part.frame, { x: part.rect.x, y: part.rect.y, columns: 1, rows: part.rect.rows }, { bg: themeAccent() })
-            }
-            text(part.frame, part.rect.x + 2, part.rect.y, active ? "▸" : "·", {
-              fg: active ? themeAccent() : mixColor(themeDim(), themeBg(), 0.2),
-              bold: active,
-            }, part.rect)
-            text(part.frame, part.rect.x + 4, part.rect.y, item.label, { fg: labelColor, bold: active || danger }, part.rect)
-            const hint = item.hint
-            const hintWidth = widthOf(hint) + 2
-            keycap(part.frame, part.rect.x + part.rect.columns - hintWidth - 1, part.rect.y, hint, active)
-            if (!compact) {
-              text(part.frame, part.rect.x + 4, part.rect.y + 1, item.detail, {
-                fg: mixColor(danger ? themeUrgent() : themeDim(), themeChip(), 0.28),
-              }, part.rect)
-            }
-          }, { value: item.value, label: item.label })
-        })
-      })
-    },
-  )
-
-  if (!compact) {
-    const separatorY = itemY + 2 * step - 1
-    text(frame, inner.x + 3, separatorY, "─".repeat(Math.max(1, inner.columns - 6)), {
-      fg: mixColor(themeDim(), themeBg(), 0.62),
-    }, inner)
+  const children = new Map<number, number[]>()
+  for (const [pid, stat] of table) {
+    if (stat.ppid <= 0) continue
+    const list = children.get(stat.ppid)
+    if (list) list.push(pid)
+    else children.set(stat.ppid, [pid])
   }
-  text(frame, inner.x + 2, inner.y + inner.rows - 1, "↑↓ move  ·  enter choose  ·  esc back", { fg: themeDim() }, inner)
-}
-
-function formatElapsed(seconds: number): string {
-  if (seconds < 60) return seconds + "s"
-  const minutes = Math.floor(seconds / 60)
-  if (minutes < 60) return minutes + "m " + (seconds % 60) + "s"
-  return Math.floor(minutes / 60) + "h " + (minutes % 60) + "m"
-}
-
-function getConfirmApp() {
-  const size = panelSize()
-  if (!confirmApp) confirmApp = createTestApp({
-    columns: size.width,
-    rows: size.height,
-    mouse: true,
-    view: renderPanel,
-    keys: () => false,
-    theme: pillTheme(),
-    background: themeBg(),
-  })
-  else confirmApp.resize(size.width, size.height)
-  return confirmApp
-}
-
-function confirmationRows(): LinePayload[] {
-  const app = getConfirmApp()
-  app.frame.redraw()
-  app.settle()
-  const raw = app.frame.cells
-  const size = panelSize()
-  const list: LinePayload[] = []
-  for (let y = 0; y < size.height; y++) {
-    const cells: RenderCell[] = []
-    for (let x = 0; x < size.width; x++) {
-      const index = y * size.width + x
-      const cell = app.cell(x, y)
-      const width = raw.widths[index] ?? 1
-      const bg = resolveColor(cell.bg, themeBg())
-      const fg = resolveColor(cell.fg, themeFg())
-      let textValue = width === 0 ? "" : (cell.text || " ")
-      const style: CellStyle = {
-        fg: cell.inverse ? bg : fg,
-        bg: cell.inverse ? fg : bg,
-        bold: cell.bold,
-        italic: cell.italic,
-        underline: cell.underline,
-        strike: cell.strikethrough,
-      }
-      if (cell.dim) style.fg = mixColor(style.fg, style.bg, 0.55)
-      cells.push({ text: textValue, width: width === 0 ? 0 : width === 2 ? 2 : 1, style })
-    }
-    list.push(lineFromCells(cells, size.width, y))
+  const pids: number[] = []
+  const seen = new Set<number>()
+  const queue = [rootPid]
+  while (queue.length > 0) {
+    const pid = queue.shift()!
+    if (seen.has(pid) || pid <= 1) continue
+    seen.add(pid)
+    pids.push(pid)
+    for (const child of children.get(pid) ?? []) queue.push(child)
   }
-  return list
+  const pidSet = new Set(pids)
+  const pgids = new Set<number>()
+  for (const pid of pids) {
+    const stat = table.get(pid) ?? readStat(pid)
+    if (!stat) continue
+    // Only signal groups that are led by a process in our tree; never touch
+    // the sidecar's own group or the desktop shell's group.
+    if (stat.pgrp > 1 && stat.pgrp !== SELF_PGID && pidSet.has(stat.pgrp)) pgids.add(stat.pgrp)
+  }
+  return { pids, pgids: [...pgids] }
+}
+
+function signalTree(tree: { pids: number[]; pgids: number[] }, signal: string) {
+  for (const pgid of tree.pgids) { try { process.kill(-pgid, signal as NodeJS.Signals) } catch { /* gone */ } }
+  for (const pid of tree.pids) { try { process.kill(pid, signal as NodeJS.Signals) } catch { /* gone */ } }
+}
+
+function processAlive(pid: number): boolean {
+  const stat = readStat(pid)
+  return stat !== null && stat.state !== "Z"
+}
+
+function sleepSync(ms: number) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
 }
 
 // ---- Frame transport -------------------------------------------------------
@@ -458,6 +345,19 @@ function copyOutput() { send({ type: "copy", text: renderedScreen() }) }
 
 function statusText() { return shellProc ? (confirmMode ? "close?" : "running") : "shell exited" }
 
+// Session summary for the escape menu: what the pill should say under the
+// title, straight from the same snapshot the background pill uses.
+function menuState(): { label: string; commands: string[]; elapsed: number } {
+  const info = processSnapshot()
+  if (info.running && runningSince === 0) runningSince = Date.now()
+  if (!info.running) runningSince = 0
+  return {
+    label: shellProc ? (info.running ? "running" : "shell idle") : "shell exited",
+    commands: info.commands,
+    elapsed: runningSince > 0 ? Math.floor((Date.now() - runningSince) / 1000) : 0,
+  }
+}
+
 function renderNow() {
   if (!term || renderHidden) return
   if (renderBackpressure) { renderPending = true; return }
@@ -465,17 +365,25 @@ function renderNow() {
   const size = term.cols + "x" + term.rows
   const meta = size + "|" + buffer.cursorX + "," + buffer.cursorY + "|" + statusText() + "|" + (shellProc !== null) + "|" + confirmMode + "|" + term.modes.applicationCursorKeysMode
   if (confirmMode) {
-    const panel = panelSize()
-    const key = meta + "|" + confirmChoice
+    const state = menuState()
+    const key = meta + "|" + confirmChoice + "|" + state.label + "|" + state.commands.join(",")
     if (!forceFull && key === lastMeta) return
     lastMeta = key
     forceFull = false
     send({
-      type: "frame", columns: term.cols, rows: term.rows, cursor: getConfirmApp().frame.cursor || null,
+      type: "frame", columns: term.cols, rows: term.rows, cursor: null,
       status: "close?", running: shellProc !== null, background: 0, confirm: true,
       applicationCursor: term.modes.applicationCursorKeysMode, shell: SHELL_NAME, cwd: CWD,
       full: false, lines: [], dimmed: true,
-      overlay: { x: panel.x, y: panel.y, columns: panel.width, rows: panel.height, background: themeChip(), lines: confirmationRows() },
+      // The menu is a native QML surface. The sidecar only sends the content and
+      // which row is selected; the pill owns the typography, motion and clicks.
+      menu: {
+        title: "Close terminal?",
+        shell: SHELL_NAME, cwd: CWD,
+        state: state.label, commands: state.commands, elapsed: state.elapsed,
+        selected: Math.max(0, CONFIRM_ITEMS.findIndex((item) => item.value === confirmChoice)),
+        items: CONFIRM_ITEMS.map(({ value, label, detail, hint, tone }) => ({ value, label, detail, hint, tone })),
+      },
     })
     return
   }
@@ -488,7 +396,7 @@ function renderNow() {
     type: "frame", columns: term.cols, rows: term.rows, cursor: { x: buffer.cursorX, y: buffer.cursorY },
     status: statusText(), running: shellProc !== null, background: 0, confirm: false,
     applicationCursor: term.modes.applicationCursorKeysMode, shell: SHELL_NAME, cwd: CWD,
-    full: wasFull, lines, dimmed: false, overlay: null,
+    full: wasFull, lines, dimmed: false, menu: null,
   })
 }
 
@@ -511,24 +419,20 @@ function shellPaste(value: string) {
   else shellWrite(safe)
 }
 
-function click(x: number, y: number) {
-  if (confirmMode) {
-    const panel = panelSize()
-    getConfirmApp().click(Math.max(0, (x | 0) - panel.x), Math.max(0, (y | 0) - panel.y))
-    forceFull = true
-    render()
-  }
-}
-function wheel(x: number, y: number, direction: "up" | "down") {
-  if (confirmMode) {
-    const panel = panelSize()
-    getConfirmApp().wheel(Math.max(0, (x | 0) - panel.x), Math.max(0, (y | 0) - panel.y), direction)
-    forceFull = true
-    render()
-  }
-}
-
 function cancelConfirmation() { confirmMode = false; forceFull = true; rowSignatures = []; render() }
+function selectConfirmation(value: string) {
+  if (!confirmMode) return
+  const item = CONFIRM_ITEMS.find((entry) => entry.value === value)
+  if (!item || item.value === confirmChoice) return
+  confirmChoice = item.value
+  forceFull = true
+  render()
+}
+function chooseConfirmationValue(value: string) {
+  if (!confirmMode) return
+  const item = CONFIRM_ITEMS.find((entry) => entry.value === value)
+  if (item) chooseConfirmation(item.value)
+}
 function openConfirmation() {
   confirmMode = true; confirmChoice = "stay"
   const info = processSnapshot()
@@ -565,9 +469,18 @@ function confirmationKey(shortcut: string) {
 function killShell() {
   const proc = shellProc
   shellProc = null
-  if (proc?.pid) { try { process.kill(-proc.pid, "SIGTERM") } catch { try { proc.kill("SIGTERM") } catch { /* gone */ } } }
-  else if (proc) { try { proc.kill("SIGTERM") } catch { /* gone */ } }
-  try { proc?.terminal?.close() } catch { /* gone */ }
+  if (proc?.pid) {
+    const tree = snapshotProcessTree(proc.pid)
+    signalTree(tree, "SIGTERM")
+    try { proc.terminal?.close() } catch { /* gone */ }
+    // Give jobs a brief moment to exit cleanly, then make sure anything that
+    // ignored SIGTERM/SIGHUP is gone before the sidecar itself stops.
+    const deadline = Date.now() + 160
+    while (Date.now() < deadline && tree.pids.some(processAlive)) sleepSync(10)
+    const survivors = tree.pids.filter(processAlive)
+    for (const pid of survivors) { try { process.kill(pid, "SIGKILL") } catch { /* gone */ } }
+    for (const pgid of tree.pgids) { try { process.kill(-pgid, "SIGKILL") } catch { /* gone */ } }
+  } else if (proc) { try { proc.kill("SIGTERM") } catch { /* gone */ } }
   stopPulse()
   runningSince = 0
   render()
@@ -624,7 +537,6 @@ function resize(columnsValue: number, rowsValue: number) {
   rows = Math.max(1, Math.floor(rowsValue) || 24)
   term?.resize(columns, rows)
   shellProc?.terminal?.resize(columns, rows)
-  confirmApp?.resize(panelSize().width, panelSize().height)
   forceFull = true
   rowSignatures = []
   render()
@@ -698,14 +610,22 @@ process.stdin.on("data", (chunk: string) => {
         case "input": shellWrite(String(message.data || "")); break
         case "type": shellWrite(String(message.text || message.data || "")); break
         case "paste": shellPaste(String(message.text || "")); break
-        case "click": click(Number(message.x), Number(message.y)); break
-        case "wheel": wheel(Number(message.x), Number(message.y), message.direction === "up" ? "up" : "down"); break
+        case "menu-select": selectConfirmation(String(message.value || "")); break
+        case "menu-choose": chooseConfirmationValue(String(message.value || "")); break
         case "cancel": shellWrite("\x03"); break
         case "clear": clearTerminal(); break
         case "copy": copyOutput(); break
         case "kill": killShell(); break
         case "quit": killShell(); process.exit(0); break
-        case "hide": renderHidden = true; renderPending = false; if (renderTimer) { clearTimeout(renderTimer); renderTimer = null }; startPulse(); break
+        case "hide": {
+          renderHidden = true; renderPending = false
+          if (renderTimer) { clearTimeout(renderTimer); renderTimer = null }
+          // Hiding the pill dismisses the Escape menu. Otherwise reopening a
+          // background session would land back in the old confirmation.
+          if (confirmMode) { confirmMode = false; confirmChoice = "stay"; forceFull = true; rowSignatures = [] }
+          startPulse()
+          break
+        }
         case "show": showTerminal(); break
         default: emitError(`unknown message type: ${String(message.type || "")}`)
       }
