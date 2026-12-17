@@ -45,7 +45,10 @@ a fresh screenshot, media and a hovering cursor.
 - Plugging in the charger plays a green arrival: the battery fills, a bolt pops
   in and a light sweeps across it, with the current percentage and time to full.
   Unplugging gets a quieter "On battery" flash.
-- Live lyrics: a fourth card synced to the track and on by default, looked up on LRCLIB.
+- Live lyrics: a fourth card synced to the track and on by default, looked up on
+  LRCLIB. The line being sung lights up word by word, and the card keeps time
+  with players that do not expose a position (or update it only every few
+  seconds).
 - System tray apps get a row of icons on the controls card: left-click for the
   app's primary action, middle-click for its secondary action, and right-click
   for the app's own menu inside the Island.
@@ -68,6 +71,122 @@ a fresh screenshot, media and a hovering cursor.
   it before the cursor could follow). While the card is open it also checks
   the real pointer position, so a layer-shell hover that goes stale after a
   click or a menu still folds on hover-out.
+
+## Quick terminal
+
+A keyboard-driven `terminal` IPC command morphs the pill into a persistent,
+black, pill-styled terminal. A Bun sidecar attaches a real **PTY** to your shell
+and uses `@xterm/headless` terminal emulation; ANSI / 256-color / true-color,
+bold, dim, italic, underline, inverse, strikethrough, Unicode widths, scrollback,
+alternate-screen/full-screen applications, and interactive input all work.
+
+Rendering is built for typing speed: the sidecar diffs the screen, sends only
+changed rows as compact rich-text runs plus background runs, and the pill draws
+one `Text.RichText` line per terminal row instead of a delegate per cell. A key's
+echo normally arrives in a single, sub-frame update. Output continues while
+hidden; hiding does not kill.
+
+### Your shell
+
+The session uses `$SHELL`, falling back to `/bin/bash`. It starts in
+`OMAISLAND_TERMINAL_CWD`, or your home directory. Your shell is started as an
+interactive login session where applicable, so aliases, history, completion,
+prompts, keybindings, shell startup files, environment and customizations are
+loaded. Nothing forces `bash`, `TERM=dumb`, `NO_COLOR`, or a sanitized alias
+environment. `TERM=xterm-256color`, `COLORTERM=truecolor`, `COLUMNS`, `LINES`,
+`SHELL`, and `PWD` are supplied without removing existing environment.
+
+Typical terminal commands and applications include `clear`, `echo`, `ls`,
+`git`, `npm`, `vim`, `nvim`, `less`, `htop`, `ssh`, `tmux`, `claude`, `btop`,
+`fzf`, and `python`. `clear` clears the terminal; `exit` ends the shell session
+and closes the terminal. `Ctrl+L`, `Ctrl+C`, `Ctrl+D`, `Ctrl+Z`, `Ctrl+A`,
+`Ctrl+E`, `Ctrl+U`, `Ctrl+K`, `Ctrl+W`, arrows, `Tab`, `Shift+Tab`, `Home`,
+`End`, `PageUp`, `PageDown`, `Delete`, `Insert`, `F1`–`F12`, `Alt`, `Ctrl`,
+and `Shift` chords are forwarded to the shell/application.
+
+### Shortcuts inside the pill
+
+- `Enter`: shell `Enter`
+- `Ctrl+C`: interrupt current work
+- `Ctrl+D`: EOF / shell exit, depending on shell state
+- `Ctrl+L`: clear screen
+- `Ctrl+Shift+C`: copy visible output
+- `Ctrl+V` or `Ctrl+Shift+V`: paste
+- `Shift+Insert`: paste
+- `Ctrl+Shift+Q`: hide instantly, leaving the shell and its work running
+- `Esc`: open the custom close menu
+- Shell `Up` / `Down`: shell history; inside the menu, choose
+- `Esc` inside the menu: stay
+
+The bottom bar lists one-word actions for `Esc`, `Ctrl+C`, `Ctrl+Shift+C`,
+`Ctrl+V`, and `Ctrl+Shift+Q`.
+
+### `Esc` close menu
+
+`Esc` does **not** silently kill work. A native QML card opens over the dimmed
+terminal, with the shell, working directory, running command and elapsed time,
+and a pill-themed list:
+
+1. **Stay** (`s` / `Enter`) — return to the terminal.
+2. **Keep running in background** (`b`) — hide the pill; shell and processes continue.
+3. **Fully close (kill)** (`k`) — kill the shell and its processes, then stop the renderer.
+
+`Up` / `Down` move, `Enter` chooses, `Esc` returns. Rows can also be clicked:
+the first click selects, the second click on the highlighted row chooses. The
+selected row is a flat, instant TUI-style block highlight, with no sliding
+animation.
+
+### Background sessions
+
+A hidden session keeps working and leaves a small terminal icon in the compact
+pill: dim while the shell sits at its prompt, bright and gently pulsing while a
+child process is running. While background work runs, the island stays in view
+instead of tucking away, so the icon is visible without hunting for it. Hover
+for the command name; the same chip is on the expanded status card, and both
+reopen the session on click. The sidecar polls the shell's process children only
+while hidden. `exit`, shell exit, kill and `terminalKill` clear the icon.
+
+### Hiding vs cancel vs kill
+
+- **`terminal`**: toggle open / hide. Hiding leaves session, output and processes.
+- **`terminalClose`**: hide only.
+- **`terminalCancel`**: send `Ctrl+C` to interrupt current foreground work.
+- **`terminalKill`**: hide, terminate the shell and every descendant process
+  (including jobs in their own process groups and children that ignore
+  `TERM`/`HUP`), then stop the renderer. Unrelated processes are untouched; a
+  job that was already reparented away from the shell (for example a
+  double-forked daemon) is no longer tracked and may survive. `exit`, shell
+  exit, `kill`, `Esc → Fully close (kill)`, and `terminalKill` are explicitly
+  distinct from `Esc → Keep running in background`.
+- **`terminalClear`**: clear rendered output.
+- `Esc` opens confirmation; `Esc` inside confirmation cancels.
+
+### Bun setup
+
+Bun is used for the sidecar; no Node.js is required.
+
+```sh
+cd quick-terminal
+bun install
+```
+
+Dependencies: `@xterm/headless` and Bun. `OMAISLAND_BUN` can point
+to a specific Bun executable; otherwise `bun`, `$HOME/.bun/bin/bun`, or `PATH`
+is used. `OMAISLAND_TERMINAL_CWD` chooses working directory; otherwise home.
+
+### Keyboard shortcut
+
+Add to `~/.config/hypr/bindings.lua` and reload Hyprland:
+
+```lua
+o.bind("SUPER + ALT + T", "Quick terminal", "omarchy-shell io.github.kushalmeghani1644.island terminal")
+o.bind("SUPER + ALT + SHIFT + T", "Kill quick terminal", "omarchy-shell io.github.kushalmeghani1644.island terminalKill")
+```
+
+`SUPER + ALT + T`, **not** `SUPER + CTRL + T`, which stock Omarchy reserves for
+the theme menu. Other IPC routes are `terminalOpen`, `terminalClose`,
+`terminalCancel`, `terminalClear`, `terminalState`. Check your existing bindings
+before choosing another chord.
 
 ## Hidden menus
 
@@ -182,6 +301,30 @@ pressing its shortcut again toggles it closed.
 field, and pressing it again (or Escape) closes it. The IPC commands are
 `launcher` to toggle and `search <query>` to open with text already filled in.
 
+## Live lyrics
+
+The fourth card follows the track from any MPRIS player. It is on by default;
+set `"lyrics": false` in the plugin settings to keep lookups off.
+
+- Lookup is more forgiving than a single exact query. The card cleans the
+  player's title and artist, tries the exact LRCLIB record with the album and
+  duration, tries the two halves of an `Artist - Title` title either way round,
+  then falls back to LRCLIB's search and scores every result by title, artist,
+  length and whether it has timestamps. Non-Latin titles are matched too.
+- The clock does not wait for MPRIS. The playhead is advanced locally between
+  samples, and players that never implement a `Position` property (or publish
+  it only occasionally) get a local clock instead of frozen lyrics. Pausing,
+  seeking and changing tracks re-anchor it.
+- The line being sung lights up word by word. Enhanced LRC word tags are used
+  when the upload has them; ordinary LRC is spread across each line so it still
+  lights at a natural pace. `[offset:]` tags and repeated timestamps are
+  respected.
+- Click a lyric line to seek to it. Scroll over the card to nudge the whole
+  file ±0.25s (scroll up for earlier, down for later); the header shows the
+  current nudge and it resets for the next track.
+- Lyrics are cached in memory for the session, so returning to a track is
+  instant, and a miss is retried once the player publishes the track length.
+
 ## Launcher
 
 Super+Space turns the Island into a launcher. It searches these sources
@@ -292,7 +435,7 @@ The plugin reads its own entry in `~/.config/omarchy/shell.json` and follows edi
 |-----|---------|---------|
 | `opacity` | `0.7` | Pill background opacity, 0.3 to 1. Also adjustable with the Opacity slider on the pill's second card (hover the pill and swipe or click the page dots); the slider saves here. |
 | `autoHide` | `true` | Tuck the pill up into the top edge when idle, leaving a 3px sliver, so it does not cover app content. It comes back on its own for a hover on the sliver, any takeover, an empty desktop (the home page has no windows to cover), a new screenshot in `~/Pictures/Screenshots` (or `OMARCHY_SCREENSHOT_DIR`), media starting and track changes. It stays down while you are using it: a panel opened from the controls card holds it open, and a lost hover gets a 700ms grace before the tuck. Set to `false` to keep the pill always visible. |
-| `lyrics` | `true` | Live lyrics on a fourth card, highlighted in time with the track; tap a line to seek. On unless set to `false`. Looks each track up on `https://lrclib.net` once while it plays, using the player's track metadata. |
+| `lyrics` | `true` | Live lyrics on a fourth card, highlighted word by word in time with the track; tap a line to seek, scroll to nudge sync. On unless set to `false`. Looks each track up on `https://lrclib.net` while it plays, using the player's track metadata, and caches the result for the session. |
 | `weather` | `false` | Show the current temperature in the pill. The Weather menu is always available and fetches `https://wttr.in/<place>?format=j1` on open; `<place>` is empty for IP lookup. With this on it also refreshes every 30 minutes. Your IP is visible to that service. |
 | `clocks` | `[]` | Up to 3 world clocks. `tz` is an IANA timezone name. With none configured, the World clock menu follows the Elsewhen widget on the bar. |
 

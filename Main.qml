@@ -197,7 +197,7 @@ Item {
   readonly property color bodyColor: Qt.rgba(0, 0, 0, bodyOpacity)
   // The launcher is a working surface, so it keeps a readable backdrop even
   // when the pill itself is set fairly transparent.
-  readonly property color surfaceColor: launcherOpen ? Qt.rgba(0, 0, 0, Math.max(0.93, bodyOpacity)) : bodyColor
+  readonly property color surfaceColor: (launcherOpen || terminalOpen) ? Qt.rgba(0, 0, 0, Math.max(0.93, bodyOpacity)) : bodyColor
   readonly property color chip: Qt.rgba(fg.r, fg.g, fg.b, 0.12)
 
   // ---- Media
@@ -214,86 +214,349 @@ Item {
     return fallback
   }
 
-  // Seek bar: MPRIS only reports position when asked.
+  // Seek bar and lyric clock. MPRIS only reports a position when asked, and
+  // several third-party clients never implement it at all. `pos` is therefore
+  // advanced locally between samples (and entirely locally when the player
+  // has no Position property) so lines change on time instead of once a
+  // second. The lyric card samples faster than the seek bar because a whole
+  // second of lag is visible there.
   property real pos: 0
   property real len: 0
+  property bool posFallback: false
+  property double fallbackBase: 0
+  property double fallbackAnchor: 0
+  property string clockTrack: ""
+  // Players can briefly report a position that includes the just-ended pause
+  // while their Position request is in flight. Hold the clock for a beat on a
+  // play/pause edge, then re-anchor instead of letting the card jump.
+  property bool clockHold: false
+  Timer {
+    id: clockHoldTimer
+    interval: 400
+    onTriggered: { root.clockHold = false; root.syncPosition() }
+  }
   function fmt(sec) {
     sec = Math.max(0, Math.floor(sec))
     var m = Math.floor(sec / 60), s = sec % 60
     return m + ":" + (s < 10 ? "0" : "") + s
   }
+  function anchorPosition(seconds) {
+    var at = Math.max(0, Number(seconds) || 0)
+    root.pos = at
+    root.fallbackBase = at
+    root.fallbackAnchor = Date.now()
+    root.clockTrack = root.trackKey
+  }
+  // One tick is enough to anchor a seek or a track change without waiting for
+  // the next clock interval.
   function syncPosition() {
-    if (!player) { pos = 0; len = 0; return }
-    if (player.positionSupported) player.positionChanged()
-    pos = player.position || 0
-    len = player.lengthSupported ? (player.length || 0) : 0
+    var p = root.player
+    if (!p) { root.pos = 0; root.len = 0; root.posFallback = false; return }
+    if (p.positionSupported) {
+      p.positionChanged()
+      var at = Number(p.position)
+      if (isFinite(at) && at >= 0) root.pos = at
+      root.posFallback = false
+    } else if (!root.posFallback) {
+      root.posFallback = true
+      root.fallbackBase = Math.max(0, root.pos)
+      root.fallbackAnchor = Date.now()
+    }
+    root.len = p.lengthSupported ? Math.max(0, Number(p.length) || 0) : 0
+  }
+  function tickPosition() {
+    var p = root.player
+    if (!p) { root.pos = 0; root.len = 0; root.posFallback = false; return }
+    if (root.trackKey !== root.clockTrack) {
+      root.clockTrack = root.trackKey
+      root.posFallback = false
+      root.fallbackBase = 0
+      root.fallbackAnchor = Date.now()
+    }
+    var duration = p.lengthSupported ? Number(p.length) : 0
+    if (!isFinite(duration) || duration < 0) duration = 0
+    root.len = duration
+    if (root.clockHold) return
+    if (p.positionSupported) {
+      root.posFallback = false
+      var at = Number(p.position)
+      if (isFinite(at) && at >= 0) root.pos = duration > 0 ? Math.min(at, duration) : at
+    } else {
+      // No Position property: run a local clock. Seek support (often present
+      // even when Position is not) still moves the base through seekTo().
+      var now = Date.now()
+      if (!root.posFallback) {
+        root.posFallback = true
+        root.fallbackBase = Math.max(0, root.pos)
+        root.fallbackAnchor = now
+      } else if (!p.isPlaying) {
+        root.fallbackBase = root.pos
+        root.fallbackAnchor = now
+      }
+      if (p.isPlaying) root.pos = root.fallbackBase + (now - root.fallbackAnchor) / 1000
+      if (duration > 0) root.pos = Math.min(root.pos, duration)
+    }
   }
   Timer {
-    interval: 1000
+    interval: 250
     repeat: true
-    running: root.expanded && root.hasMedia && (root.page === 0 || root.page === root.lyricsPage)
+    running: root.expanded && root.hasMedia && root.page === 0
     triggeredOnStart: true
-    onTriggered: root.syncPosition()
+    onTriggered: root.tickPosition()
+  }
+  Timer {
+    interval: 50
+    repeat: true
+    running: root.expanded && root.hasMedia && root.page === root.lyricsPage
+    triggeredOnStart: true
+    onTriggered: root.tickPosition()
   }
 
-  // ---- Lyrics: on unless "lyrics": false. Each track is looked up once.
+  // ---- Lyrics: on unless "lyrics": false. Each track is looked up once, then
+  //      kept in a small in-memory cache so returning to it is instant.
   readonly property bool lyricsEnabled: Settings.lyricsEnabled(settings)
   readonly property string lyricsUA: "OmaIsland/1.17.2 (+https://github.com/KushalMeghani1644/OmaIsland)"
   property var lyrics: null
+  property var lyricsCache: ({})
+  property var lyricsCacheOrder: []
   property int lyricsSerial: 0
+  property int lyricsStep: 0
+  property var lyricsQueue: []
+  property var lyricsWanted: null
+  property string lyricsQueryKey: ""
+  // A small manual nudge for uploads whose timestamps are consistently off.
+  // A positive offset makes the words appear earlier (the usual LRC meaning):
+  // scroll up over the lyric card for earlier, down for later.
+  property real lyricOffset: 0
+  property string lyricNudge: ""
   readonly property int lyricsPage: 3
   readonly property int pageCount: lyricsEnabled ? 4 : 3
   readonly property bool hasSyncedLines: !!lyrics && lyrics.lines.length > 0
   readonly property bool hasPlainLines: !!lyrics && lyrics.plain !== ""
-  readonly property int lyricIndex: hasSyncedLines ? Lyrics.activeLine(lyrics.lines, pos + 0.25) : -1
+  readonly property real lyricPosition: pos + lyricOffset + 0.12
+  readonly property int lyricIndex: hasSyncedLines ? Lyrics.activeLine(lyrics.lines, lyricPosition) : -1
   onLyricsEnabledChanged: {
     if (page > pageCount - 1) page = 0
     if (lyricsEnabled) lyricsDebounce.restart()
+    else { lyrics = null; lyricsSerial++ }
+  }
+  // Some players publish the length a moment after the title. A miss looked
+  // up without it is worth one more try once the duration is known.
+  onLenChanged: {
+    if (lyricsEnabled && lyrics && lyrics.empty && len > 0 && hasMedia) lyricsDebounce.restart()
+  }
+  function lyricsInfo() {
+    var p = root.player
+    var rawTitle = p ? String(p.trackTitle || "") : ""
+    var rawArtist = p ? String(p.trackArtist || "") : ""
+    var rawAlbum = p ? String(p.trackAlbum || "") : ""
+    var albumArtist = p ? String(p.trackAlbumArtist || "") : ""
+    var artist = Lyrics.cleanArtist(rawArtist)
+    if (artist === "" || /^unknown artist$/i.test(artist)) artist = Lyrics.cleanArtist(albumArtist)
+    var title = Lyrics.cleanTitle(rawTitle, artist)
+    // Placeholder album names poison an exact lookup instead of helping it.
+    var album = rawAlbum.trim()
+    if (/^(unknown|untitled|various)( album)?$/i.test(album)) album = ""
+    var duration = p && p.lengthSupported ? Math.round(Number(p.length) || 0) : 0
+    return {
+      title: title, artist: artist, album: album, albumArtist: albumArtist,
+      duration: duration, rawTitle: rawTitle, rawArtist: rawArtist
+    }
+  }
+  function lyricsQueries(info) {
+    var list = []
+    var seen = ({})
+    function add(mode, path) {
+      var url = "https://lrclib.net/api/" + path
+      if (seen[url]) return
+      seen[url] = true
+      list.push({ mode: mode, url: url })
+    }
+    var album = info.album !== "" ? "&album_name=" + encodeURIComponent(info.album) : ""
+    var duration = info.duration > 0 ? "&duration=" + info.duration : ""
+    // Exact lookups first: they are the most precise when the metadata agrees.
+    var pairs = Lyrics.queryPairs(info.rawTitle, info.rawArtist, info.albumArtist)
+    for (var i = 0; i < pairs.length; i++) {
+      add("get", "get?artist_name=" + encodeURIComponent(pairs[i].artist) + "&track_name="
+        + encodeURIComponent(pairs[i].title) + album + duration)
+    }
+    // Then a broad search for the metadata the exact endpoint rejected. The
+    // artist-free query rescues players that publish no artist at all.
+    var query = (info.artist !== "" ? info.artist + " " : "") + info.title
+    if (query.trim() !== "") add("search", "search?q=" + encodeURIComponent(query.trim()))
+    if (info.title !== "" && info.title !== query.trim())
+      add("search", "search?q=" + encodeURIComponent(info.title))
+    var parsed = Lyrics.splitTitleArtist(info.rawTitle)
+    if (parsed && !Lyrics.looseMatch(parsed.right, info.title))
+      add("search", "search?q=" + encodeURIComponent(parsed.right))
+    return list
+  }
+  function cachedLyrics(info) {
+    var key = Lyrics.cacheKey(info.title, info.artist, info.album, info.duration)
+    return root.lyricsCache[key] || null
   }
   function fetchLyrics() {
     if (!lyricsEnabled || !hasMedia || !player) return
-    var title = Lyrics.cleanTitle(player.trackTitle || "")
-    var artist = Lyrics.cleanArtist(player.trackArtist || "")
-    if (title === "" || artist === "") { lyrics = Lyrics.build(null, trackKey); return }
-    lyricsSerial++
-    lyricsGetProc.mySerial = lyricsSerial
+    var info = root.lyricsInfo()
+    if (info.title === "" && info.artist === "") { lyrics = Lyrics.build(null, trackKey); return }
+    var cached = root.cachedLyrics(info)
+    if (cached) { root.lyrics = cached; return }
+    root.lyricsSerial++
+    root.lyricsWanted = info
+    root.lyricsQueryKey = Lyrics.cacheKey(info.title, info.artist, info.album, info.duration)
+    root.lyricsQueue = root.lyricsQueries(info)
+    root.lyricsStep = 0
     lyricsGetProc.running = false
-    lyricsGetProc.command = [root.fetchScript, String(root.lyricsMaxBytes),
-      "https://lrclib.net/api/get?artist_name=" + encodeURIComponent(artist)
-        + "&track_name=" + encodeURIComponent(title)
-        + (player.trackAlbum ? "&album_name=" + encodeURIComponent(String(player.trackAlbum)) : "")
-        + (player.length ? "&duration=" + Math.round(player.length) : ""),
+    lyricsSearchProc.running = false
+    root.nextLyricsQuery(root.lyricsSerial)
+  }
+  function nextLyricsQuery(serial) {
+    if (serial !== root.lyricsSerial) return
+    if (root.lyricsStep >= root.lyricsQueue.length) { root.adoptLyrics(null); return }
+    var query = root.lyricsQueue[root.lyricsStep++]
+    var proc = query.mode === "get" ? lyricsGetProc : lyricsSearchProc
+    proc.mySerial = serial
+    proc.running = false
+    proc.command = [root.fetchScript, String(root.lyricsMaxBytes), query.url,
       "-A", root.lyricsUA, "-H", "Accept: application/json"]
-    lyricsGetProc.running = true
+    proc.running = true
   }
   Timer { id: lyricsDebounce; interval: 800; onTriggered: root.fetchLyrics() }
   function adoptLyrics(raw) {
-    lyrics = Lyrics.build(Lyrics.isRecord(raw) ? raw : null, trackKey)
+    var built = Lyrics.build(Lyrics.isRecord(raw) ? raw : null, root.lyricsQueryKey)
+    root.lyrics = built
+    if (!built.empty && built.for) root.cacheLyrics(built)
+  }
+  function cacheLyrics(built) {
+    var cache = root.lyricsCache
+    cache[built.for] = built
+    if (root.lyricsCacheOrder.indexOf(built.for) < 0) root.lyricsCacheOrder.push(built.for)
+    while (root.lyricsCacheOrder.length > 40) {
+      var old = root.lyricsCacheOrder.shift()
+      delete cache[old]
+    }
+    root.lyricsCache = cache
   }
   function handleGetLyrics(text) {
     if (lyricsGetProc.mySerial !== lyricsSerial) return
     var rec = null
     try { rec = JSON.parse(text) } catch (e) { rec = null }
     if (Lyrics.isRecord(rec)) { adoptLyrics(rec); return }
-    if (!hasMedia || !player) { lyrics = Lyrics.build(null, trackKey); return }
-    var title = Lyrics.cleanTitle(player.trackTitle || "")
-    var artist = Lyrics.cleanArtist(player.trackArtist || "")
-    lyricsSerial++
-    lyricsSearchProc.mySerial = lyricsSerial
-    lyricsSearchProc.running = false
-    lyricsSearchProc.command = [root.fetchScript, String(root.lyricsMaxBytes),
-      "https://lrclib.net/api/search?artist_name=" + encodeURIComponent(artist)
-        + "&track_name=" + encodeURIComponent(title),
-      "-A", root.lyricsUA, "-H", "Accept: application/json"]
-    lyricsSearchProc.running = true
+    nextLyricsQuery(lyricsSerial)
   }
   function handleSearchLyrics(text) {
     if (lyricsSearchProc.mySerial !== lyricsSerial) return
     var list = null
     try { list = JSON.parse(text) } catch (e) { list = null }
-    adoptLyrics(Array.isArray(list) ? Lyrics.pickCandidate(list,
-      player ? player.trackArtist || "" : "", player ? player.trackTitle || "" : "",
-      player ? player.length || 0 : 0) : null)
+    var info = root.lyricsWanted || ({})
+    var candidate = Array.isArray(list) ? Lyrics.pickCandidate(list,
+      info.artist || "", info.title || "", info.duration || 0, info.album || "") : null
+    if (candidate) { adoptLyrics(candidate); return }
+    nextLyricsQuery(lyricsSerial)
+  }
+  function seekTo(seconds) {
+    var p = root.player
+    if (!p || !p.canSeek) return
+    var at = Math.max(0, Number(seconds) || 0)
+    if (p.positionSupported) p.position = at
+    else if (typeof p.seek === "function") p.seek(at - root.pos)
+    root.anchorPosition(at)
+    root.clockHold = false
+    clockHoldTimer.stop()
+    root.syncPosition()
+  }
+  function nudgeLyrics(delta) {
+    root.lyricOffset = Math.max(-10, Math.min(10, Math.round((root.lyricOffset + delta) * 100) / 100))
+    if (root.lyricOffset === 0) root.lyricNudge = ""
+    else root.lyricNudge = (root.lyricOffset > 0 ? "Earlier " : "Later ")
+      + Math.abs(root.lyricOffset).toFixed(2) + "s"
+    lyricNudgeTimer.restart()
+  }
+  Timer { id: lyricNudgeTimer; interval: 1800; onTriggered: root.lyricNudge = "" }
+  function hexColor(c) {
+    function part(v) {
+      var n = Math.round(Math.max(0, Math.min(1, Number(v) || 0)) * 255)
+      var s = n.toString(16)
+      return s.length < 2 ? "0" + s : s
+    }
+    return "#" + part(c.r) + part(c.g) + part(c.b)
+  }
+  function mixColor(from, to, amount) {
+    var t = Math.max(0, Math.min(1, Number(amount) || 0))
+    function parts(c) {
+      if (typeof c === "string") {
+        var h = c.charAt(0) === "#" ? c.slice(1) : c
+        return {
+          r: parseInt(h.slice(0, 2), 16) / 255,
+          g: parseInt(h.slice(2, 4), 16) / 255,
+          b: parseInt(h.slice(4, 6), 16) / 255
+        }
+      }
+      return { r: Number(c.r) || 0, g: Number(c.g) || 0, b: Number(c.b) || 0 }
+    }
+    var a = parts(from)
+    var b = parts(to)
+    function part(x, y) {
+      var n = Math.round(Math.max(0, Math.min(1, x + (y - x) * t)) * 255)
+      var s = n.toString(16)
+      return s.length < 2 ? "0" + s : s
+    }
+    return "#" + part(a.r, b.r) + part(a.g, b.g) + part(a.b, b.b)
+  }
+  function smoothstep(edge0, edge1, x) {
+    var t = Math.max(0, Math.min(1, (x - edge0) / Math.max(0.0001, edge1 - edge0)))
+    return t * t * (3 - 2 * t)
+  }
+  function escapeHtml(text) {
+    return String(text || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+  }
+  // How lit a word is at the playhead. It rises just before the word starts,
+  // flares while the word is being sung, then settles into the accent trail.
+  // Driving this from absolute word times (instead of an integer index) keeps
+  // the head gliding across word boundaries instead of snapping colour.
+  function lyricHeat(word) {
+    var t = root.lyricPosition
+    var start = Number(word.time) || 0
+    var arrival = root.smoothstep(start - 0.22, start + 0.05, t)
+    var flare = root.smoothstep(start - 0.03, start + 0.09, t)
+      * (1 - root.smoothstep(start + 0.18, start + 0.62, t))
+    return { arrival: arrival, flare: flare }
+  }
+  // The active line is rebuilt as one coloured span per word: the trail takes
+  // the accent and the word under the singer flares up to full foreground.
+  function lyricHtml(line) {
+    if (!line) return ""
+    if (!line.words || line.words.length === 0) return line.text
+    var dim = root.hexColor(root.dim)
+    var accent = root.hexColor(root.accent)
+    var out = ""
+    for (var i = 0; i < line.words.length; i++) {
+      var word = line.words[i]
+      var heat = root.lyricHeat(word)
+      var color = root.mixColor(dim, accent, heat.arrival)
+      color = root.mixColor(color, root.fg, heat.flare * 0.9)
+      out += "<font color=\"" + color + "\">" + root.escapeHtml(word.text) + "</font>"
+    }
+    return out
+  }
+  // Only the lit part of the line is drawn into the glow layer; the rest is
+  // transparent, so the blur reads as a halo around the trail and the word
+  // being sung rather than around the whole line.
+  function lyricGlowHtml(line) {
+    if (!line) return ""
+    if (!line.words || line.words.length === 0) return ""
+    var accent = root.hexColor(root.accent)
+    var out = ""
+    for (var i = 0; i < line.words.length; i++) {
+      var word = line.words[i]
+      var heat = root.lyricHeat(word)
+      var strength = heat.arrival * (0.38 + 0.62 * heat.flare)
+      var alpha = Math.round(255 * Math.max(0, Math.min(1, strength)))
+      var alphaHex = alpha.toString(16)
+      if (alphaHex.length < 2) alphaHex = "0" + alphaHex
+      out += "<font color=\"#" + alphaHex + accent.slice(1) + "\">" + root.escapeHtml(word.text) + "</font>"
+    }
+    return out
   }
   Process {
     id: lyricsGetProc
@@ -304,6 +567,44 @@ Item {
     id: lyricsSearchProc
     property int mySerial: -1
     stdout: StdioCollector { waitForEnd: true; onStreamFinished: root.handleSearchLyrics(text) }
+  }
+
+  Process {
+    id: terminalProc
+    command: [root.terminalRunner]
+    workingDirectory: root.homeDir
+    stdinEnabled: true
+    stdout: SplitParser { onRead: function(line) { root.handleTerminalMessage(line) } }
+    stderr: SplitParser { onRead: function(line) {
+      var message = String(line || "")
+      if (message === "") return
+      root.terminalError = message.slice(0, 500)
+      console.warn("OmaIsland terminal renderer:", message)
+    } }
+    onStarted: {
+      root.terminalProcReady = true
+      root.terminalError = ""
+      root.terminalSend({ type: "init", columns: root.terminalColumns, rows: root.terminalRows, palette: root.terminalPalette() })
+      Qt.callLater(function() { root.terminalResize() })
+      Qt.callLater(function() { root.terminalFlush() })
+    }
+    onExited: function(code, status) {
+      root.terminalProcReady = false; root.terminalRunning = false; root.terminalBackgroundCount = 0
+      root.terminalBackgroundAlive = false; root.terminalBackgroundRunning = false; root.terminalBackgroundCommands = []
+      root.terminalCursor = null; root.terminalStatus = root.terminalOpen ? "renderer stopped" : "hidden"
+      if (root.terminalOpen && code !== 0) root.terminalError = "Terminal renderer exited; reopen to retry."
+    }
+  }
+
+  Process {
+    id: clipboardProc
+    command: ["wl-paste", "-n"]
+    stdout: StdioCollector { waitForEnd: true; onStreamFinished: root.terminalSend({ type: "paste", text: text }) }
+  }
+
+  Component.onDestruction: {
+    if (terminalProc.running) terminalProc.running = false
+    if (clipboardProc.running) clipboardProc.running = false
   }
 
   // ---- Takeover state. "" is idle; otherwise notif | volume | brightness |
@@ -339,6 +640,41 @@ Item {
   property bool wifiPromptBusy: false
   property string wifiPromptError: ""
   property int page: 0
+  // Quick terminal: a pill-sized terminal surface rendered from compact,
+  // dirty rich-text rows. A hidden session keeps running and reports itself.
+  property bool terminalOpen: false
+  property var terminalRowsHtml: []
+  property var terminalRowsBackground: []
+  // Escape menu content comes from the sidecar as plain data; the pill renders
+  // it natively so the menu shares the island's type, color and motion.
+  property var terminalMenu: null
+  // Kept one beat longer than `terminalMenu` so the menu can fade out instead
+  // of vanishing between frames.
+  property var terminalMenuLast: null
+  property bool terminalDimmed: false
+  property int terminalColumns: 80
+  property int terminalRows: 24
+  property var terminalCursor: null
+  property string terminalStatus: "ready"
+  property bool terminalRunning: false
+  property int terminalBackgroundCount: 0
+  property bool terminalConfirm: false
+  property bool terminalApplicationCursor: false
+  property bool terminalBackgroundAlive: false
+  property bool terminalBackgroundRunning: false
+  property var terminalBackgroundCommands: []
+  Timer {
+    id: terminalFocusPrimeTimer
+    interval: 75
+    onTriggered: if (root.terminalOpen) terminalFocus.forceActiveFocus()
+  }
+  onTerminalConfirmChanged: {
+    if (terminalConfirm) { terminalFocus.scale = 0.97; terminalConfirmSpring.restart() }
+    else terminalFocus.scale = 1.0
+  }
+  property bool terminalProcReady: false
+  property var terminalPendingMessages: []
+  property string terminalError: ""
   // Launcher: the pill becomes a search field for apps, files, folders and
   // the web. Opened by Super+Space through the `launcher` IPC command.
   property bool launcherOpen: false
@@ -377,7 +713,23 @@ Item {
   property int launcherSearchSerial: 0
   readonly property real launcherWidth: root.launcherMenuView ? 520 : 640
   readonly property real launcherHeight: root.launcherMenuView ? 500 : 420
-  readonly property bool expanded: !menuSwitching && (hovered || peek || forcedOpen || settingsMenuOpen || trayMenuOpen || wifiPromptOpen || launcherOpen)
+  readonly property real terminalWidth: 680
+  readonly property real terminalHeight: 430
+  readonly property real terminalHeaderHeight: 58
+  readonly property real terminalFooterHeight: 24
+  readonly property real terminalMargin: 12
+  readonly property real terminalBodyWidth: terminalWidth - 2 * terminalMargin
+  readonly property real terminalBodyHeight: terminalHeight - terminalHeaderHeight - terminalFooterHeight - terminalMargin
+  readonly property int terminalFontSize: Style.font.body
+  FontMetrics {
+    id: terminalFontMetrics
+    font.family: Style.font.family
+    font.pixelSize: root.terminalFontSize
+  }
+  readonly property real terminalCellW: terminalFontMetrics.averageCharacterWidth > 0 ? terminalFontMetrics.averageCharacterWidth : 7.2
+  readonly property real terminalCellH: terminalFontMetrics.height > 0 ? terminalFontMetrics.height : 15
+  readonly property string terminalRunner: decodeURIComponent(Qt.resolvedUrl("quick-terminal/run.sh").toString().replace("file://", ""))
+  readonly property bool expanded: !menuSwitching && (hovered || peek || forcedOpen || settingsMenuOpen || trayMenuOpen || wifiPromptOpen || launcherOpen || terminalOpen)
   Timer { id: forcedTimer; interval: 30000; onTriggered: root.forcedOpen = false }
   Timer {
     id: settingsMenuSwitchTimer
@@ -398,7 +750,7 @@ Item {
 
   function showTakeover(kind, icon, title, body, value, ms) {
     // Nothing takes the pill from under the cursor; the card already shows it.
-    if (hovered || forcedOpen || settingsMenuOpen || trayMenuOpen || launcherOpen) return
+    if (hovered || forcedOpen || settingsMenuOpen || trayMenuOpen || launcherOpen || terminalOpen) return
     takeover = kind; tIcon = icon; tTitle = title; tBody = body; tValue = value
     if (kind !== "notif") { tHasAction = false; keepToast = false }
     takeTimer.interval = ms
@@ -456,8 +808,18 @@ Item {
   onTrackKeyChanged: {
     if (trackKey !== "" && trackKey !== lastTrack && playing) peekPop(3000)
     lastTrack = trackKey
+    lyricOffset = 0
+    lyricNudge = ""
+    anchorPosition(0)
     syncPosition()
-    if (lyricsEnabled && trackKey !== "") { lyrics = null; lyricsDebounce.restart() }
+    if (!lyricsEnabled) return
+    if (trackKey === "") { lyrics = null; return }
+    // A cached track comes back without the network round trip (and without
+    // showing the previous song's words while it waits).
+    var info = root.lyricsInfo()
+    var cached = root.cachedLyrics(info)
+    if (cached) { lyricsDebounce.stop(); lyrics = cached }
+    else { lyrics = null; lyricsDebounce.restart() }
   }
   // ---- Notifications: eavesdrop on the session bus. A notification with
   //      actions keeps the shell's toast alive until the card closes.
@@ -491,7 +853,7 @@ Item {
     var s = nStrings
     if (s[0] === "omarchy-action" || (s[2] === "" && s[3] === "")) return
     if (stDnd) return
-    if (hovered || forcedOpen || settingsMenuOpen || trayMenuOpen || launcherOpen) return
+    if (hovered || forcedOpen || settingsMenuOpen || trayMenuOpen || launcherOpen || terminalOpen) return
     tAppName = BatteryModel.notificationText(s[0], 128)
     tIcon = BatteryModel.safeIconName(s[1])
     notificationActions = BatteryModel.notificationActions(nActions)
@@ -1058,6 +1420,18 @@ Item {
     function launcher(): string {
       root.toggleLauncher()
       return root.launcherOpen ? "open" : "closed"
+    }
+    function terminal(): string { root.toggleTerminal(); return root.terminalOpen ? "open" : "closed" }
+    function terminalOpen(): string { root.openTerminal(); return "ok" }
+    function terminalClose(): string { root.closeTerminal(); return "ok" }
+    function terminalKill(): string { root.killTerminal(); return "ok" }
+    function terminalCancel(): string { root.cancelTerminal(); return "ok" }
+    function terminalClear(): string { root.clearTerminal(); return "ok" }
+    function terminalState(): string {
+      return JSON.stringify({ open: root.terminalOpen, running: root.terminalRunning, status: root.terminalStatus,
+        background: root.terminalBackgroundCount, backgroundAlive: root.terminalBackgroundAlive,
+        backgroundRunning: root.terminalBackgroundRunning, commands: root.terminalBackgroundCommands,
+        confirm: root.terminalConfirm, error: root.terminalError, columns: root.terminalColumns, rows: root.terminalRows })
     }
     function search(query: string): string {
       root.openLauncher(String(query || ""))
@@ -1666,8 +2040,228 @@ Item {
     launcherMenuGuardProc.running = true
   }
 
+  // ---- Quick terminal -----------------------------------------------------
+  function terminalColorToHex(value) {
+    var raw = value && value.toString ? value.toString() : String(value || "")
+    if (!raw || raw.charAt(0) !== "#") return raw || "#ffffff"
+    // QColor prints as #AARRGGBB; the sidecar wants #RRGGBB.
+    return raw.length === 9 ? "#" + raw.slice(3) : raw
+  }
+  function terminalPalette() {
+    var blendedChip = Qt.rgba(root.fg.r * 0.12, root.fg.g * 0.12, root.fg.b * 0.12, 1)
+    return {
+      fg: terminalColorToHex(root.fg), dim: terminalColorToHex(root.dim), accent: terminalColorToHex(root.accent),
+      chip: terminalColorToHex(blendedChip), bg: "#000000", success: terminalColorToHex(root.green),
+      urgent: terminalColorToHex(root.urgent), orange: terminalColorToHex(root.orange)
+    }
+  }
+  function terminalSend(message) {
+    var line = JSON.stringify(message)
+    if (!terminalProcReady || !terminalProc.running) {
+      var pending = terminalPendingMessages.slice(); pending.push(line); terminalPendingMessages = pending.slice(-100); return
+    }
+    terminalProc.write(line + "\n")
+  }
+  function terminalFlush() {
+    if (!terminalProcReady || !terminalProc.running || terminalPendingMessages.length === 0) return
+    var pending = terminalPendingMessages.slice(); terminalPendingMessages = []
+    for (var i = 0; i < pending.length; i++) terminalProc.write(pending[i] + "\n")
+  }
+  function terminalResize() {
+    var nextColumns = Math.max(20, Math.floor(terminalBodyWidth / terminalCellW))
+    var nextRows = Math.max(8, Math.floor(terminalBodyHeight / terminalCellH))
+    terminalColumns = nextColumns; terminalRows = nextRows
+    terminalSend({ type: "resize", columns: nextColumns, rows: nextRows })
+  }
+  function handleTerminalMessage(line) {
+    var message = null
+    try { message = JSON.parse(String(line || "")) } catch (e) { return }
+    if (!message || typeof message !== "object") return
+    if (message.type === "frame") {
+      var nextColumns = Math.max(1, Number(message.columns) || 1)
+      var nextRows = Math.max(1, Number(message.rows) || 1)
+      var reset = message.full === true || nextRows !== terminalRows || nextColumns !== terminalColumns
+        || terminalRowsHtml.length !== nextRows
+      terminalColumns = nextColumns; terminalRows = nextRows
+      if (reset) {
+        var html = []; var backgrounds = []
+        for (var i = 0; i < nextRows; i++) { html.push(""); backgrounds.push([]) }
+        terminalRowsHtml = html; terminalRowsBackground = backgrounds
+      }
+      if (Array.isArray(message.lines) && message.lines.length > 0) {
+        var nextHtml = terminalRowsHtml.slice()
+        var nextBackgrounds = terminalRowsBackground.slice()
+        for (var j = 0; j < message.lines.length; j++) {
+          var row = message.lines[j]
+          if (!row || row.y < 0 || row.y >= nextRows) continue
+          nextHtml[row.y] = String(row.h || "")
+          nextBackgrounds[row.y] = Array.isArray(row.b) ? row.b : []
+        }
+        terminalRowsHtml = nextHtml; terminalRowsBackground = nextBackgrounds
+      }
+      var nextMenu = message.confirm === true && message.menu && Array.isArray(message.menu.items) ? message.menu : null
+      terminalMenu = nextMenu
+      if (nextMenu !== null) terminalMenuLast = nextMenu
+      terminalDimmed = message.dimmed === true
+      terminalCursor = message.cursor || null; terminalStatus = String(message.status || "ready")
+      terminalRunning = message.running === true; terminalBackgroundCount = Number(message.background) || 0
+      terminalConfirm = message.confirm === true; terminalApplicationCursor = message.applicationCursor === true
+      if (terminalRunning) terminalBackgroundAlive = true
+      return
+    }
+    if (message.type === "status") {
+      terminalBackgroundAlive = message.alive === true
+      terminalBackgroundRunning = message.running === true
+      terminalBackgroundCommands = Array.isArray(message.commands) ? message.commands : []
+      return
+    }
+    if (message.type === "copy") {
+      var copyText = String(message.text || ""); if (copyText !== "") Quickshell.execDetached(["wl-copy", "--", copyText]); return
+    }
+    if (message.type === "close") {
+      terminalBackgroundAlive = true
+      terminalBackgroundRunning = message.running === true
+      terminalBackgroundCommands = Array.isArray(message.commands) ? message.commands : []
+      closeTerminal(); return
+    }
+    if (message.type === "kill") { killTerminal(); return }
+    if (message.type === "shell-exit") { killTerminal(); return }
+    if (message.type === "error") { terminalError = String(message.message || "Terminal renderer error").slice(0, 500); return }
+  }
+  function openTerminal() {
+    if (terminalOpen) return
+    if (launcherOpen) closeLauncher(); if (settingsMenuOpen) closeSettingsMenu(); if (trayMenuOpen) closeTrayMenu(); if (wifiPromptOpen) closeWifiPrompt()
+    if (menuSwitching) { settingsMenuSwitchTimer.stop(); menuSwitching = false; pendingLyricsPage = false }
+    root.endTakeover(); root.peek = false; peekTimer.stop(); leaveTimer.stop()
+    terminalOpen = true; terminalError = ""; terminalCursor = null; terminalConfirm = false; root.forcedOpen = true
+    terminalFocusPrimeTimer.restart()
+    if (!terminalProc.running) terminalProc.running = true
+    Qt.callLater(function() { if (terminalOpen) terminalSend({ type: "show" }); if (terminalOpen) terminalResize() })
+    Qt.callLater(function() { if (terminalOpen) terminalFocus.forceActiveFocus() })
+  }
+  function closeTerminal() {
+    if (!terminalOpen) return
+    terminalOpen = false; terminalCursor = null; terminalConfirm = false; terminalDimmed = false; terminalMenu = null
+    terminalBackgroundAlive = terminalProc.running; terminalStatus = "hidden"
+    terminalFocusPrimeTimer.stop()
+    if (forcedOpen) forcedOpen = false
+    terminalSend({ type: "hide" })
+  }
+  function toggleTerminal() { if (terminalOpen) closeTerminal(); else openTerminal() }
+  function killTerminal() {
+    terminalSend({ type: "kill" }); if (terminalProc.running) terminalProc.running = false
+    terminalProcReady = false; terminalPendingMessages = []
+    terminalRowsHtml = []; terminalRowsBackground = []; terminalMenu = null; terminalCursor = null; terminalDimmed = false
+    terminalRunning = false; terminalBackgroundCount = 0; terminalConfirm = false; terminalStatus = "killed"
+    terminalBackgroundAlive = false; terminalBackgroundRunning = false; terminalBackgroundCommands = []
+    terminalFocusPrimeTimer.stop()
+    terminalOpen = false; if (forcedOpen) forcedOpen = false
+  }
+  function cancelTerminal() { terminalSend({ type: "cancel" }) }
+  function clearTerminal() { terminalSend({ type: "clear" }) }
+  function terminalPaste() { if (!clipboardProc.running) clipboardProc.running = true }
+  function terminalCopy() { terminalSend({ type: "copy" }) }
+  function terminalShortcut(event) {
+    var key = event.key, name = ""
+    if (key === Qt.Key_Escape) name = "escape"
+    else if (key === Qt.Key_Return || key === Qt.Key_Enter) name = "enter"
+    else if (key === Qt.Key_Backspace) name = "backspace"; else if (key === Qt.Key_Delete) name = "delete"; else if (key === Qt.Key_Insert) name = "insert"
+    else if (key === Qt.Key_Tab) name = "tab"; else if (key === Qt.Key_Backtab) return "shift+tab"
+    else if (key === Qt.Key_Left) name = "left"; else if (key === Qt.Key_Right) name = "right"; else if (key === Qt.Key_Up) name = "up"; else if (key === Qt.Key_Down) name = "down"
+    else if (key === Qt.Key_Home) name = "home"; else if (key === Qt.Key_End) name = "end"; else if (key === Qt.Key_PageUp) name = "pageup"; else if (key === Qt.Key_PageDown) name = "pagedown"
+    else if (key === Qt.Key_Space) name = "space"
+    else if (key === Qt.Key_F1) name = "f1"; else if (key === Qt.Key_F2) name = "f2"; else if (key === Qt.Key_F3) name = "f3"; else if (key === Qt.Key_F4) name = "f4"
+    else if (key === Qt.Key_F5) name = "f5"; else if (key === Qt.Key_F6) name = "f6"; else if (key === Qt.Key_F7) name = "f7"; else if (key === Qt.Key_F8) name = "f8"
+    else if (key === Qt.Key_F9) name = "f9"; else if (key === Qt.Key_F10) name = "f10"; else if (key === Qt.Key_F11) name = "f11"; else if (key === Qt.Key_F12) name = "f12"
+    else if (key >= Qt.Key_A && key <= Qt.Key_Z) name = String.fromCharCode(key + 32); else if (key >= Qt.Key_0 && key <= Qt.Key_9) name = String.fromCharCode(key)
+    else if (event.text && event.text.length > 0) name = event.text; else return ""
+    var parts = []
+    if (event.modifiers & Qt.ControlModifier) parts.push("ctrl"); if (event.modifiers & Qt.AltModifier) parts.push("alt")
+    if (event.modifiers & Qt.ShiftModifier) parts.push("shift"); parts.push(name)
+    return parts.join("+")
+  }
+  function terminalKeyPressed(event) {
+    var key = event.key
+    if (key === Qt.Key_Shift || key === Qt.Key_Control || key === Qt.Key_Alt || key === Qt.Key_Meta) { event.accepted = true; return }
+    event.accepted = true
+
+    if (terminalConfirm) {
+      var confirmName = key === Qt.Key_Escape ? "escape" : key === Qt.Key_Return || key === Qt.Key_Enter ? "enter"
+        : key === Qt.Key_Space ? "space" : key === Qt.Key_Up ? "up" : key === Qt.Key_Down ? "down"
+        : key === Qt.Key_Left ? "left" : key === Qt.Key_Right ? "right" : key === Qt.Key_Tab ? ((event.modifiers & Qt.ShiftModifier) ? "shift+tab" : "tab") : ""
+      if (key === Qt.Key_Escape) terminalSend({ type: "escape" })
+      else if (confirmName !== "") terminalSend({ type: "press", shortcut: confirmName })
+      else if ((event.modifiers & Qt.ControlModifier) && key === Qt.Key_C) terminalSend({ type: "press", shortcut: "ctrl+c" })
+      else if (!(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
+        && key >= Qt.Key_A && key <= Qt.Key_Z) terminalSend({ type: "press", shortcut: String.fromCharCode(key + 32) })
+      return
+    }
+
+    if (key === Qt.Key_Escape) { terminalSend({ type: "escape" }); return }
+    var ctrl = (event.modifiers & Qt.ControlModifier) !== 0
+    var shift = (event.modifiers & Qt.ShiftModifier) !== 0
+    var alt = (event.modifiers & Qt.AltModifier) !== 0
+    var meta = (event.modifiers & Qt.MetaModifier) !== 0
+    if (ctrl && shift && key === Qt.Key_Q) { root.closeTerminal(); return }
+    if (ctrl && shift && key === Qt.Key_C) { terminalCopy(); return }
+    if (((ctrl || shift) && key === Qt.Key_V) || key === Qt.Key_Paste || shift && key === Qt.Key_Insert) { terminalPaste(); return }
+    if (key === Qt.Key_Copy) { terminalCopy(); return }
+
+    var printable = event.text && event.text.length > 0 && !ctrl && !alt && !meta
+      && key !== Qt.Key_Return && key !== Qt.Key_Enter && key !== Qt.Key_Tab && key !== Qt.Key_Backspace && key !== Qt.Key_Escape
+    if (printable) { terminalSend({ type: "input", data: event.text }); return }
+    if (key === Qt.Key_Space && !ctrl && !alt && !meta) { terminalSend({ type: "input", data: " " }); return }
+
+    var data = terminalKeySequence(event)
+    if (data !== "") terminalSend({ type: "input", data: data })
+  }
+  function terminalModifier(event) {
+    return 1 + ((event.modifiers & Qt.ShiftModifier) ? 1 : 0) + ((event.modifiers & Qt.AltModifier) ? 2 : 0) + ((event.modifiers & Qt.ControlModifier) ? 4 : 0)
+  }
+  function terminalCsi(final, event, code) {
+    var modifier = terminalModifier(event)
+    if (code === undefined) return modifier === 1 ? (root.terminalApplicationCursor ? "\u001bO" + final : "\u001b[" + final) : "\u001b[1;" + modifier + final
+    return modifier === 1 ? "\u001b[" + code + final : "\u001b[" + code + ";" + modifier + final
+  }
+  function terminalKeySequence(event) {
+    var key = event.key, ctrl = (event.modifiers & Qt.ControlModifier) !== 0, shift = (event.modifiers & Qt.ShiftModifier) !== 0, alt = (event.modifiers & Qt.AltModifier) !== 0
+    var prefix = alt ? "\u001b" : ""
+    if (key === Qt.Key_Return || key === Qt.Key_Enter) return prefix + "\r"
+    if (key === Qt.Key_Backspace) return alt ? "\u001b\x7f" : "\x7f"
+    if (key === Qt.Key_Delete) return terminalCsi("~", event, 3)
+    if (key === Qt.Key_Insert) return terminalCsi("~", event, 2)
+    if (key === Qt.Key_Tab) return shift ? "\u001b[Z" : (alt ? "\u001b\t" : "\t")
+    if (key === Qt.Key_Backtab) return "\u001b[Z"
+    if (key === Qt.Key_Left) return terminalCsi("D", event)
+    if (key === Qt.Key_Right) return terminalCsi("C", event)
+    if (key === Qt.Key_Up) return terminalCsi("A", event)
+    if (key === Qt.Key_Down) return terminalCsi("B", event)
+    if (key === Qt.Key_Home) return terminalCsi("H", event)
+    if (key === Qt.Key_End) return terminalCsi("F", event)
+    if (key === Qt.Key_PageUp) return terminalCsi("~", event, 5)
+    if (key === Qt.Key_PageDown) return terminalCsi("~", event, 6)
+    if (key === Qt.Key_F1) return "\u001bOP"; if (key === Qt.Key_F2) return "\u001bOQ"; if (key === Qt.Key_F3) return "\u001bOR"; if (key === Qt.Key_F4) return "\u001bOS"
+    if (key === Qt.Key_F5) return terminalCsi("~", event, 15); if (key === Qt.Key_F6) return terminalCsi("~", event, 17); if (key === Qt.Key_F7) return terminalCsi("~", event, 18); if (key === Qt.Key_F8) return terminalCsi("~", event, 19)
+    if (key === Qt.Key_F9) return terminalCsi("~", event, 20); if (key === Qt.Key_F10) return terminalCsi("~", event, 21); if (key === Qt.Key_F11) return terminalCsi("~", event, 23); if (key === Qt.Key_F12) return terminalCsi("~", event, 24)
+    if (ctrl && key === Qt.Key_Space) return prefix + "\x00"
+    if (ctrl && key >= Qt.Key_A && key <= Qt.Key_Z) {
+      var letter = String.fromCharCode(key + 32)
+      var controlCode = String.fromCharCode(letter.charCodeAt(0) - 96)
+      return prefix + controlCode
+    }
+    if (ctrl && key === Qt.Key_Backspace) return alt ? "\u001b\x17" : "\x17"
+    if (ctrl && key === Qt.Key_Left) return terminalCsi("D", event)
+    if (ctrl && key === Qt.Key_Right) return terminalCsi("C", event)
+    if (ctrl && key === Qt.Key_Up) return terminalCsi("A", event)
+    if (ctrl && key === Qt.Key_Down) return terminalCsi("B", event)
+    if (alt && event.text && event.text.length > 0) return "\u001b" + event.text
+    if (key === Qt.Key_Space) return prefix + " "
+    return prefix + (event.text || "")
+  }
+
   function openLauncher(query) {
     var q = typeof query === "string" ? query : ""
+    if (root.terminalOpen) root.closeTerminal()
     if (root.settingsMenuOpen) root.closeSettingsMenu()
     if (root.trayMenuOpen) root.closeTrayMenu()
     root.endTakeover()
@@ -2205,6 +2799,7 @@ Item {
   }
   function toggleSettingsMenu(section) {
     if (root.menuSections.indexOf(section) < 0) return
+    if (terminalOpen) closeTerminal()
     if (trayMenuOpen) closeTrayMenu()
     if (menuSwitching) {
       pendingLyricsPage = false
@@ -2253,6 +2848,7 @@ Item {
   }
   function openLyricsPage() {
     if (!lyricsEnabled) return "disabled"
+    if (terminalOpen) closeTerminal()
     if (trayMenuOpen) closeTrayMenu()
     endTakeover()
     if (settingsMenuOpen || menuSwitching) {
@@ -2481,6 +3077,7 @@ Item {
       return
     }
     if (!item.menu) return
+    if (terminalOpen) closeTerminal()
     if (settingsMenuOpen) closeSettingsMenu()
     resetTrayMenu()
     trayMenuOwner = item
@@ -2948,7 +3545,7 @@ Item {
     : (takeover !== "" ? 0.55 : (glowColor.a > 0 ? 0.28 : 0))
 
   // ---- Geometry. A floating capsule that grows downward when it has news.
-  readonly property real compactW: (hasMedia ? 222 : 132) + activeCount * 20
+  readonly property real compactW: (hasMedia ? 222 : 132) + activeCount * 20 + (terminalBackgroundAlive && !terminalOpen ? 22 : 0)
   readonly property real compactH: 32
   readonly property real topGap: 4
   readonly property real maxCardW: 460
@@ -2977,14 +3574,21 @@ Item {
     }
     return false
   }
+  // Background terminal work keeps the island in view, like playback does:
+  // the compact terminal glyph is the only sign the session is still running.
   readonly property bool tucked: autoHide && !menuSwitching && !desktopEmpty
-    && takeover === "" && !expanded && !panelOpen
+    && takeover === "" && !expanded && !panelOpen && !terminalBackgroundRunning
   function peekPop(ms) {
     peek = true
     peekTimer.interval = Math.max(1000, ms || 3000)
     peekTimer.restart()
   }
-  onPlayingChanged: if (playing && hasMedia) peekPop(3000)
+  onPlayingChanged: {
+    if (playing && hasMedia) peekPop(3000)
+    // A play/pause edge can briefly expose a stale MPRIS position; hold the
+    // clock for a beat before re-anchoring.
+    if (root.hasMedia) { root.clockHold = true; clockHoldTimer.restart() }
+  }
 
   // New screenshots: watch the directory instead of polling `ls` every 3s.
   readonly property string screenshotDir: {
@@ -3015,6 +3619,7 @@ Item {
 
   readonly property real targetW: {
     if (menuSwitching) return compactW
+    if (terminalOpen) return terminalWidth
     if (launcherOpen) return launcherWidth
     if (trayMenuOpen) return maxCardW
     if (takeover === "notif") return notificationActions.length > 1 ? 460
@@ -3028,6 +3633,7 @@ Item {
   }
   readonly property real targetH: {
     if (menuSwitching) return compactH
+    if (terminalOpen) return terminalHeight
     if (launcherOpen) return launcherHeight
     if (trayMenuOpen) {
       var rows = trayMenuRows()
@@ -3240,7 +3846,10 @@ Item {
     exclusionMode: ExclusionMode.Ignore
     WlrLayershell.layer: WlrLayer.Top
     WlrLayershell.namespace: "maestro-island"
-    WlrLayershell.keyboardFocus: (root.settingsMenuOpen || root.trayMenuOpen || root.wifiPromptOpen || root.launcherOpen) ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+    // A terminal summoned by shortcut must take the keyboard immediately. The
+    // surface is always mapped, so Hyprland only grants focus for Exclusive;
+    // switching to OnDemand after the prime drops it again.
+    WlrLayershell.keyboardFocus: (root.settingsMenuOpen || root.trayMenuOpen || root.wifiPromptOpen || root.launcherOpen || root.terminalOpen) ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
     mask: Region { item: hitZone }
 
     // Escape returns from a menu to the card, or folds the card.
@@ -3249,7 +3858,8 @@ Item {
       anchors.fill: parent
       focus: (root.settingsMenuOpen || root.trayMenuOpen) && !root.wifiPromptOpen
       Keys.onEscapePressed: {
-        if (root.wifiPromptOpen) root.closeWifiPrompt()
+        if (root.terminalOpen) root.terminalSend({ type: "escape" })
+        else if (root.wifiPromptOpen) root.closeWifiPrompt()
         else if (root.trayMenuOpen) {
           if (root.trayMenuDepth > 0) root.leaveTraySubmenu()
           else root.closeTrayMenu()
@@ -3262,9 +3872,9 @@ Item {
       id: hitZone
       // Not hovered: the pill plus the sliver above it. Hovered: one fixed
       // rectangle the tallest card fits in, so the cursor cannot outrun it.
-      readonly property bool wide: root.hovered || root.settingsMenuOpen || root.trayMenuOpen || root.forcedOpen || root.launcherOpen
-      readonly property real spanW: root.launcherOpen ? root.launcherWidth : root.maxCardW
-      readonly property real spanH: root.launcherOpen ? root.launcherHeight : root.maxCardH
+      readonly property bool wide: root.hovered || root.settingsMenuOpen || root.trayMenuOpen || root.forcedOpen || root.launcherOpen || root.terminalOpen
+      readonly property real spanW: root.terminalOpen ? root.terminalWidth : (root.launcherOpen ? root.launcherWidth : root.maxCardW)
+      readonly property real spanH: root.terminalOpen ? root.terminalHeight : (root.launcherOpen ? root.launcherHeight : root.maxCardH)
       x: wide ? (parent.width - spanW) / 2 - root.hoverMargin : pill.x
       y: 0
       width: wide ? spanW + 2 * root.hoverMargin : pill.width
@@ -3327,7 +3937,7 @@ Item {
         orientation: Qt.Horizontal
         onWheel: function(event) {
           gestureEnd.restart()
-          if (pill.swiped || root.takeover !== "" || root.settingsMenuOpen || root.trayMenuOpen || root.launcherOpen) return
+          if (pill.swiped || root.takeover !== "" || root.settingsMenuOpen || root.trayMenuOpen || root.launcherOpen || root.terminalOpen) return
           pill.hAcc += event.angleDelta.x
           if (Math.abs(pill.hAcc) >= 60) {
             root.page = pill.hAcc < 0 ? (root.page + 1) % root.pageCount
@@ -3343,7 +3953,7 @@ Item {
         onWheel: function(event) {
           var dy = event.angleDelta.y
           gestureEnd.restart()
-          if ((event.modifiers & Qt.ShiftModifier) && dy !== 0 && !pill.swiped && !root.settingsMenuOpen && !root.trayMenuOpen && !root.launcherOpen) {
+          if ((event.modifiers & Qt.ShiftModifier) && dy !== 0 && !pill.swiped && !root.settingsMenuOpen && !root.trayMenuOpen && !root.launcherOpen && !root.terminalOpen) {
             pill.hAcc += dy
             if (Math.abs(pill.hAcc) >= 60) {
               root.page = pill.hAcc < 0 ? (root.page + 1) % root.pageCount
@@ -3355,7 +3965,7 @@ Item {
           }
           pill.vAcc += dy
           while (Math.abs(pill.vAcc) >= 120) {
-            if (root.settingsMenuOpen || root.trayMenuOpen || root.launcherOpen) { pill.vAcc = 0; return }
+            if (root.settingsMenuOpen || root.trayMenuOpen || root.launcherOpen || root.terminalOpen) { pill.vAcc = 0; return }
             root.scrollVolume(pill.vAcc)
             pill.vAcc -= pill.vAcc > 0 ? 120 : -120
           }
@@ -3367,7 +3977,7 @@ Item {
         xAxis.enabled: true
         yAxis.enabled: false
         onTranslationChanged: {
-          if (!active || pill.dragged || !root.expanded || root.takeover !== "" || root.settingsMenuOpen || root.trayMenuOpen || root.launcherOpen
+          if (!active || pill.dragged || !root.expanded || root.takeover !== "" || root.settingsMenuOpen || root.trayMenuOpen || root.launcherOpen || root.terminalOpen
               || Math.abs(translation.x) < 40) return
           root.page = translation.x < 0 ? (root.page + 1) % root.pageCount
             : (root.page + root.pageCount - 1) % root.pageCount
@@ -3378,6 +3988,7 @@ Item {
       Timer { id: gestureEnd; interval: 220; onTriggered: { pill.swiped = false; pill.hAcc = 0; pill.vAcc = 0 } }
       TapHandler {
         acceptedButtons: Qt.MiddleButton
+        enabled: !root.terminalOpen
         onTapped: Quickshell.execDetached(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"])
       }
 
@@ -3395,7 +4006,7 @@ Item {
         id: view
         anchors.fill: parent
         readonly property bool idle: root.takeover === "" && !root.expanded
-        readonly property bool cardsHidden: root.settingsMenuOpen || root.trayMenuOpen || root.launcherOpen
+        readonly property bool cardsHidden: root.settingsMenuOpen || root.trayMenuOpen || root.launcherOpen || root.terminalOpen
         readonly property bool card0: root.takeover === "" && root.expanded && !cardsHidden && root.page === 0
         readonly property bool card1: root.takeover === "" && root.expanded && !cardsHidden && root.page === 1
         readonly property bool card2: root.takeover === "" && root.expanded && !cardsHidden && root.page === 2
@@ -3439,6 +4050,43 @@ Item {
             text: root.hasMedia ? root.player.trackTitle : ""
             elide: Text.ElideRight
             anchors.verticalCenter: parent.verticalCenter
+          }
+          Item {
+            id: terminalBackgroundChip
+            visible: root.terminalBackgroundAlive && !root.terminalOpen
+            width: visible ? 18 : 0
+            height: 18
+            anchors.verticalCenter: parent.verticalCenter
+
+            Rectangle {
+              anchors.fill: parent
+              radius: 6
+              color: root.terminalBackgroundRunning ? Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.16)
+                : Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.06)
+            }
+            G {
+              id: terminalBackgroundGlyph
+              anchors.centerIn: parent
+              text: "\ue795"
+              color: root.terminalBackgroundRunning ? root.accent : root.dim
+              opacity: root.terminalBackgroundRunning ? 1.0 : 0.55
+              font.pixelSize: 14
+              SequentialAnimation on opacity {
+                running: root.terminalBackgroundRunning
+                loops: Animation.Infinite
+                NumberAnimation { to: 0.42; duration: 900; easing.type: Easing.InOutSine }
+                NumberAnimation { to: 1.0; duration: 900; easing.type: Easing.InOutSine }
+              }
+            }
+            MouseArea {
+              anchors.fill: parent
+              hoverEnabled: true
+              cursorShape: Qt.PointingHandCursor
+              onEntered: root.showTip(strings.t("terminal.title") + (root.terminalBackgroundCommands.length > 0
+                ? " · " + root.terminalBackgroundCommands.join(", ") : " · " + strings.t("terminal.backgroundRunning")), parent)
+              onExited: root.hideTip(parent)
+              onClicked: root.openTerminal()
+            }
           }
           Repeater {
             model: root.privacyItems.filter(function(i) { return i.on })
@@ -3807,9 +4455,8 @@ Item {
               onExited: root.hideTip(parent)
               onClicked: function(mouse) {
                 var p = root.player
-                if (p && p.canSeek && p.positionSupported && root.len > 0) {
-                  p.position = root.len * Math.max(0, Math.min(1, mouse.x / width))
-                  root.syncPosition()
+                if (p && p.canSeek && root.len > 0) {
+                  root.seekTo(root.len * Math.max(0, Math.min(1, mouse.x / width)))
                 }
               }
             }
@@ -3846,6 +4493,17 @@ Item {
           Row {
             spacing: 2
             anchors.verticalCenter: parent.verticalCenter
+            RoundChip {
+              visible: root.terminalBackgroundAlive && !root.terminalOpen
+              box: 24
+              glyph: "\ue795"
+              tip: strings.t("terminal.title") + (root.terminalBackgroundCommands.length > 0
+                ? " · " + root.terminalBackgroundCommands.join(", ") : " · " + strings.t("terminal.backgroundRunning"))
+              active: root.terminalBackgroundRunning
+              activeFill: Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.20)
+              ink: root.terminalBackgroundRunning ? root.accent : root.dim
+              onHit: root.openTerminal()
+            }
             Repeater {
               model: root.statusItems
               delegate: RoundChip {
@@ -5061,19 +5719,33 @@ Item {
 
           T {
             x: 18; y: 12; width: parent.width - 36
-            text: root.hasMedia ? (root.player.trackArtist !== "" ? root.player.trackArtist + " — " + root.player.trackTitle : root.player.trackTitle) : ""
+            text: root.lyricNudge !== "" ? "Lyrics sync · " + root.lyricNudge
+              : (root.hasMedia ? (root.player.trackArtist !== "" ? root.player.trackArtist + " — " + root.player.trackTitle : root.player.trackTitle) : "")
+            color: root.lyricNudge !== "" ? root.accent : root.dim
             elide: Text.ElideRight
             font.pixelSize: 11
           }
 
           // The whole stack of synced lines; the column slides so the line
-          // being sung sits in the middle. Click a line to seek to it.
+          // being sung sits in the middle. Click a line to seek to it, scroll
+          // to nudge the whole file earlier or later.
           Item {
             id: lyricCard
             x: 18; y: 30; width: parent.width - 36; height: parent.height - 56
             clip: true
             visible: root.hasSyncedLines
             readonly property real lineH: 34
+            MouseArea {
+              anchors.fill: parent
+              acceptedButtons: Qt.NoButton
+              hoverEnabled: true
+              onEntered: if (root.hasSyncedLines) root.showTip("Scroll to nudge sync · click a line to seek", parent)
+              onExited: root.hideTip(parent)
+              onWheel: function(wheel) {
+                if (wheel.angleDelta.y !== 0) root.nudgeLyrics(wheel.angleDelta.y > 0 ? 0.25 : -0.25)
+                wheel.accepted = true
+              }
+            }
             Column {
               width: parent.width
               spacing: 4
@@ -5081,25 +5753,65 @@ Item {
               Behavior on y { NumberAnimation { duration: Style.duration(160); easing.type: Easing.OutCubic } }
               Repeater {
                 model: root.hasSyncedLines ? root.lyrics.lines : []
-                delegate: T {
+                delegate: Item {
+                  id: lineDelegate
                   required property int index
                   required property var modelData
                   readonly property int dist: Math.abs(index - root.lyricIndex)
+                  readonly property bool current: dist === 0
                   width: parent ? parent.width : 0
                   height: lyricCard.lineH
-                  verticalAlignment: Text.AlignVCenter
-                  wrapMode: Text.WrapAtWordBoundaryOrAnywhere
-                  maximumLineCount: 2
-                  text: modelData.text
-                  elide: Text.ElideRight
-                  color: dist === 0 ? root.fg : root.dim
-                  opacity: dist === 0 ? 1 : Math.max(0.3, 0.85 - dist * 0.2)
-                  font.pixelSize: dist === 0 ? 14 : 12; font.bold: dist === 0
+                  // A padded holder gives the blur room to bleed past the text
+                  // without moving or reflowing it: the inner Text is inset by
+                  // the same amount the holder overhangs the delegate.
+                  Item {
+                    x: -10; y: -10
+                    width: lineDelegate.width + 20
+                    height: lineDelegate.height + 20
+                    visible: lineDelegate.current
+                    T {
+                      x: 10; y: 10
+                      width: lineDelegate.width
+                      height: lineDelegate.height
+                      verticalAlignment: Text.AlignVCenter
+                      wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+                      maximumLineCount: 2
+                      elide: Text.ElideRight
+                      textFormat: Text.RichText
+                      text: lineDelegate.current ? root.lyricGlowHtml(lineDelegate.modelData) : ""
+                      font.pixelSize: 14
+                      font.bold: true
+                      opacity: 1
+                      layer.enabled: lineDelegate.current && text !== ""
+                      layer.effect: MultiEffect {
+                        blurEnabled: true
+                        blur: 0.7
+                        blurMax: 20
+                        brightness: 0.3
+                      }
+                    }
+                  }
+                  // The line being sung is rebuilt as coloured word spans as
+                  // the clock advances; every other line stays plain text.
+                  T {
+                    anchors.fill: parent
+                    verticalAlignment: Text.AlignVCenter
+                    wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+                    maximumLineCount: 2
+                    textFormat: lineDelegate.current ? Text.RichText : Text.PlainText
+                    text: lineDelegate.current ? root.lyricHtml(lineDelegate.modelData) : lineDelegate.modelData.text
+                    elide: Text.ElideRight
+                    color: lineDelegate.current ? root.fg : root.dim
+                    opacity: lineDelegate.current ? 1 : Math.max(0.3, 0.85 - lineDelegate.dist * 0.2)
+                    font.pixelSize: lineDelegate.current ? 14 : 12
+                    font.bold: lineDelegate.current
+                  }
                   MouseArea {
                     anchors.fill: parent
-                    onClicked: {
-                      var p = root.player
-                      if (p && p.canSeek && p.positionSupported) p.position = Math.max(0, modelData.time)
+                    onClicked: root.seekTo(lineDelegate.modelData.time)
+                    onWheel: function(wheel) {
+                      if (wheel.angleDelta.y !== 0) root.nudgeLyrics(wheel.angleDelta.y > 0 ? 0.25 : -0.25)
+                      wheel.accepted = true
                     }
                   }
                 }
@@ -5130,7 +5842,7 @@ Item {
         Row {
           anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 7 }
           spacing: 6
-          opacity: root.takeover === "" && root.expanded && !root.settingsMenuOpen && !root.trayMenuOpen && !root.launcherOpen ? 1 : 0
+          opacity: root.takeover === "" && root.expanded && !root.settingsMenuOpen && !root.trayMenuOpen && !root.launcherOpen && !root.terminalOpen ? 1 : 0
           visible: opacity > 0
           Behavior on opacity { NumberAnimation { duration: Style.duration(160) } }
           Repeater {
@@ -5160,7 +5872,7 @@ Item {
           width: 110; height: 24
           spacing: 4
           z: 10
-          visible: root.takeover === "" && root.expanded && !root.settingsMenuOpen && !root.trayMenuOpen && !root.launcherOpen && root.page === 0
+          visible: root.takeover === "" && root.expanded && !root.settingsMenuOpen && !root.trayMenuOpen && !root.launcherOpen && !root.terminalOpen && root.page === 0
           Rectangle {
             width: 54; height: 24; radius: 12; color: root.chip
             Row {
@@ -5199,6 +5911,410 @@ Item {
             ink: root.btAdapter && root.btAdapter.enabled ? root.fg : root.dim
             tip: "Bluetooth settings"
             onHit: root.toggleSettingsMenu("bluetooth")
+          }
+        }
+
+        // ================= Quick terminal: pill-sized terminal surface =================
+        Item {
+          id: terminalView
+          anchors.fill: parent
+          z: 25
+          opacity: root.terminalOpen ? 1 : 0
+          visible: opacity > 0.01
+          Behavior on opacity { NumberAnimation { duration: Style.duration(130); easing.type: Easing.OutCubic } }
+
+          FocusScope {
+            id: terminalFocus
+            anchors.fill: parent
+            focus: root.terminalOpen
+            Keys.onPressed: function(event) { root.terminalKeyPressed(event) }
+            SpringAnimation { id: terminalConfirmSpring; target: terminalFocus; property: "scale"; to: 1.0; spring: 4.8; damping: 0.45; epsilon: 0.005 }
+
+            Rectangle {
+              x: 0; y: 0; width: parent.width; height: root.terminalHeaderHeight
+              color: "transparent"
+
+              Rectangle {
+                anchors { left: parent.left; leftMargin: 16; verticalCenter: parent.verticalCenter }
+                width: 30; height: 30; radius: 9
+                color: root.terminalRunning ? Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.10) : "transparent"
+                G {
+                  anchors.centerIn: parent
+                  text: "\ue795"; color: root.terminalRunning ? root.accent : root.dim; font.pixelSize: 19
+                }
+              }
+              Column {
+                anchors { left: parent.left; leftMargin: 54; verticalCenter: parent.verticalCenter; right: terminalActions.left; rightMargin: 8 }
+                spacing: 1
+                T { text: strings.t("terminal.title"); color: root.fg; font.pixelSize: 13; font.bold: true }
+                Row {
+                  spacing: 5
+                  Rectangle {
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 5; height: 5; radius: 2.5
+                    color: root.terminalError !== "" ? root.urgent : (root.terminalRunning ? root.green : root.dim)
+                    SequentialAnimation on opacity {
+                      running: root.terminalRunning && root.terminalError === ""
+                      loops: Animation.Infinite
+                      NumberAnimation { to: 0.35; duration: 780; easing.type: Easing.InOutSine }
+                      NumberAnimation { to: 1.0; duration: 780; easing.type: Easing.InOutSine }
+                    }
+                  }
+                  T {
+                    width: Math.max(80, root.terminalWidth - 320)
+                    text: root.terminalError !== "" ? root.terminalError
+                      : (root.terminalConfirm ? strings.t("terminal.choose")
+                      : (root.terminalStatus + (root.terminalBackgroundCount > 0 ? " · " + root.terminalBackgroundCount + " background" : "")))
+                    color: root.terminalError !== "" ? root.urgent : root.dim
+                    font.pixelSize: 9; elide: Text.ElideRight
+                  }
+                }
+              }
+              Row {
+                id: terminalActions
+                anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }
+                spacing: 4
+                IconBtn { box: 26; glyph: "󰆏"; ink: root.dim; tip: strings.t("terminal.copy"); onHit: root.terminalCopy() }
+                IconBtn { box: 26; glyph: "󰅖"; ink: root.dim; tip: strings.t("terminal.clear"); onHit: root.clearTerminal() }
+                IconBtn { visible: root.terminalRunning; box: 26; glyph: "󰜺"; ink: root.orange; tip: strings.t("terminal.cancel"); onHit: root.cancelTerminal() }
+                IconBtn { box: 26; glyph: "󰆴"; ink: root.dim; tip: strings.t("terminal.kill"); onHit: root.killTerminal() }
+                Rectangle {
+                  width: 36; height: 20; radius: 10
+                  color: terminalEscMouse.containsMouse ? root.chip : Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.06)
+                  T { anchors.centerIn: parent; text: "esc"; font.pixelSize: 9; color: root.dim }
+                  MouseArea { id: terminalEscMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.closeTerminal() }
+                }
+              }
+            }
+
+            Rectangle {
+              id: terminalBody
+              x: root.terminalMargin; y: root.terminalHeaderHeight; width: root.terminalBodyWidth; height: root.terminalBodyHeight
+              radius: 0; color: "#000000"; border.width: 0; clip: true
+
+              // Base screen. One rich-text row per line, plus only the background
+              // runs that differ from black. This replaces a delegate per cell.
+              Item {
+                anchors.fill: parent
+                opacity: root.terminalDimmed ? 0.22 : 1
+                Behavior on opacity { NumberAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
+
+                Repeater {
+                  model: root.terminalRows
+                  delegate: Item {
+                    required property int index
+                    x: 0; y: index * root.terminalCellH
+                    width: terminalBody.width; height: root.terminalCellH
+
+                    Repeater {
+                      model: root.terminalRowsBackground[index] || []
+                      delegate: Rectangle {
+                        required property var modelData
+                        x: modelData.x * root.terminalCellW
+                        y: 0
+                        width: modelData.w * root.terminalCellW
+                        height: root.terminalCellH
+                        color: modelData["c"]
+                      }
+                    }
+                    Text {
+                      width: parent.width; height: parent.height
+                      text: root.terminalRowsHtml[index] || ""
+                      textFormat: Text.RichText
+                      wrapMode: Text.NoWrap
+                      clip: true
+                      verticalAlignment: Text.AlignVCenter
+                      font.family: Style.font.family
+                      font.pixelSize: root.terminalFontSize
+                      renderType: Text.NativeRendering
+                    }
+                  }
+                }
+              }
+
+              // Escape menu. Native QML, not a character grid: the card uses the
+              // island's type and colours, and the selection is one flat block
+              // that snaps between rows instead of repainting cells.
+              Item {
+                id: terminalMenuLayer
+                readonly property var menu: root.terminalMenu !== null ? root.terminalMenu : root.terminalMenuLast
+                readonly property var items: menu && Array.isArray(menu.items) ? menu.items : []
+                readonly property int selected: menu && items.length > 0
+                  ? Math.max(0, Math.min(items.length - 1, Number(menu.selected) || 0)) : -1
+                readonly property var current: selected >= 0 ? items[selected] : null
+                readonly property color selectionColor: current && current.tone === "danger" ? root.urgent : root.accent
+                readonly property int rowHeight: 46
+                anchors.fill: parent
+                z: 6
+                visible: opacity > 0.001
+                opacity: root.terminalMenu !== null ? 1 : 0
+                Behavior on opacity { NumberAnimation { duration: Style.duration(140); easing.type: Easing.OutCubic } }
+
+                // Clicks land on the menu or nowhere; never on the shell behind.
+                MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onClicked: {} }
+
+                Rectangle {
+                  id: terminalMenuCard
+                  anchors.centerIn: parent
+                  width: Math.min(520, parent.width - 44)
+                  height: terminalMenuContent.height + 28
+                  radius: 14
+                  color: Qt.rgba(root.fg.r * 0.12, root.fg.g * 0.12, root.fg.b * 0.12, 1)
+                  border.width: 1
+                  border.color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.10)
+                  scale: root.terminalMenu !== null ? 1 : 0.96
+                  transformOrigin: Item.Center
+                  Behavior on scale { SpringAnimation { spring: 4.6; damping: 0.6 } }
+
+                  Column {
+                    id: terminalMenuContent
+                    x: 18
+                    y: 14
+                    width: parent.width - 36
+                    spacing: 0
+
+                    Item {
+                      width: parent.width
+                      height: 18
+                      T {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: terminalMenuLayer.menu ? String(terminalMenuLayer.menu.title || "") : ""
+                        color: root.accent
+                        font.pixelSize: 11
+                        font.weight: Font.DemiBold
+                        font.letterSpacing: 0.4
+                      }
+                    }
+
+                    Item {
+                      width: parent.width
+                      height: 24
+                      Row {
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 8
+                        T {
+                          text: terminalMenuLayer.menu ? String(terminalMenuLayer.menu.shell || "") : ""
+                          color: root.fg
+                          font.pixelSize: 12
+                          font.weight: Font.DemiBold
+                        }
+                        T {
+                          width: Math.max(40, Math.min(implicitWidth, terminalMenuCard.width - 160))
+                          text: terminalMenuLayer.menu ? String(terminalMenuLayer.menu.cwd || "") : ""
+                          color: root.dim
+                          font.pixelSize: 11
+                          elide: Text.ElideMiddle
+                        }
+                      }
+                    }
+
+                    Item {
+                      width: parent.width
+                      height: 22
+                      Row {
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 7
+                        Rectangle {
+                          width: 7
+                          height: 7
+                          radius: 3.5
+                          anchors.verticalCenter: parent.verticalCenter
+                          color: terminalMenuLayer.menu && terminalMenuLayer.menu.state === "running" ? root.green
+                            : terminalMenuLayer.menu && terminalMenuLayer.menu.state === "shell idle" ? root.dim : root.urgent
+                        }
+                        T {
+                          anchors.verticalCenter: parent.verticalCenter
+                          text: {
+                            var menu = terminalMenuLayer.menu
+                            if (!menu) return ""
+                            var parts = []
+                            if (Array.isArray(menu.commands) && menu.commands.length > 0) parts.push(menu.commands.join(" · "))
+                            if (menu.state !== "running") parts.push(String(menu.state || "shell idle"))
+                            else if (parts.length === 0) parts.push("running")
+                            if (Number(menu.elapsed) > 0) parts.push(fmt(Number(menu.elapsed)))
+                            return parts.join("  ·  ")
+                          }
+                          color: root.dim
+                          font.pixelSize: 11
+                        }
+                      }
+                    }
+
+                    Item { width: parent.width; height: 12 }
+                    Rectangle { width: parent.width; height: 1; color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.08) }
+
+                    Item {
+                      width: parent.width
+                      height: terminalMenuLayer.rowHeight * Math.max(1, terminalMenuLayer.items.length)
+
+                      // TUI-style block selection: a flat row that snaps
+                      // straight to the active option with no animation.
+                      Rectangle {
+                        id: terminalMenuHighlight
+                        visible: terminalMenuLayer.selected >= 0
+                        x: 0
+                        y: terminalMenuLayer.selected * terminalMenuLayer.rowHeight
+                        width: parent.width
+                        height: terminalMenuLayer.rowHeight
+                        color: terminalMenuLayer.selectionColor
+                      }
+
+                      Repeater {
+                        model: terminalMenuLayer.items
+                        delegate: Item {
+                          id: terminalMenuRow
+                          required property int index
+                          required property var modelData
+                          y: index * terminalMenuLayer.rowHeight
+                          width: parent.width
+                          height: terminalMenuLayer.rowHeight
+
+                          readonly property bool active: terminalMenuLayer.selected === index
+                          readonly property bool danger: modelData && modelData.tone === "danger"
+
+                          MouseArea {
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                              if (terminalMenuRow.active) root.terminalSend({ type: "menu-choose", value: terminalMenuRow.modelData.value })
+                              else root.terminalSend({ type: "menu-select", value: terminalMenuRow.modelData.value })
+                            }
+                            onEntered: if (!terminalMenuRow.active) root.terminalSend({ type: "menu-select", value: terminalMenuRow.modelData.value })
+                          }
+
+                          T {
+                            x: 14
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.verticalCenterOffset: -7
+                            text: terminalMenuRow.modelData ? String(terminalMenuRow.modelData.label || "") : ""
+                            color: terminalMenuRow.active ? "#111111" : (terminalMenuRow.danger ? root.urgent : root.fg)
+                            font.pixelSize: 13
+                            font.weight: terminalMenuRow.active ? Font.DemiBold : Font.Medium
+                          }
+
+                          T {
+                            x: 14
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.verticalCenterOffset: 8
+                            text: terminalMenuRow.modelData ? String(terminalMenuRow.modelData.detail || "") : ""
+                            color: terminalMenuRow.active ? Qt.rgba(0, 0, 0, 0.68) : root.dim
+                            font.pixelSize: 11
+                          }
+
+                          Rectangle {
+                            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                            anchors.rightMargin: 12
+                            width: terminalMenuHint.width + 12
+                            height: 18
+                            radius: 4
+                            color: terminalMenuRow.active ? Qt.rgba(0, 0, 0, 0.18) : Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.06)
+                            T {
+                              id: terminalMenuHint
+                              anchors.centerIn: parent
+                              text: terminalMenuRow.modelData ? String(terminalMenuRow.modelData.hint || "") : ""
+                              color: terminalMenuRow.active ? Qt.rgba(0, 0, 0, 0.82) : root.dim
+                              font.pixelSize: 10
+                            }
+                          }
+                        }
+                      }
+                    }
+
+                    Item { width: parent.width; height: 14 }
+                    Rectangle { width: parent.width; height: 1; color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.08) }
+                    Item {
+                      width: parent.width
+                      height: 34
+                      Row {
+                        anchors.centerIn: parent
+                        spacing: 16
+                        Row {
+                          spacing: 5
+                          Rectangle {
+                            width: 27; height: 18; radius: 5
+                            color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.06)
+                            border.width: 1
+                            border.color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.07)
+                            T { anchors.centerIn: parent; text: "↑↓"; color: root.fg; font.pixelSize: 10 }
+                          }
+                          T { anchors.verticalCenter: parent.verticalCenter; text: "move"; color: root.dim; font.pixelSize: 10 }
+                        }
+                        T { anchors.verticalCenter: parent.verticalCenter; text: "·"; color: root.dim; font.pixelSize: 11 }
+                        Row {
+                          spacing: 5
+                          Rectangle {
+                            width: 42; height: 18; radius: 5
+                            color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.06)
+                            border.width: 1
+                            border.color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.07)
+                            T { anchors.centerIn: parent; text: "enter"; color: root.fg; font.pixelSize: 10 }
+                          }
+                          T { anchors.verticalCenter: parent.verticalCenter; text: "choose"; color: root.dim; font.pixelSize: 10 }
+                        }
+                        T { anchors.verticalCenter: parent.verticalCenter; text: "·"; color: root.dim; font.pixelSize: 11 }
+                        Row {
+                          spacing: 5
+                          Rectangle {
+                            width: 28; height: 18; radius: 5
+                            color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.06)
+                            border.width: 1
+                            border.color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.07)
+                            T { anchors.centerIn: parent; text: "esc"; color: root.fg; font.pixelSize: 10 }
+                          }
+                          T { anchors.verticalCenter: parent.verticalCenter; text: "back"; color: root.dim; font.pixelSize: 10 }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+
+              Rectangle {
+                visible: !root.terminalConfirm && root.terminalCursor !== null
+                  && root.terminalCursor.x >= 0 && root.terminalCursor.x < root.terminalColumns
+                  && root.terminalCursor.y >= 0 && root.terminalCursor.y < root.terminalRows
+                x: root.terminalCursor ? Number(root.terminalCursor.x) * root.terminalCellW : 0
+                y: root.terminalCursor ? Number(root.terminalCursor.y) * root.terminalCellH : 0
+                width: root.terminalCellW; height: root.terminalCellH
+                color: root.accent; opacity: 0.28; z: 5
+                SequentialAnimation on opacity {
+                  running: visible
+                  loops: Animation.Infinite
+                  NumberAnimation { to: 0.06; duration: 620; easing.type: Easing.InOutSine }
+                  NumberAnimation { to: 0.30; duration: 620; easing.type: Easing.InOutSine }
+                }
+              }
+
+              MouseArea {
+                anchors.fill: parent
+                hoverEnabled: false
+                onClicked: terminalFocus.forceActiveFocus()
+              }
+            }
+
+            Row {
+              id: terminalFooter
+              x: root.terminalMargin; y: root.terminalHeight - root.terminalFooterHeight - root.terminalMargin / 2
+              width: root.terminalBodyWidth; height: root.terminalFooterHeight
+              spacing: 8
+              Repeater {
+                model: [
+                  { key: "Esc", value: "menu" },
+                  { key: "Ctrl+C", value: "stop" },
+                  { key: "Ctrl+Shift+C", value: "copy" },
+                  { key: "Ctrl+V", value: "paste" },
+                  { key: "Ctrl+Shift+Q", value: "hide" }
+                ]
+                delegate: Row {
+                  id: shortcutCell
+                  required property var modelData
+                  spacing: 3
+                  T { text: shortcutCell.modelData.key; color: root.accent; font.pixelSize: 9 }
+                  T { text: shortcutCell.modelData.value; color: root.dim; font.pixelSize: 9 }
+                }
+              }
+            }
           }
         }
 
