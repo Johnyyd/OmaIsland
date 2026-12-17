@@ -261,7 +261,11 @@ Item {
   // any transient takeover (volume or a notification can interrupt it and
   // it comes back afterwards) except it stays until toggled off.
   function lyricsOverlayShouldShow() {
+    // Explicit surfaces win: while the launcher or a menu is open the
+    // overlay pauses instead of rendering behind their content, and
+    // resumes when they close (see the change handlers below).
     return lyricsOverlayOn && hasSyncedLines && lyricIndex >= 0
+      && !launcherOpen && !settingsMenuOpen && !trayMenuOpen && !menuSwitching
   }
   function applyLyricsTakeover() {
     if (takeover === "lyrics" && !lyricsOverlayShouldShow()) takeover = ""
@@ -276,6 +280,8 @@ Item {
     applyLyricsTakeover()
   }
   onLyricsOverlayOnChanged: applyLyricsTakeover()
+  onLauncherOpenChanged: applyLyricsTakeover()
+  onMenuSwitchingChanged: applyLyricsTakeover()
   onHasSyncedLinesChanged: applyLyricsTakeover()
   onLyricIndexChanged: {
     applyLyricsTakeover()
@@ -2880,6 +2886,7 @@ Item {
     return out
   }
   onSettingsMenuOpenChanged: {
+    applyLyricsTakeover()
     syncWifiScanner()
     if (!settingsMenuOpen) {
       closeSettingsContext()
@@ -3607,9 +3614,12 @@ Item {
     var name = String(icon || "").split("?")[0]
     return name.slice(-9) === "-symbolic"
   }
-  onTrayMenuOpenChanged: if (trayMenuOpen) {
-    trayNavIndex = -1
-    Qt.callLater(function() { if (keyCatcher) keyCatcher.forceActiveFocus() })
+  onTrayMenuOpenChanged: {
+    applyLyricsTakeover()
+    if (trayMenuOpen) {
+      trayNavIndex = -1
+      Qt.callLater(function() { if (keyCatcher) keyCatcher.forceActiveFocus() })
+    }
   }
   onTrayMenuDepthChanged: trayNavIndex = -1
   onTrayItemsChanged: if (trayMenuOwner && trayItems.indexOf(trayMenuOwner) === -1) closeTrayMenu()
@@ -5196,7 +5206,8 @@ Item {
           // animating width, the height target would balloon while the pill
           // grows from its compact size and then shrink again.
           width: root.targetW - 36
-          visible: root.takeover === "lyrics"
+          visible: root.takeover === "lyrics" && !root.launcherOpen
+            && !root.settingsMenuOpen && !root.trayMenuOpen
           TapHandler { onTapped: root.setLyricsOverlay(false) }
           Column {
             id: lyricOverlayLines
