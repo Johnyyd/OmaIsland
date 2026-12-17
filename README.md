@@ -6,9 +6,9 @@ pulse and title, and the active status glyphs, and expands on hover or click. Wh
 of the way; it slides back down on its own for takeovers, an empty desktop,
 a fresh screenshot, media and a hovering cursor.
 
-![OmaIsland expanded, showing the clock, date and status glyphs](preview.png)
+![OmaIsland expanded, showing the playing track, clock and status glyphs](preview.png)
 
-![The controls card with the volume sliders and the tray apps row](preview-controls.png)
+![The controls card with the audio device pickers, bar-widget chips and the running-apps row](preview-controls.png)
 
 > **A personal fork of OmaIsland.** This pill descends from **Island**, created
 > by **Ezz El Dine Ayman ([@Fantomas175](https://github.com/Fantomas175))** —
