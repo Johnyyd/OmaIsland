@@ -249,6 +249,14 @@ Item {
   // ---- Lyrics: on unless "lyrics": false. Each track is looked up once.
   readonly property bool lyricsEnabled: Settings.lyricsEnabled(settings)
   property bool lyricsOverlayOn: false
+  // Per-track sync offsets (trackKey -> seconds), persisted in Island's
+  // state file. Added to the position before the line lookup, so a
+  // positive offset shows each line earlier.
+  property var lyricsOffsets: ({})
+  readonly property real lyricsOffset: {
+    var v = trackKey !== "" && lyricsOffsets ? Number(lyricsOffsets[trackKey]) : 0
+    return Lyrics.clampOffset(v)
+  }
   readonly property string lyricsUA: "OmaIsland/1.0.0 (+https://github.com/Johnyyd/OmaIsland)"
   property var lyrics: null
   property int lyricsSerial: 0
@@ -256,7 +264,27 @@ Item {
   readonly property int pageCount: lyricsEnabled ? 4 : 3
   readonly property bool hasSyncedLines: !!lyrics && lyrics.lines.length > 0
   readonly property bool hasPlainLines: !!lyrics && lyrics.plain !== ""
-  readonly property int lyricIndex: hasSyncedLines ? Lyrics.activeLine(lyrics.lines, pos + 0.25) : -1
+  readonly property int lyricIndex: hasSyncedLines ? Lyrics.activeLine(lyrics.lines, pos + 0.25 + lyricsOffset) : -1
+  function lyricsOffsetLabel() { return Lyrics.formatOffset(lyricsOffset) }
+  function adjustLyricsOffset(delta) {
+    if (trackKey === "") return
+    var next = Lyrics.clampOffset(lyricsOffset + (Number(delta) || 0))
+    var copy = {}
+    for (var k in lyricsOffsets) copy[k] = lyricsOffsets[k]
+    if (next === 0) {
+      delete copy[trackKey]
+    } else {
+      if (copy[trackKey] === undefined && Object.keys(copy).length >= 200)
+        delete copy[Object.keys(copy)[0]]
+      copy[trackKey] = next
+    }
+    lyricsOffsets = copy
+    saveIslandState()
+  }
+  function clearLyricsOffset() {
+    if (trackKey === "" || lyricsOffset === 0) return
+    adjustLyricsOffset(-lyricsOffset)
+  }
   // The two-line lyrics overlay, inside the pill itself. It behaves like
   // any transient takeover (volume or a notification can interrupt it and
   // it comes back afterwards) except it stays until toggled off.
@@ -617,6 +645,15 @@ Item {
           root.clipPinnedKeys = parsed.clipPinned.map(String).filter(function(k) { return k !== "" }).slice(-1000)
         if (typeof parsed.lyricsOverlay === "boolean")
           root.lyricsOverlayOn = parsed.lyricsOverlay
+        if (parsed.lyricsOffsets && typeof parsed.lyricsOffsets === "object") {
+          var offsets = {}
+          var offsetKeys = Object.keys(parsed.lyricsOffsets).slice(-200)
+          for (var oi = 0; oi < offsetKeys.length; oi++) {
+            var ov = Lyrics.clampOffset(parsed.lyricsOffsets[offsetKeys[oi]])
+            if (ov !== 0) offsets[offsetKeys[oi]] = ov
+          }
+          root.lyricsOffsets = offsets
+        }
         if (typeof parsed.preferWired === "boolean") {
           root.preferWired = parsed.preferWired
           if (root.preferWired) Qt.callLater(function() { root.refreshNetworkInfo(true) })
@@ -654,6 +691,7 @@ Item {
       clipHidden: root.clipHiddenKeys,
       clipPinned: root.clipPinnedKeys,
       lyricsOverlay: root.lyricsOverlayOn,
+      lyricsOffsets: root.lyricsOffsets,
       preferWired: root.preferWired,
       timer: {
         duration: root.timerFocusDuration,
@@ -1551,7 +1589,7 @@ Item {
         mic: root.micOn, cam: root.camOn, caps: root.capsState, page: root.page, pos: root.pos, len: root.len,
         cpu: root.cpuNow, mem: root.memNow, rx: root.rxRate, tx: root.txRate,
         tip: root.tipText, tipPending: root.tipPending, tipCx: root.tipCx, clocks: root.clocks, takeover: root.takeover, expanded: root.expanded, w: root.targetW, h: root.targetH,
-        lyrics: root.lyricsEnabled, lyricIdx: root.lyricIndex, lyricLines: root.hasSyncedLines ? root.lyrics.lines.length : 0,
+        lyrics: root.lyricsEnabled, lyricIdx: root.lyricIndex, lyricOffset: root.lyricsOffset, lyricLines: root.hasSyncedLines ? root.lyrics.lines.length : 0,
         pillW: Math.round(pill.width), pillY: Math.round(pill.y),
         wifi: root.wifiLabel, networkStatus: root.networkStatus, ethernet: root.wiredRows,
         preferWired: root.preferWired, uplink: (root.networkInfo && root.networkInfo.uplink) || null, tailscale: root.tailscaleInfo,
@@ -7618,10 +7656,63 @@ Item {
           Behavior on opacity { NumberAnimation { duration: Style.duration(160) } }
 
           T {
-            x: 18; y: 12; width: parent.width - 36 - overlayChip.width - 10
+            x: 18; y: 12
+            width: parent.width - 36 - overlayChip.width - (root.hasSyncedLines ? offsetGroup.width + 18 : 10)
             text: root.hasMedia ? (root.player.trackArtist !== "" ? root.player.trackArtist + " — " + root.player.trackTitle : root.player.trackTitle) : ""
             elide: Text.ElideRight
             font.pixelSize: 11
+          }
+          Row {
+            id: offsetGroup
+            visible: root.hasSyncedLines
+            anchors { right: overlayChip.left; rightMargin: 8; verticalCenter: overlayChip.verticalCenter }
+            spacing: 4
+            Rectangle {
+              width: 24; height: 24; radius: 12
+              color: root.chip
+              T { anchors.centerIn: parent; text: "−"; color: root.fg; font.pixelSize: 13 }
+              MouseArea {
+                anchors.fill: parent
+                cursorShape: Qt.PointingHandCursor
+                hoverEnabled: true
+                onEntered: root.showTip(strings.t("lyrics.offset"), parent)
+                onExited: root.hideTip(parent)
+                onClicked: root.adjustLyricsOffset(-0.1)
+              }
+            }
+            Rectangle {
+              width: 54; height: 24; radius: 12
+              color: "transparent"
+              border.width: 1
+              border.color: Qt.rgba(root.dim.r, root.dim.g, root.dim.b, 0.55)
+              T {
+                anchors.centerIn: parent
+                text: root.lyricsOffsetLabel()
+                color: root.lyricsOffset !== 0 ? root.fg : root.dim
+                font.pixelSize: 10; font.bold: root.lyricsOffset !== 0
+              }
+              MouseArea {
+                anchors.fill: parent
+                cursorShape: Qt.PointingHandCursor
+                hoverEnabled: true
+                onEntered: root.showTip(strings.t("lyrics.offsetReset"), parent)
+                onExited: root.hideTip(parent)
+                onClicked: root.clearLyricsOffset()
+              }
+            }
+            Rectangle {
+              width: 24; height: 24; radius: 12
+              color: root.chip
+              T { anchors.centerIn: parent; text: "+"; color: root.fg; font.pixelSize: 13 }
+              MouseArea {
+                anchors.fill: parent
+                cursorShape: Qt.PointingHandCursor
+                hoverEnabled: true
+                onEntered: root.showTip(strings.t("lyrics.offset"), parent)
+                onExited: root.hideTip(parent)
+                onClicked: root.adjustLyricsOffset(0.1)
+              }
+            }
           }
           Rectangle {
             id: overlayChip

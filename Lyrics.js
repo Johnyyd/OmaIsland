@@ -175,6 +175,20 @@ function isRecord(value) {
     || value.instrumental === true
 }
 
+// Per-track sync offset in seconds: snapped to 0.1s steps and capped, so a
+// stored value can never push the active line far from the audio.
+function clampOffset(value) {
+  var n = Number(value)
+  if (!isFinite(n)) return 0
+  var snapped = Math.round(n * 10) / 10
+  return Math.max(-2, Math.min(2, snapped))
+}
+
+function formatOffset(value) {
+  var v = clampOffset(value)
+  return (v > 0 ? "+" : "") + v.toFixed(1) + "s"
+}
+
 if (typeof module !== "undefined") {
   module.exports = {
     cleanTitle: cleanTitle,
@@ -184,6 +198,8 @@ if (typeof module !== "undefined") {
     parseSynced: parseSynced,
     activeLine: activeLine,
     build: build,
-    isRecord: isRecord
+    isRecord: isRecord,
+    clampOffset: clampOffset,
+    formatOffset: formatOffset
   }
 }

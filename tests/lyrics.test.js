@@ -130,6 +130,26 @@ test("build caps stored lyrics and parsed lines", () => {
   assert.equal(built.plain, "")
 })
 
+test("clampOffset snaps to 0.1s steps, caps at plus/minus 2s and rejects junk", () => {
+  assert.equal(Lyrics.clampOffset(0), 0)
+  assert.equal(Lyrics.clampOffset(0.14), 0.1)
+  assert.equal(Lyrics.clampOffset(0.15), 0.2)
+  assert.equal(Lyrics.clampOffset(-0.25), -0.2)
+  assert.equal(Lyrics.clampOffset(5), 2)
+  assert.equal(Lyrics.clampOffset(-5), -2)
+  assert.equal(Lyrics.clampOffset("0.3"), 0.3)
+  assert.equal(Lyrics.clampOffset("junk"), 0)
+  assert.equal(Lyrics.clampOffset(null), 0)
+  assert.equal(Lyrics.clampOffset(undefined), 0)
+})
+
+test("formatOffset signs positive values and keeps one decimal", () => {
+  assert.equal(Lyrics.formatOffset(0), "0.0s")
+  assert.equal(Lyrics.formatOffset(0.3), "+0.3s")
+  assert.equal(Lyrics.formatOffset(-1), "-1.0s")
+  assert.equal(Lyrics.formatOffset(9), "+2.0s")
+})
+
 test("isRecord accepts only records with usable lyrics fields", () => {
   assert.equal(Lyrics.isRecord({ syncedLyrics: "x" }), true)
   assert.equal(Lyrics.isRecord({ plainLyrics: "x" }), true)

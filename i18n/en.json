@@ -65,6 +65,8 @@
   "timer.done": "Focus complete",
   "timer.break": "Break time",
   "lyrics.overlay": "Overlay",
+  "lyrics.offset": "Sync offset",
+  "lyrics.offsetReset": "Reset sync offset",
   "timer.silence": "Silence notifications",
   "timer.pomodoro": "Pomodoro",
   "wifi.title": "Wi-Fi",

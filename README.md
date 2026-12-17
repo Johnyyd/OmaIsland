@@ -101,6 +101,9 @@ describe each one in full.
 - **Live lyrics on the pill**: the Overlay chip keeps just the current and next
   line on the pill itself, wrapping long lines and growing the pill to fit
   them; it keeps advancing while the island is idle, and the choice persists.
+  The −/+ chips beside it nudge the sync by 0.1s steps (click the readout to
+  reset); the offset is remembered per track and applies to the card and the
+  overlay alike.
 - **Running apps row and per-window actions**: every open window gets a chip,
   with windows listed per app — focus, minimize, float, pin, move to another
   workspace, close — all keyboard-navigable.
@@ -266,7 +269,9 @@ off. The lyrics card's Overlay chip (or `lyricsoverlay` over IPC) keeps just
 the current and next lyric lines on the pill itself whenever the track has
 synced lyrics; long lines wrap and the pill grows to fit them, and tapping
 the pill (or Escape) turns the overlay off. The choice persists across shell
-restarts. Escape folds a service menu away, and
+restarts. The −/+ chips beside it shift the sync in 0.1s steps (the readout
+shows the current offset and resets it when clicked), remembered per track,
+for badly timed LRC files. Escape folds a service menu away, and
 pressing its shortcut again toggles it closed.
 
 `SUPER + ALT + SPACE` replaces the dock's Apps panel; `SUPER + SPACE` keeps
