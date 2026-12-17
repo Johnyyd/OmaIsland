@@ -48,7 +48,7 @@ function spriteFrameCount(value) {
   if (!isRecord(value)) return 5
   var n = Math.round(Number(value.spriteFrames))
   if (!isFinite(n)) return 5
-  return Math.max(1, Math.min(16, n))
+  return Math.max(1, Math.min(32, n))
 }
 
 // fill(entry, saved) returns:

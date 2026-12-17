@@ -131,12 +131,13 @@ describe each one in full.
   used/total, a usage bar and the disk model; swap, loop images and LUKS
   containers are folded into their filesystems. Clicking a mounted volume
   opens it in the file manager.
-- **An 8-bit cat at the pill's right edge**: while the pill idles compact it
-  lies still (frame 1) when nothing is playing and dances through frames
-  2–4 while music plays; it keeps dancing at the right edge of the lyrics
-  overlay pill too, with the lines giving it room. Bring your own character
-  with `spriteSheet` — see [Custom sprite sheet](#custom-sprite-sheet) — or
-  turn it off with `"sprite": false`.
+- **An 8-bit sprite at the pill's right edge** (the bundled Frieren sheet):
+  while the pill idles compact it lies still (frame 1) when nothing is
+  playing and plays frames 2–N while music plays; it keeps animating at the
+  right edge of the lyrics overlay pill too, with the lines giving it room.
+  Bring your own character with `spriteSheet` — see
+  [Custom sprite sheet](#custom-sprite-sheet) — or turn it off with
+  `"sprite": false`.
 - **Performance and feel**: idle hot paths trimmed, icon caching, cheaper glow,
   no cursor polling while idle, and smoother hover-in/retract.
 
@@ -448,8 +449,8 @@ The plugin reads its own entry in `~/.config/omarchy/shell.json` and follows edi
 | `autoHide` | `true` | Tuck the pill up into the top edge when idle, leaving a 3px sliver, so it does not cover app content. It comes back on its own for a hover on the sliver, any takeover, an empty desktop (the home page has no windows to cover), a new screenshot in `~/Pictures/Screenshots` (or `OMARCHY_SCREENSHOT_DIR`), media starting and track changes. It stays down while you are using it: a panel opened from the controls card holds it open, and a lost hover gets a 700ms grace before the tuck. Set to `false` to keep the pill always visible. |
 | `lyrics` | `true` | Live lyrics on a fourth card, highlighted in time with the track; tap a line to seek. On unless set to `false`. Looks each track up on `https://lrclib.net` once while it plays, using the player's track metadata. |
 | `sprite` | `true` | The 8-bit sprite at the right edge of the compact pill: lying still while nothing plays, dancing while music does. Set to `false` to hide it (and shrink the pill back). |
-| `spriteSheet` | bundled cat | Custom sprite sheet image; see [Custom sprite sheet](#custom-sprite-sheet). A path that fails to load falls back to the bundled cat. |
-| `spriteFrames` | `4` | Number of frames in the sheet (frame 1 idle, 2–N the dance loop), clamped to 1–16. |
+| `spriteSheet` | bundled Frieren sheet | Custom sprite sheet image; see [Custom sprite sheet](#custom-sprite-sheet). A path that fails to load falls back to the bundled sheet. |
+| `spriteFrames` | `4` | Number of frames in the sheet (frame 1 idle, 2–N the animation loop), clamped to 1–32. |
 | `weather` | `false` | Show the current temperature in the pill. The Weather menu is always available and fetches `https://wttr.in/<place>?format=j1` on open; `<place>` is empty for IP lookup. With this on it also refreshes every 30 minutes. Your IP is visible to that service. |
 | `clocks` | `[]` | Up to 3 world clocks. `tz` is an IANA timezone name. With none configured, the World clock menu follows the Elsewhen widget on the bar. |
 
