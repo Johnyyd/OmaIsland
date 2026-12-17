@@ -80,3 +80,33 @@ test("lyrics are on unless the entry explicitly disables them", () => {
     assert.equal(Settings.lyricsEnabled(value), true)
   }
 })
+
+test("sprite is on unless explicitly disabled, like lyrics", () => {
+  assert.equal(Settings.spriteEnabled({}), true)
+  assert.equal(Settings.spriteEnabled({ sprite: true }), true)
+  assert.equal(Settings.spriteEnabled({ sprite: false }), false)
+  for (const value of [undefined, null, "x", 3, [], true]) {
+    assert.equal(Settings.spriteEnabled(value), true)
+  }
+})
+
+test("sprite sheet path only accepts a non-empty string", () => {
+  assert.equal(Settings.spriteSheetPath({ spriteSheet: "~/sprites/cat.png" }), "~/sprites/cat.png")
+  assert.equal(Settings.spriteSheetPath({ spriteSheet: "  assets/cat.png " }), "assets/cat.png")
+  assert.equal(Settings.spriteSheetPath({}), "")
+  assert.equal(Settings.spriteSheetPath({ spriteSheet: "" }), "")
+  assert.equal(Settings.spriteSheetPath({ spriteSheet: "   " }), "")
+  assert.equal(Settings.spriteSheetPath({ spriteSheet: 42 }), "")
+  assert.equal(Settings.spriteSheetPath(null), "")
+})
+
+test("sprite frame count defaults to 4 and clamps to 1..16", () => {
+  assert.equal(Settings.spriteFrameCount({}), 4)
+  assert.equal(Settings.spriteFrameCount({ spriteFrames: 1 }), 1)
+  assert.equal(Settings.spriteFrameCount({ spriteFrames: 6 }), 6)
+  assert.equal(Settings.spriteFrameCount({ spriteFrames: 0 }), 1)
+  assert.equal(Settings.spriteFrameCount({ spriteFrames: 99 }), 16)
+  assert.equal(Settings.spriteFrameCount({ spriteFrames: "3" }), 3)
+  assert.equal(Settings.spriteFrameCount({ spriteFrames: "junk" }), 4)
+  assert.equal(Settings.spriteFrameCount(null), 4)
+})

@@ -30,6 +30,27 @@ function lyricsEnabled(value) {
   return !(isRecord(value) && value.lyrics === false)
 }
 
+// The idle sprite is on unless explicitly turned off, like lyrics.
+function spriteEnabled(value) {
+  return !(isRecord(value) && value.sprite === false)
+}
+
+// A custom sprite sheet path; empty means the bundled cat. Only a non-empty
+// string counts — anything else falls back to the default sheet.
+function spriteSheetPath(value) {
+  if (!isRecord(value) || typeof value.spriteSheet !== "string") return ""
+  return value.spriteSheet.trim()
+}
+
+// Frame count of the sheet (frame 1 idle, 2..N the animation chain),
+// clamped so a stray value cannot break the display width math.
+function spriteFrameCount(value) {
+  if (!isRecord(value)) return 4
+  var n = Math.round(Number(value.spriteFrames))
+  if (!isFinite(n)) return 4
+  return Math.max(1, Math.min(16, n))
+}
+
 // fill(entry, saved) returns:
 //   settings: what the island should use now. The entry's own keys win, so an
 //             explicit "lyrics": false still turns lyrics off; keys the entry
@@ -62,5 +83,5 @@ function fill(entry, saved) {
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { isRecord: isRecord, copy: copy, equal: equal, fill: fill, lyricsEnabled: lyricsEnabled }
+  module.exports = { isRecord: isRecord, copy: copy, equal: equal, fill: fill, lyricsEnabled: lyricsEnabled, spriteEnabled: spriteEnabled, spriteSheetPath: spriteSheetPath, spriteFrameCount: spriteFrameCount }
 }
