@@ -61,15 +61,6 @@ test("bounds notification strings while preserving markup-shaped text literally"
   assert.equal(BatteryModel.notificationText("abcdef", 3), "abc")
 })
 
-test("keeps actionable notification buttons while excluding default and settings entries", () => {
-  assert.deepEqual(BatteryModel.notificationActions([
-    "default", "Open", "reply", "Reply", "settings", "Settings", "archive", "Archive"
-  ]), [
-    { label: "Reply", index: 1 },
-    { label: "Archive", index: 2 }
-  ])
-})
-
 test("localizes numeric portions without changing battery units", () => {
   assert.equal(BatteryModel.localizeReading("10.9W", (value, decimals) =>
     Number(value).toFixed(decimals).replace(".", ",")), "10,9W")

@@ -61,22 +61,6 @@ function notificationText(value, limit) {
   return text.slice(0, maxLength)
 }
 
-function notificationActions(rawActions) {
-  var actions = []
-  var pairs = Array.isArray(rawActions) ? rawActions : []
-  for (var i = 0; i + 1 < pairs.length && actions.length < 4; i += 2) {
-    var actionId = String(pairs[i] || "")
-    var label = String(pairs[i + 1] || "")
-    if (actionId.toLowerCase() === "default" || actionId.toLowerCase() === "settings"
-        || label.toLowerCase() === "settings") continue
-    actions.push({
-      label: notificationText(label || actionId || "Action", 80),
-      index: actions.length + 1
-    })
-  }
-  return actions
-}
-
 function localizeReading(raw, formatNumber) {
   var format = typeof formatNumber === "function" ? formatNumber : function(value) { return String(value) }
   return String(raw === undefined || raw === null ? "" : raw).replace(/\d+(?:\.\d+)?/g, function(value) {
@@ -92,7 +76,6 @@ if (typeof module !== "undefined") {
     parseProfiles: parseProfiles,
     safeIconName: safeIconName,
     notificationText: notificationText,
-    notificationActions: notificationActions,
     localizeReading: localizeReading
   }
 }

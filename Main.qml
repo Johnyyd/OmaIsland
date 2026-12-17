@@ -445,7 +445,7 @@ Item {
   property string wifiPromptError: ""
   property int page: 0
   // Launcher: the pill becomes a search field for apps, files, folders and
-  // the web. Opened by Super+Space through the `launcher` IPC command.
+  // the web. Opened by Super+Alt+Space through the `launcher` IPC command.
   property bool launcherOpen: false
   property string launcherQuery: ""
   property int launcherIndex: 0
@@ -586,15 +586,12 @@ Item {
   //      actions keeps the shell's toast alive until the card closes.
   property int nStage: 0
   property var nStrings: []
-  property var nActions: []
   property bool nInString: false
   property string nStringBuf: ""
   function pushNotificationString(val) {
     if (root.nStage === 1) {
       root.nStrings.push(val.slice(0, 512))
       if (root.nStrings.length === 4) root.nStage = 2
-    } else if (root.nActions.length < 20) {
-      root.nActions.push(val.slice(0, 128))
     }
   }
   Process {
@@ -607,7 +604,6 @@ Item {
           if (line.indexOf("member=Notify") !== -1) {
             root.nStage = 1
             root.nStrings = []
-            root.nActions = []
             root.nInString = false
             root.nStringBuf = ""
           }
@@ -4691,12 +4687,13 @@ Item {
   //      scratch special workspace (tagged with where it came from) so
   //      the desktop shows through; toggling again puts them all back.
   //      Pinned windows stay put.
+  readonly property string peekTagPrefix: "island-peek-"
   readonly property string peekDesktopScript: [
     "clients=$(hyprctl clients -j)",
-    "tagged=$(echo \"$clients\" | jq -r '.[] | select(.tags[]? | test(\"^island-peek-[0-9]+$\")) | .address' | head -1)",
+    "tagged=$(echo \"$clients\" | jq -r '.[] | select(.tags[]? | test(\"^" + root.peekTagPrefix + "[0-9]+$\")) | .address' | head -1)",
     "if [ -n \"$tagged\" ]; then",
-    "  echo \"$clients\" | jq -r '.[] | select(.tags[]? | test(\"^island-peek-[0-9]+$\")) | [.address, (.tags[] | select(test(\"^island-peek-[0-9]+$\")))] | @tsv' | while IFS=$'\\t' read -r addr tag; do",
-    "    ws=${tag#island-peek-}",
+    "  echo \"$clients\" | jq -r '.[] | select(.tags[]? | test(\"^" + root.peekTagPrefix + "[0-9]+$\")) | [.address, (.tags[] | select(test(\"^" + root.peekTagPrefix + "[0-9]+$\")))] | @tsv' | while IFS=$'\\t' read -r addr tag; do",
+    "    ws=${tag#" + root.peekTagPrefix + "}",
     "    hyprctl dispatch \"hl.dsp.window.tag({ tag = \\\"-" + "$tag" + "\\\", window = \\\"address:$addr\\\" })\" >/dev/null",
     "    hyprctl dispatch \"hl.dsp.window.move({ workspace = \\\"$ws\\\", follow = false, window = \\\"address:$addr\\\" })\" >/dev/null",
     "  done",
@@ -4704,7 +4701,7 @@ Item {
     "  ws=$(hyprctl activeworkspace -j | jq .id)",
     "  [[ $ws =~ ^[0-9]+$ ]] || exit 0",
     "  echo \"$clients\" | jq -r --argjson ws \"$ws\" '.[] | select(.mapped == true and .pinned == false and .workspace.id == $ws) | .address' | while read -r addr; do",
-    "    hyprctl dispatch \"hl.dsp.window.tag({ tag = \\\"+island-peek-$ws\\\", window = \\\"address:$addr\\\" })\" >/dev/null",
+    "    hyprctl dispatch \"hl.dsp.window.tag({ tag = \\\"+" + root.peekTagPrefix + "$ws\\\", window = \\\"address:$addr\\\" })\" >/dev/null",
     "    hyprctl dispatch \"hl.dsp.window.move({ workspace = \\\"special:peek\\\", follow = false, window = \\\"address:$addr\\\" })\" >/dev/null",
     "  done",
     "fi"
