@@ -4696,7 +4696,8 @@ Item {
     if (menuSwitching) return compactW
     if (launcherOpen) return launcherWidth
     if (trayMenuOpen) return maxCardW
-    if (takeover === "notif" || takeover === "screenshot" || takeover === "lyrics") return 380
+    if (takeover === "notif" || takeover === "screenshot") return 380
+    if (takeover === "lyrics") return spriteOn ? 380 + spriteW + 10 : 380
     if (takeover === "timer") return 300
     if (takeover === "volume" || takeover === "brightness") return 260
     if (takeover === "charging" || takeover === "unplugged") return 284
@@ -5360,12 +5361,13 @@ Item {
         // ---- Lyrics overlay: current and next line, inside the pill.
         //      Tapping the pill turns it off (the lyrics-page chip too).
         Column {
-          anchors { left: parent.left; leftMargin: 18; verticalCenter: parent.verticalCenter }
+          anchors.centerIn: parent
           // Wrapping needs the final pill width up front: keyed off the
           // animating width, the height target would balloon while the pill
-          // grows from its compact size and then shrink again. The sprite
-          // keeps the right-hand slot, so the text stops short of it.
-          width: root.targetW - 36 - (root.spriteOn ? root.spriteW + 10 : 0)
+          // grows from its compact size and then shrink again. With the
+          // sprite on, the pill grows by its slot and the text stays
+          // centred in the pill, stopping exactly where the sprite starts.
+          width: root.spriteOn ? root.targetW - 28 - 2 * root.spriteW : root.targetW - 36
           visible: root.takeover === "lyrics" && !root.launcherOpen
             && !root.settingsMenuOpen && !root.trayMenuOpen
           TapHandler { onTapped: root.setLyricsOverlay(false) }
