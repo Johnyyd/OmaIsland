@@ -293,6 +293,7 @@ Item {
     // overlay pauses instead of rendering behind their content, and
     // resumes when they close (see the change handlers below).
     return lyricsOverlayOn && hasSyncedLines && lyricIndex >= 0
+      && (!(fullscreenActive && fullscreenTuck) || hovered)
       && !launcherOpen && !settingsMenuOpen && !trayMenuOpen && !menuSwitching
   }
   function applyLyricsTakeover() {
@@ -481,7 +482,9 @@ Item {
   property int launcherSearchSerial: 0
   readonly property real launcherWidth: root.launcherMenuView ? 520 : 640
   readonly property real launcherHeight: root.launcherMenuView ? 500 : 420
-  readonly property bool expanded: !menuSwitching && (hovered || peek || forcedOpen || settingsMenuOpen || trayMenuOpen || wifiPromptOpen || launcherOpen)
+  readonly property bool expanded: !menuSwitching
+    && (hovered || (peek && !(fullscreenActive && fullscreenTuck)) || forcedOpen
+        || settingsMenuOpen || trayMenuOpen || wifiPromptOpen || launcherOpen)
   Timer { id: forcedTimer; interval: 30000; onTriggered: root.forcedOpen = false }
   Timer {
     id: settingsMenuSwitchTimer
@@ -536,6 +539,7 @@ Item {
       if (root.wifiPromptOpen && root.wifiPromptBusy) return
       root.hovered = false
       root.forcedOpen = false
+      root.applyLyricsTakeover()
       if (root.settingsMenuOpen) root.closeSettingsMenu()
       if (root.trayMenuOpen) root.closeTrayMenu()
     }
@@ -1042,10 +1046,26 @@ Item {
 
   // ---- Workspace switch
   property string lastWs: ""
+  property string pendingWorkspaceToast: ""
   readonly property string wsName: Hyprland.focusedWorkspace ? String(Hyprland.focusedWorkspace.name) : ""
+  Timer {
+    id: workspaceToastTimer
+    interval: 120
+    onTriggered: {
+      var name = root.pendingWorkspaceToast
+      root.pendingWorkspaceToast = ""
+      if (name !== "" && name === root.wsName && !root.fullscreenActive)
+        root.showTakeover("workspace", "󰍹", name, "", 0, 1000)
+    }
+  }
   onWsNameChanged: {
     if (wsName === "") return
-    if (lastWs !== "" && wsName !== lastWs) showTakeover("workspace", "󰍹", wsName, "", 0, 1000)
+    if (lastWs !== "" && wsName !== lastWs) {
+      fullscreenExitTimer.stop()
+      fullscreenExitReveal = false
+      pendingWorkspaceToast = wsName
+      workspaceToastTimer.restart()
+    }
     lastWs = wsName
   }
 
@@ -4586,18 +4606,46 @@ Item {
     // The foreign-toplevel manager tracks the active window even when
     // HyprlandToplevel.activated goes stale right after the shell starts.
     var active = ToplevelManager.activeToplevel
-    if (active) return active.fullscreen === true
-    var values = Hyprland.toplevels ? Hyprland.toplevels.values : []
+    if (active && active.fullscreen === true) return true
+    // On a workspace switch, activeToplevel can briefly still refer to the
+    // previous window. Check the newly focused workspace before rendering its
+    // workspace takeover.
+    var ws = Hyprland.focusedWorkspace
+    var values = ws && ws.toplevels ? ws.toplevels.values : []
     for (var i = 0; i < values.length; i++) {
       var t = values[i]
-      if (!t || !t.activated) continue
+      if (!t) continue
       var surface = t.wayland
       if (surface && surface.fullscreen === true) return true
     }
     return false
   }
   readonly property bool fullscreenTuck: !(settings && settings.tuckFullscreen === false)
-  onFullscreenActiveChanged: if (!fullscreenActive && fullscreenTuck) peekPop(3000)
+  property bool fullscreenExitReveal: false
+  Timer {
+    id: fullscreenExitTimer
+    interval: 3000
+    onTriggered: root.fullscreenExitReveal = false
+  }
+  onFullscreenActiveChanged: {
+    if (fullscreenActive) {
+      workspaceToastTimer.stop()
+      pendingWorkspaceToast = ""
+      if (takeover === "workspace") endTakeover()
+      fullscreenExitTimer.stop()
+      fullscreenExitReveal = false
+      applyLyricsTakeover()
+    } else if (fullscreenTuck && pendingWorkspaceToast === ""
+               && !workspaceToastTimer.running && takeover !== "workspace") {
+      fullscreenExitReveal = true
+      fullscreenExitTimer.restart()
+      applyLyricsTakeover()
+    } else {
+      fullscreenExitTimer.stop()
+      fullscreenExitReveal = false
+      applyLyricsTakeover()
+    }
+  }
   readonly property real tuckedPeek: 3
   readonly property real hoverMargin: 24
   readonly property bool desktopEmpty: {
@@ -4625,7 +4673,7 @@ Item {
   // expands the pill as usual.
   readonly property bool tucked: !menuSwitching && !expanded && !panelOpen
     && ((fullscreenActive && fullscreenTuck)
-        || (autoHide && !desktopEmpty && takeover === "" && !timerActive))
+        || (autoHide && !desktopEmpty && takeover === "" && !timerActive && !fullscreenExitReveal))
   function peekPop(ms) {
     peek = true
     peekTimer.interval = Math.max(1000, ms || 3000)
@@ -4898,6 +4946,7 @@ Item {
 
   readonly property real targetW: {
     if (menuSwitching) return compactW
+    if (fullscreenActive && fullscreenTuck && !expanded) return compactW
     if (launcherOpen) return launcherWidth
     if (trayMenuOpen) return maxCardW
     if (takeover === "notif" || takeover === "screenshot") return 380
@@ -4912,6 +4961,7 @@ Item {
   }
   readonly property real targetH: {
     if (menuSwitching) return compactH
+    if (fullscreenActive && fullscreenTuck && !expanded) return compactH
     if (launcherOpen) return launcherHeight
     if (trayMenuOpen) {
       if (trayWindowMoveOpen) return 118
@@ -5217,10 +5267,12 @@ Item {
         id: islandHover
         Component.onCompleted: parent = win.contentItem
         onHoveredChanged: {
+          if (root.takeover === "workspace" || root.pendingWorkspaceToast !== "") return
           if (hovered) {
             leaveTimer.stop()
             root.forcedOpen = false
             root.hovered = true
+            root.applyLyricsTakeover()
           } else {
             leaveTimer.restart()
           }
@@ -5252,7 +5304,7 @@ Item {
     Rectangle {
       id: pill
       anchors.horizontalCenter: parent.horizontalCenter
-      y: root.tucked ? root.tuckedPeek - root.compactH : root.topGap
+      y: root.tucked ? root.tuckedPeek - root.targetH : root.topGap
       color: root.surfaceColor
       clip: true
       width: root.targetW
@@ -5417,7 +5469,7 @@ Item {
             }
           }
           Item {
-            visible: root.spriteOn && !root.tucked
+            visible: root.spriteOn && !root.tucked && root.takeover === ""
             width: root.spriteOn ? root.spriteW : 0
             height: 32
             anchors.verticalCenter: parent.verticalCenter
@@ -5571,7 +5623,7 @@ Item {
         // ---- Lyrics overlay: current and next line, inside the pill.
         //      Tapping the pill turns it off (the lyrics-page chip too).
         Item {
-          visible: root.takeover === "lyrics" && root.overlayThumbOn
+          visible: root.takeover === "lyrics" && root.lyricsOverlayShouldShow() && root.overlayThumbOn
           anchors { left: parent.left; leftMargin: 10; verticalCenter: parent.verticalCenter }
           width: 44; height: 44
           Rectangle {
@@ -5626,7 +5678,7 @@ Item {
           // centred in the pill, stopping exactly where the sprite starts.
           width: root.spriteOn ? root.targetW - 28 - 2 * root.spriteW
             : root.targetW - 36 - (root.overlayThumbOn ? 72 : 0)
-          visible: root.takeover === "lyrics" && !root.launcherOpen
+          visible: root.takeover === "lyrics" && root.lyricsOverlayShouldShow() && !root.launcherOpen
             && !root.settingsMenuOpen && !root.trayMenuOpen
           TapHandler { onTapped: root.setLyricsOverlay(false) }
           Column {
@@ -5660,7 +5712,7 @@ Item {
 
         // The sprite keeps dancing at the overlay pill's right edge.
         Item {
-          visible: root.takeover === "lyrics" && root.spriteOn
+          visible: root.takeover === "lyrics" && root.lyricsOverlayShouldShow() && root.spriteOn
           anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
           width: root.spriteW; height: 32
           clip: true
