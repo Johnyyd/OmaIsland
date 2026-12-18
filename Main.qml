@@ -706,6 +706,13 @@ Item {
             root.timerRemaining = Math.round(Number(t.remaining))
           }
         }
+        if (!root.shutdownEndAt && isFinite(Number(parsed.shutdownAt))
+            && Number(parsed.shutdownAt) > Date.now()) {
+          var shutdownPreset = SystemModel.shutdownMinutes(parsed.shutdownPreset)
+          root.shutdownEndAt = Number(parsed.shutdownAt)
+          root.shutdownPreset = shutdownPreset > 0 ? shutdownPreset : 30
+          root.shutdownRemaining = SystemModel.secondsUntil(root.shutdownEndAt, Date.now())
+        }
       }
     }
     onLoadFailed: root.notifLastSeen = Math.max(root.notifLastSeen, Date.now() / 1000)
@@ -731,7 +738,9 @@ Item {
         endAt: Math.round(root.timerEndAt || 0),
         pomodoro: root.timerPomodoro,
         silence: root.timerSilence
-      }
+      },
+      shutdownAt: Math.round(root.shutdownEndAt || 0),
+      shutdownPreset: root.shutdownPreset
     })
     if (data !== notifSeenFile.text()) notifSeenFile.setText(data)
   }
@@ -1683,6 +1692,8 @@ Item {
         wifi: root.wifiLabel, networkStatus: root.networkStatus, ethernet: root.wiredRows,
         preferWired: root.preferWired, uplink: (root.networkInfo && root.networkInfo.uplink) || null, tailscale: root.tailscaleInfo,
         bt: root.btLabel, bright: Math.round(Math.max(0, root.brightVal) * 100), tucked: root.tucked, home: root.desktopEmpty, peek: root.peek,
+        fullscreen: root.fullscreenActive, fullscreenTuck: root.fullscreenTuck,
+        shutdownAt: root.shutdownEndAt, shutdownPreset: root.shutdownPreset, shutdownRemain: root.shutdownRemaining,
         accessories: root.accessoryDevices.map(function(d) {
           return { name: root.accessoryName(d), type: UPowerDeviceType.toString(d.type), pct: root.accessoryPercent(d) }
         }),
@@ -4567,6 +4578,25 @@ Item {
 
   // ---- Auto-hide: tuck into the edge unless there is something to show.
   readonly property bool autoHide: !(settings && settings.autoHide === false)
+  // A focused full-screen window (movie, presentation, game) owns the whole
+  // screen, so the pill tucks away instead of floating over the content. The
+  // sliver stays hoverable like any other tuck, so moving the pointer there
+  // brings it back until the pointer leaves again.
+  readonly property bool fullscreenActive: {
+    // The foreign-toplevel manager tracks the active window even when
+    // HyprlandToplevel.activated goes stale right after the shell starts.
+    var active = ToplevelManager.activeToplevel
+    if (active) return active.fullscreen === true
+    var values = Hyprland.toplevels ? Hyprland.toplevels.values : []
+    for (var i = 0; i < values.length; i++) {
+      var t = values[i]
+      if (!t || !t.activated) continue
+      var surface = t.wayland
+      if (surface && surface.fullscreen === true) return true
+    }
+    return false
+  }
+  readonly property bool fullscreenTuck: !(settings && settings.tuckFullscreen === false)
   readonly property real tuckedPeek: 3
   readonly property real hoverMargin: 24
   readonly property bool desktopEmpty: {
@@ -4589,9 +4619,12 @@ Item {
     return false
   }
   // A running (or paused mid-way) focus timer holds the pill up so its
-  // countdown stays glanceable instead of tucking away.
-  readonly property bool tucked: autoHide && !menuSwitching && !desktopEmpty
-    && takeover === "" && !expanded && !panelOpen && !timerActive
+  // countdown stays glanceable instead of tucking away. A focused full-screen
+  // window overrides that and every takeover; hovering or opening a menu still
+  // expands the pill as usual.
+  readonly property bool tucked: !menuSwitching && !expanded && !panelOpen
+    && ((fullscreenActive && fullscreenTuck)
+        || (autoHide && !desktopEmpty && takeover === "" && !timerActive))
   function peekPop(ms) {
     peek = true
     peekTimer.interval = Math.max(1000, ms || 3000)
@@ -4653,6 +4686,14 @@ Item {
   // The DND state from before a focus run silenced notifications, or null
   // when no run has captured it (nothing to restore).
   property var timerResumeDnd: null
+  // Scheduled shutdown: a transient systemd user timer runs
+  // `omarchy-system shutdown` after the chosen 30/60-minute span. Island keeps
+  // the deadline for its countdown chip and cancels the same unit on tap.
+  // Unlike the focus timer this may fire while the pill is tucked, since the
+  // point is to walk away from the machine.
+  property double shutdownEndAt: 0
+  property int shutdownPreset: 0
+  property int shutdownRemaining: 0
   readonly property bool timerActive: timerRunning
     || (timerRemaining > 0 && timerRemaining < timerDuration)
   Timer {
@@ -4750,6 +4791,78 @@ Item {
     showTakeover("timer", "", strings.t("timer.done"), timerFormat(finishedDuration), 0, 6000)
     if (takeover !== "timer") peekPop(3000)
   }
+  function shutdownScheduleScript(minutes) {
+    var mins = SystemModel.shutdownMinutes(minutes)
+    if (mins <= 0) return ""
+    // Stop any stale unit first so a new preset replaces an armed one.
+    return "systemctl --user stop oma-island-shutdown.timer oma-island-shutdown.service 2>/dev/null; "
+      + "systemd-run --user --quiet --collect --unit=oma-island-shutdown "
+      + "--description='OmaIsland scheduled shutdown' "
+      + "--timer-property=AccuracySec=1s --on-active=" + mins + "min "
+      + "omarchy-system shutdown"
+  }
+  function shutdownCancelScript() {
+    return "systemctl --user stop oma-island-shutdown.timer oma-island-shutdown.service 2>/dev/null; "
+      + "systemctl --user reset-failed oma-island-shutdown.timer oma-island-shutdown.service 2>/dev/null; exit 0"
+  }
+  function toggleShutdown(minutes) {
+    var mins = SystemModel.shutdownMinutes(minutes)
+    if (mins <= 0 || shutdownProc.running) return
+    if (root.shutdownEndAt > 0 && root.shutdownPreset === mins) {
+      shutdownProc.cancelling = true
+      shutdownProc.command = ["sh", "-c", root.shutdownCancelScript()]
+      shutdownProc.running = true
+      return
+    }
+    shutdownProc.cancelling = false
+    shutdownProc.minutes = mins
+    shutdownProc.command = ["sh", "-c", root.shutdownScheduleScript(mins)]
+    shutdownProc.running = true
+  }
+  Process {
+    id: shutdownProc
+    property int minutes: 0
+    property bool cancelling: false
+    onExited: function(code) {
+      if (code !== 0) {
+        // A failed reschedule has already stopped any earlier unit, so do not
+        // keep showing a deadline that systemd no longer holds.
+        if (!shutdownProc.cancelling && root.shutdownEndAt > 0) {
+          root.shutdownEndAt = 0
+          root.shutdownPreset = 0
+          root.shutdownRemaining = 0
+          root.saveIslandState()
+        }
+        return
+      }
+      if (shutdownProc.cancelling) {
+        root.shutdownEndAt = 0
+        root.shutdownPreset = 0
+        root.shutdownRemaining = 0
+      } else {
+        root.shutdownEndAt = Date.now() + shutdownProc.minutes * 60000
+        root.shutdownPreset = shutdownProc.minutes
+        root.shutdownRemaining = shutdownProc.minutes * 60
+      }
+      root.saveIslandState()
+    }
+  }
+  Timer {
+    id: shutdownSyncTimer
+    interval: 1000
+    repeat: true
+    triggeredOnStart: true
+    running: root.settingsMenuOpen && root.settingsFocus === "timer" && root.shutdownEndAt > 0
+    onTriggered: {
+      var left = SystemModel.secondsUntil(root.shutdownEndAt, Date.now())
+      root.shutdownRemaining = left
+      if (left <= 0) {
+        root.shutdownEndAt = 0
+        root.shutdownPreset = 0
+        root.saveIslandState()
+      }
+    }
+  }
 
   // ---- Peek Desktop: sweep every window of the active workspace onto a
   //      scratch special workspace (tagged with where it came from) so
@@ -4814,6 +4927,7 @@ Item {
     if (takeover === "workspace" || takeover === "caps") return 44
     if (settingsMenuOpen) {
       if (settingsFocus === "battery" && root.accessoryCount > 0) return maxCardH + 20
+      if (settingsFocus === "timer") return maxCardH + 48
       if (settingsFocus === "wifi" && root.wifiMenuExtra > 0) {
         var wifiCount = root.wifiNetworkRows.length
         var wifiListH = wifiCount > 0 ? Math.min(wifiCount * 27 - 2, maxCardH - 54 - 16 - 8) : 0
@@ -7787,6 +7901,44 @@ Item {
                   anchors.fill: parent
                   cursorShape: Qt.PointingHandCursor
                   onClicked: root.timerReset()
+                }
+              }
+            }
+            Rectangle {
+              anchors.horizontalCenter: parent.horizontalCenter
+              width: parent.width * 0.72; height: 1
+              color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.12)
+            }
+            Row {
+              anchors.horizontalCenter: parent.horizontalCenter
+              spacing: 8
+              T {
+                anchors.verticalCenter: parent.verticalCenter
+                text: strings.t("timer.shutdown")
+                font.pixelSize: 11
+              }
+              Repeater {
+                model: [30, 60]
+                delegate: Rectangle {
+                  required property int modelData
+                  readonly property bool active: root.shutdownEndAt > 0 && root.shutdownPreset === modelData
+                  width: shutdownLabel.implicitWidth + 24; height: 28; radius: 14
+                  color: active ? root.chip : "transparent"
+                  border.width: 1
+                  border.color: active ? root.fg : Qt.rgba(root.dim.r, root.dim.g, root.dim.b, 0.55)
+                  T {
+                    id: shutdownLabel
+                    anchors.centerIn: parent
+                    text: active
+                      ? strings.t("timer.shutdownChip").arg(modelData) + " · " + root.timerFormat(root.shutdownRemaining)
+                      : strings.t("timer.shutdownChip").arg(modelData)
+                    color: root.fg; font.pixelSize: 11; font.bold: active
+                  }
+                  MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.toggleShutdown(modelData)
+                  }
                 }
               }
             }

@@ -50,7 +50,9 @@ in this fork are in the next section.
   sender actions, open the default action from the notification text, and
   dismiss only that notification instead of clearing the whole queue.
 - Auto-hide: the pill tucks into the top edge when idle and comes back for
-  takeovers, the empty desktop, screenshots, media and hover.
+  takeovers, the empty desktop, screenshots, media and hover. A focused
+  full-screen window (movie, presentation, game) tucks it too, over any
+  takeover or running timer; moving onto the top sliver brings it back.
 - Plugging in the charger plays a green arrival: the battery fills, a bolt pops
   in and a light sweeps across it, with the current percentage and time to full.
   Unplugging gets a quieter "On battery" flash.
@@ -92,7 +94,9 @@ describe each one in full.
   clipboard plugin's own helpers.
 - **Focus mode**: the 15/25/50-minute timer can silence notifications for the
   run (auto-DND, restored afterwards), roll into a 5-minute Pomodoro break, and
-  survive a shell restart; the countdown rides on the compact pill.
+  survive a shell restart; the countdown rides on the compact pill. The same
+  menu schedules a shutdown in 30 or 60 minutes through a transient systemd
+  user timer, tap the armed chip again to cancel it.
 - **Screenshot takeovers**: a new screenshot takes over the pill with its
   thumbnail and file name; tap it to open the image.
 - **Peek Desktop**: one chip sweeps every non-pinned window of the active
@@ -330,7 +334,13 @@ Two chips under the presets toggle automatic notification silencing for focus
 runs (restored afterwards, or immediately when switched off mid-run) and
 Pomodoro mode, which rolls straight into a 5-minute break and stops there
 for the next round. The timer's end time persists in Island's state file, so
-a restart resumes the countdown instead of losing it. New screenshots take over the pill with their
+a restart resumes the countdown instead of losing it. Under the action row,
+the **Shut down** chips arm a shutdown in 30 or 60 minutes: a transient
+systemd user timer (`oma-island-shutdown`) runs `omarchy-system shutdown`
+when it fires, the chip counts down the remaining time, and tapping the armed
+chip again stops the unit and clears the deadline. The deadline persists in
+Island's state file too, so a shell restart keeps the countdown; the shutdown
+itself stays with the systemd user manager. New screenshots take over the pill with their
 thumbnail and file name instead of a plain peek; tapping it opens the image.
 
 Peek Desktop (the monitor chip on the system page, or `peekdesktop` over IPC)
@@ -452,6 +462,7 @@ The plugin reads its own entry in `~/.config/omarchy/shell.json` and follows edi
 |-----|---------|---------|
 | `opacity` | `0.7` | Pill background opacity, 0.3 to 1. Also adjustable with the Opacity slider on the pill's second card (hover the pill and swipe or click the page dots); the slider saves here. |
 | `autoHide` | `true` | Tuck the pill up into the top edge when idle, leaving a 3px sliver, so it does not cover app content. It comes back on its own for a hover on the sliver, any takeover, an empty desktop (the home page has no windows to cover), a new screenshot in `~/Pictures/Screenshots` (or `OMARCHY_SCREENSHOT_DIR`), media starting and track changes. It stays down while you are using it: a panel opened from the controls card holds it open, and a lost hover gets a 700ms grace before the tuck. Set to `false` to keep the pill always visible. |
+| `tuckFullscreen` | `true` | Tuck the pill away while the focused window is full-screen (movie, presentation, game), even if a takeover or focus timer is active, so content is never covered. Hovering the top sliver or opening a menu brings it back as usual. Set to `false` to leave full-screen windows under the normal `autoHide` rules. |
 | `lyrics` | `true` | Live lyrics on a fourth card, highlighted in time with the track; tap a line to seek. On unless set to `false`. Looks each track up on `https://lrclib.net` once while it plays, using the player's track metadata. |
 | `sprite` | `true` | The 8-bit sprite at the right edge of the compact pill: lying still while nothing plays, dancing while music does. Set to `false` to hide it (and shrink the pill back). |
 | `spriteSheet` | bundled Zero Two GIF | Custom sprite sheet image; see [Custom sprite sheet](#custom-sprite-sheet). A path that fails to load falls back to the bundled GIF. |

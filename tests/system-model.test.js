@@ -73,3 +73,20 @@ test("parseDrives tolerates empty and malformed output", () => {
   assert.deepEqual(System.parseDrives(null), [])
   assert.deepEqual(System.parseDrives("{}"), [])
 })
+
+test("shutdownMinutes accepts only the two timer presets", () => {
+  assert.equal(System.shutdownMinutes(30), 30)
+  assert.equal(System.shutdownMinutes("60"), 60)
+  assert.equal(System.shutdownMinutes(0), 0)
+  assert.equal(System.shutdownMinutes(45), 0)
+  assert.equal(System.shutdownMinutes("abc"), 0)
+  assert.equal(System.shutdownMinutes(null), 0)
+})
+
+test("secondsUntil counts down and clamps at zero", () => {
+  assert.equal(System.secondsUntil(1_000_000, 940_000), 60)
+  assert.equal(System.secondsUntil(1_000_000, 1_000_000), 0)
+  assert.equal(System.secondsUntil(1_000_000, 1_100_000), 0)
+  assert.equal(System.secondsUntil(0, 1_000), 0)
+  assert.equal(System.secondsUntil("bad", 1_000), 0)
+})

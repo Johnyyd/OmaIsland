@@ -118,6 +118,25 @@ function parseDrives(raw) {
   return out
 }
 
+// Timer menu's scheduled shutdown: only the offered presets are accepted so a
+// stray value cannot arm a systemd timer for an arbitrary span.
+function shutdownMinutes(value) {
+  var n = Number(value)
+  return n === 30 || n === 60 ? n : 0
+}
+
+// Whole seconds still left before an epoch-millisecond deadline; zero when
+// there is no deadline or it has already passed.
+function secondsUntil(endAt, now) {
+  var end = Number(endAt)
+  var at = Number(now)
+  if (!isFinite(end) || end <= 0 || !isFinite(at) || at <= 0) return 0
+  return Math.max(0, Math.round((end - at) / 1000))
+}
+
 if (typeof module !== "undefined") {
-  module.exports = { cpu: cpu, cpuUsage: cpuUsage, memory: memory, network: network, rate: rate, parseDrives: parseDrives }
+  module.exports = {
+    cpu: cpu, cpuUsage: cpuUsage, memory: memory, network: network, rate: rate,
+    parseDrives: parseDrives, shutdownMinutes: shutdownMinutes, secondsUntil: secondsUntil
+  }
 }

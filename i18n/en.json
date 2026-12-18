@@ -76,6 +76,8 @@
   "storage.free": "%1 free",
   "timer.silence": "Silence notifications",
   "timer.pomodoro": "Pomodoro",
+  "timer.shutdown": "Shut down",
+  "timer.shutdownChip": "%1 min",
   "wifi.title": "Wi-Fi",
   "wifi.networks": "NETWORKS",
   "wifi.available": "%1 found",
