@@ -5399,13 +5399,45 @@ Item {
           anchors { left: parent.left; leftMargin: 10; verticalCenter: parent.verticalCenter }
           width: 44; height: 44
           Rectangle {
-            anchors.fill: parent; radius: 10; color: root.chip; clip: true
-            Image {
+            anchors.fill: parent; radius: 12; color: root.chip
+            Canvas {
+              id: thumbCanvas
               anchors.fill: parent
+              antialiasing: true
+              onPaint: {
+                var ctx = getContext("2d")
+                ctx.reset()
+                if (thumbLoader.status !== Image.Ready) return
+                var iw = thumbLoader.sourceSize.width
+                var ih = thumbLoader.sourceSize.height
+                if (iw <= 0 || ih <= 0) return
+                var scale = Math.max(width / iw, height / ih)
+                var dw = iw * scale
+                var dh = ih * scale
+                var r = 12
+                ctx.save()
+                ctx.beginPath()
+                ctx.moveTo(r, 0)
+                ctx.lineTo(width - r, 0)
+                ctx.arcTo(width, 0, width, r, r)
+                ctx.lineTo(width, height - r)
+                ctx.arcTo(width, height, width - r, height, r)
+                ctx.lineTo(r, height)
+                ctx.arcTo(0, height, 0, height - r, r)
+                ctx.lineTo(0, r)
+                ctx.arcTo(0, 0, r, 0, r)
+                ctx.closePath()
+                ctx.clip()
+                ctx.drawImage(thumbLoader, (width - dw) / 2, (height - dh) / 2, dw, dh)
+                ctx.restore()
+              }
+            }
+            Image {
+              id: thumbLoader
+              visible: false
               source: root.hasMedia ? (root.player.trackArtUrl || "") : ""
-              fillMode: Image.PreserveAspectCrop
               asynchronous: true
-              smooth: true
+              onStatusChanged: if (status === Image.Ready) thumbCanvas.requestPaint()
             }
           }
         }
