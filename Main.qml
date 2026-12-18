@@ -4597,6 +4597,7 @@ Item {
     return false
   }
   readonly property bool fullscreenTuck: !(settings && settings.tuckFullscreen === false)
+  onFullscreenActiveChanged: if (!fullscreenActive && fullscreenTuck) peekPop(3000)
   readonly property real tuckedPeek: 3
   readonly property real hoverMargin: 24
   readonly property bool desktopEmpty: {
@@ -5135,7 +5136,9 @@ Item {
     implicitHeight: 520
     color: "transparent"
     exclusionMode: ExclusionMode.Ignore
-    WlrLayershell.layer: WlrLayer.Top
+    // A fullscreen client can cover the Top layer's input surface. Raise the
+    // masked edge target above it only while fullscreen tuck is active.
+    WlrLayershell.layer: root.fullscreenActive && root.fullscreenTuck ? WlrLayer.Overlay : WlrLayer.Top
     WlrLayershell.namespace: "maestro-island"
     WlrLayershell.keyboardFocus: (root.settingsMenuOpen || root.trayMenuOpen || root.wifiPromptOpen || root.launcherOpen) ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
     mask: Region { item: hitZone }
@@ -5200,7 +5203,7 @@ Item {
 
     Item {
       id: hitZone
-      // Not hovered: the pill plus the sliver above it. Hovered: one fixed
+      // Not hovered: the pill plus the visible sliver. Hovered: one fixed
       // rectangle the tallest card fits in, so the cursor cannot outrun it.
       readonly property bool wide: root.hovered || root.settingsMenuOpen || root.trayMenuOpen || root.forcedOpen || root.launcherOpen
       readonly property real spanW: root.launcherOpen ? root.launcherWidth : root.maxCardW
