@@ -312,10 +312,11 @@ Item {
     onTriggered: root.tickPosition()
   }
 
-  // ---- Lyrics: on unless "lyrics": false. Each track is looked up once, then
-  //      kept in a small in-memory cache so returning to it is instant.
+  // ---- Lyrics: opt-in. Track metadata is only sent to LRCLIB when the plugin
+  //      entry explicitly sets "lyrics": true. Each track is looked up once,
+  //      then kept in a small in-memory cache so returning to it is instant.
   readonly property bool lyricsEnabled: Settings.lyricsEnabled(settings)
-  readonly property string lyricsUA: "OmaIsland/1.17.2 (+https://github.com/KushalMeghani1644/OmaIsland)"
+  readonly property string lyricsUA: "OmaIsland/" + (manifest && manifest.version ? manifest.version : "1.20.1") + " (+https://github.com/KushalMeghani1644/OmaIsland)"
   property var lyrics: null
   property var lyricsCache: ({})
   property var lyricsCacheOrder: []
@@ -338,7 +339,10 @@ Item {
   onLyricsEnabledChanged: {
     if (page > pageCount - 1) page = 0
     if (lyricsEnabled) lyricsDebounce.restart()
-    else { lyrics = null; lyricsSerial++ }
+    else {
+      lyrics = null; lyricsSerial++; lyricsQueue = []; lyricsDebounce.stop()
+      lyricsGetProc.running = false; lyricsSearchProc.running = false
+    }
   }
   // Some players publish the length a moment after the title. A miss looked
   // up without it is worth one more try once the duration is known.
@@ -584,7 +588,7 @@ Item {
     onStarted: {
       root.terminalProcReady = true
       root.terminalError = ""
-      root.terminalSend({ type: "init", columns: root.terminalColumns, rows: root.terminalRows, palette: root.terminalPalette() })
+      root.terminalSend({ type: "init", columns: root.terminalColumns, rows: root.terminalRows, palette: root.terminalPalette(), clipboardWrites: root.terminalClipboardWritesEnabled })
       Qt.callLater(function() { root.terminalResize() })
       Qt.callLater(function() { root.terminalFlush() })
     }
@@ -675,6 +679,12 @@ Item {
   property bool terminalProcReady: false
   property var terminalPendingMessages: []
   property string terminalError: ""
+  // OSC 52 clipboard writes from terminal output are opt-in and only honoured
+  // while the pane is visible; explicit copy shortcuts keep working regardless.
+  readonly property bool terminalClipboardWritesEnabled: Settings.terminalClipboardWritesEnabled(settings)
+  onTerminalClipboardWritesEnabledChanged: {
+    if (root.terminalProcReady) root.terminalSend({ type: "settings", clipboardWrites: root.terminalClipboardWritesEnabled })
+  }
   // Launcher: the pill becomes a search field for apps, files, folders and
   // the web. Opened by Super+Space through the `launcher` IPC command.
   property bool launcherOpen: false
@@ -2116,6 +2126,11 @@ Item {
       return
     }
     if (message.type === "copy") {
+      // Explicit user copy actions always work. Automatic (OSC 52) writes are
+      // default-deny unless the user opted in and the pane is visible.
+      var explicitCopy = message.explicit === true
+      var automaticCopy = message.automatic === true && root.terminalClipboardWritesEnabled && root.terminalOpen
+      if (!explicitCopy && !automaticCopy) return
       var copyText = String(message.text || ""); if (copyText !== "") Quickshell.execDetached(["wl-copy", "--", copyText]); return
     }
     if (message.type === "close") {

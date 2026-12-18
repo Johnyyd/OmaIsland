@@ -71,12 +71,26 @@ test("non-records never become settings", () => {
   }
 })
 
-test("lyrics are on unless the entry explicitly disables them", () => {
-  assert.equal(Settings.lyricsEnabled({}), true)
-  assert.equal(Settings.lyricsEnabled({ id: "p" }), true)
+test("lyrics are opt-in only when the entry explicitly enables them", () => {
+  assert.equal(Settings.lyricsEnabled({}), false)
+  assert.equal(Settings.lyricsEnabled({ id: "p" }), false)
   assert.equal(Settings.lyricsEnabled({ lyrics: true }), true)
   assert.equal(Settings.lyricsEnabled({ lyrics: false }), false)
+  assert.equal(Settings.lyricsEnabled({ lyrics: "true" }), false)
+  assert.equal(Settings.lyricsEnabled({ lyrics: 1 }), false)
   for (const value of [undefined, null, "x", 3, [], true]) {
-    assert.equal(Settings.lyricsEnabled(value), true)
+    assert.equal(Settings.lyricsEnabled(value), false)
+  }
+})
+
+test("automatic terminal clipboard writes are opt-in only", () => {
+  assert.equal(Settings.terminalClipboardWritesEnabled({}), false)
+  assert.equal(Settings.terminalClipboardWritesEnabled({ id: "p" }), false)
+  assert.equal(Settings.terminalClipboardWritesEnabled({ terminalClipboardWrites: true }), true)
+  assert.equal(Settings.terminalClipboardWritesEnabled({ terminalClipboardWrites: false }), false)
+  assert.equal(Settings.terminalClipboardWritesEnabled({ terminalClipboardWrites: "true" }), false)
+  assert.equal(Settings.terminalClipboardWritesEnabled({ terminalClipboardWrites: 1 }), false)
+  for (const value of [undefined, null, "x", 3, [], true]) {
+    assert.equal(Settings.terminalClipboardWritesEnabled(value), false)
   }
 })

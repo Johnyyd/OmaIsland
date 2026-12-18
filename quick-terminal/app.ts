@@ -45,6 +45,10 @@ let renderTimer: ReturnType<typeof setTimeout> | null = null
 let renderBackpressure = false
 let renderPending = false
 let renderHidden = false
+// The pane is not visible until QML sends "show", and OSC 52 clipboard writes
+// stay off until the user explicitly opts in through settings.
+let paneVisible = false
+let clipboardWrites = false
 let confirmMode = false
 let confirmChoice: ConfirmChoice = "stay"
 let columns = 80
@@ -341,7 +345,7 @@ function renderedScreen(): string {
   return lines.join("\n").replace(/\n+$/, "")
 }
 
-function copyOutput() { send({ type: "copy", text: renderedScreen() }) }
+function copyOutput() { send({ type: "copy", text: renderedScreen(), explicit: true }) }
 
 function statusText() { return shellProc ? (confirmMode ? "close?" : "running") : "shell exited" }
 
@@ -446,6 +450,7 @@ function chooseConfirmation(choice: ConfirmChoice) {
   if (choice === "background") {
     const info = processSnapshot()
     renderHidden = true
+    paneVisible = false
     send({ type: "close", running: info.running, commands: info.commands })
     startPulse()
     return
@@ -516,13 +521,19 @@ function init(message: JsonMessage) {
   columns = Math.max(1, Math.floor(Number(message.columns) || 80))
   rows = Math.max(1, Math.floor(Number(message.rows) || 24))
   palette = stringPalette(message.palette)
+  clipboardWrites = message.clipboardWrites === true
+  paneVisible = false
   term = new Terminal({ cols: columns, rows, scrollback: 5000, allowProposedApi: true, cursorBlink: true })
   term.onData((data) => shellWrite(data))
   term.parser.registerOscHandler(52, (data: string) => {
+    // OSC 52 lets any program printing to the terminal replace the desktop
+    // clipboard. Consume it silently unless the user opted in and the pane
+    // is actually visible; explicit copy actions are separate messages.
+    if (!clipboardWrites || renderHidden || !paneVisible) return true
     try {
       const payload = data.slice(data.indexOf(";") + 1)
       const copied = payload === "" ? "" : Buffer.from(payload, "base64").toString("utf8")
-      if (copied) send({ type: "copy", text: copied })
+      if (copied) send({ type: "copy", text: copied, automatic: true })
     } catch { /* malformed OSC 52 */ }
     return true
   })
@@ -545,6 +556,7 @@ function resize(columnsValue: number, rowsValue: number) {
 function showTerminal() {
   stopPulse()
   renderHidden = false
+  paneVisible = true
   if (!shellProc) startShell()
   forceFull = true
   rowSignatures = []
@@ -604,6 +616,7 @@ process.stdin.on("data", (chunk: string) => {
       const message = JSON.parse(line) as JsonMessage
       switch (message.type) {
         case "init": init(message); break
+        case "settings": clipboardWrites = message.clipboardWrites === true; break
         case "resize": resize(Number(message.columns), Number(message.rows)); break
         case "press": if (confirmMode) confirmationKey(String(message.shortcut || "")); break
         case "escape": if (confirmMode) cancelConfirmation(); else openConfirmation(); break
@@ -618,7 +631,7 @@ process.stdin.on("data", (chunk: string) => {
         case "kill": killShell(); break
         case "quit": killShell(); process.exit(0); break
         case "hide": {
-          renderHidden = true; renderPending = false
+          renderHidden = true; paneVisible = false; renderPending = false
           if (renderTimer) { clearTimeout(renderTimer); renderTimer = null }
           // Hiding the pill dismisses the Escape menu. Otherwise reopening a
           // background session would land back in the old confirmation.

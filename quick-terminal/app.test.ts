@@ -37,7 +37,7 @@ function screen(frame: any) {
 }
 function hasLine(frame: any, value: string) { return screen(frame).split("\n").some((line: string) => line.includes(value)) }
 function hasOutput(frame: any, value: string) { return screen(frame).split("\n").some((line: string) => line.trim() === value) }
-async function init(env: Record<string, string> = {}) { start(env); send({ type: "init", columns: 80, rows: 24, palette: { fg: "#ffffff", dim: "#999999", accent: "#3291ff", chip: "#292929" } }); await waitFor((m) => m.type === "frame") }
+async function init(env: Record<string, string> = {}, extra: Record<string, unknown> = {}) { start(env); send({ type: "init", columns: 80, rows: 24, palette: { fg: "#ffffff", dim: "#999999", accent: "#3291ff", chip: "#292929" }, ...extra }); await waitFor((m) => m.type === "frame") }
 async function enter(value: string) { send({ type: "input", data: value + "\r" }) }
 async function waitForCommand(name: string) {
   send({ type: "hide" })
@@ -174,3 +174,53 @@ test("kill terminates the shell tree even when jobs ignore TERM and HUP", async 
 }, 15000)
 test("invalid transport cannot kill renderer", async () => { await init(); child!.stdin.write("not-json\n"); await waitFor((m) => m.type === "error"); await enter("echo still-alive"); await waitFor((m) => m.type === "frame" && hasLine(m, "still-alive")) })
 test("legacy `type` transport is accepted", async () => { await init(); send({ type: "type", text: "echo typed-output\r" }); await waitFor((m) => m.type === "frame" && hasLine(m, "typed-output")) })
+test("OSC 52 clipboard writes are ignored without explicit consent", async () => {
+  await init()
+  send({ type: "show" })
+  await waitFor((m) => m.type === "frame")
+  const from = messages.length
+  const encoded = Buffer.from("blocked-copy").toString("base64")
+  await enter(`printf '\\033]52;c;${encoded}\\007'; echo osc-default-done`)
+  await waitFor((m) => m.type === "frame" && hasLine(m, "osc-default-done"), 5000, from)
+  await Bun.sleep(100)
+  assert.ok(!messages.slice(from).some((m) => m.type === "copy"), "OSC 52 must not write clipboard by default")
+  send({ type: "kill" })
+})
+test("explicit copy still works without automatic clipboard consent", async () => {
+  await init()
+  await enter("echo explicit-copy-marker")
+  await waitFor((m) => m.type === "frame" && hasLine(m, "explicit-copy-marker"))
+  const from = messages.length
+  send({ type: "copy" })
+  const copy = await waitFor((m) => m.type === "copy" && String(m.text || "").includes("explicit-copy-marker"), 3000, from)
+  assert.equal(copy.explicit, true)
+  assert.notEqual(copy.automatic, true)
+  send({ type: "kill" })
+})
+test("opt-in OSC 52 clipboard writes are dropped while hidden and allowed when visible", async () => {
+  await init({}, { clipboardWrites: true })
+  send({ type: "hide" })
+  const hiddenFrom = messages.length
+  const hiddenEncoded = Buffer.from("hidden-copy").toString("base64")
+  await enter(`printf '\\033]52;c;${hiddenEncoded}\\007'; echo hidden-osc-done`)
+  send({ type: "show" })
+  await waitFor((m) => m.type === "frame" && hasLine(m, "hidden-osc-done"), 5000, hiddenFrom)
+  await Bun.sleep(100)
+  assert.ok(!messages.slice(hiddenFrom).some((m) => m.type === "copy" && m.automatic === true), "hidden pane must not write clipboard")
+
+  const visibleFrom = messages.length
+  const visibleEncoded = Buffer.from("visible-copy").toString("base64")
+  await enter(`printf '\\033]52;c;${visibleEncoded}\\007'; echo visible-osc-done`)
+  const copy = await waitFor((m) => m.type === "copy" && m.text === "visible-copy" && m.automatic === true, 5000, visibleFrom)
+  assert.equal(copy.text, "visible-copy")
+  await waitFor((m) => m.type === "frame" && hasLine(m, "visible-osc-done"), 5000, visibleFrom)
+
+  send({ type: "settings", clipboardWrites: false })
+  const offFrom = messages.length
+  const offEncoded = Buffer.from("disabled-copy").toString("base64")
+  await enter(`printf '\\033]52;c;${offEncoded}\\007'; echo osc-off-done`)
+  await waitFor((m) => m.type === "frame" && hasLine(m, "osc-off-done"), 5000, offFrom)
+  await Bun.sleep(100)
+  assert.ok(!messages.slice(offFrom).some((m) => m.type === "copy" && m.text === "disabled-copy"), "revoking consent must stop automatic writes")
+  send({ type: "kill" })
+})

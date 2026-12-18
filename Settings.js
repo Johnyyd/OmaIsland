@@ -24,10 +24,18 @@ function equal(a, b) {
   return JSON.stringify(a) === JSON.stringify(b)
 }
 
-// Live lyrics are on unless the entry explicitly turns them off. A new install
-// and a bare entry left by a disable/re-enable both default to the fourth card.
+// Live lyrics are opt-in: track metadata is only sent to LRCLIB when the entry
+// explicitly sets "lyrics": true. A new install and a bare entry left by a
+// disable/re-enable both keep lookups off.
 function lyricsEnabled(value) {
-  return !(isRecord(value) && value.lyrics === false)
+  return isRecord(value) && value.lyrics === true
+}
+
+// Automatic terminal clipboard writes (OSC 52 from terminal output) are also
+// opt-in: explicit consent is required so output cannot replace the desktop
+// clipboard by default.
+function terminalClipboardWritesEnabled(value) {
+  return isRecord(value) && value.terminalClipboardWrites === true
 }
 
 // fill(entry, saved) returns:
@@ -61,4 +69,7 @@ function fill(entry, saved) {
   return { settings: settings, cache: cache, missing: missing }
 }
 
-module.exports = { isRecord: isRecord, copy: copy, equal: equal, fill: fill, lyricsEnabled: lyricsEnabled }
+module.exports = {
+  isRecord: isRecord, copy: copy, equal: equal, fill: fill,
+  lyricsEnabled: lyricsEnabled, terminalClipboardWritesEnabled: terminalClipboardWritesEnabled
+}
