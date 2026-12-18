@@ -4479,6 +4479,10 @@ Item {
     return h > 0 ? w / h : 1
   }
   readonly property real spriteW: Math.max(16, Math.min(64, 32 * spriteAspect))
+  // The lyrics overlay gains a thumbnail slot on its left edge whenever the
+  // player publishes artwork; the pill widens by the slot so the centred
+  // text keeps its width and the sprite keeps the right edge.
+  readonly property bool overlayThumbOn: !!(hasMedia && player && player.trackArtUrl)
   property int spriteFrame: 0
   onSpriteEffFramesChanged: if (spriteFrame >= spriteEffFrames) spriteFrame = 0
   Timer {
@@ -4724,7 +4728,7 @@ Item {
     if (launcherOpen) return launcherWidth
     if (trayMenuOpen) return maxCardW
     if (takeover === "notif" || takeover === "screenshot") return 380
-    if (takeover === "lyrics") return spriteOn ? 380 + spriteW + 10 : 380
+    if (takeover === "lyrics") return (spriteOn ? 380 + spriteW + 10 : 380) + (overlayThumbOn ? 54 : 0)
     if (takeover === "timer") return 300
     if (takeover === "volume" || takeover === "brightness") return 260
     if (takeover === "charging" || takeover === "unplugged") return 284
@@ -5390,6 +5394,21 @@ Item {
 
         // ---- Lyrics overlay: current and next line, inside the pill.
         //      Tapping the pill turns it off (the lyrics-page chip too).
+        Item {
+          visible: root.takeover === "lyrics" && root.overlayThumbOn
+          anchors { left: parent.left; leftMargin: 10; verticalCenter: parent.verticalCenter }
+          width: 44; height: 44
+          Rectangle {
+            anchors.fill: parent; radius: 10; color: root.chip; clip: true
+            Image {
+              anchors.fill: parent
+              source: root.hasMedia ? (root.player.trackArtUrl || "") : ""
+              fillMode: Image.PreserveAspectCrop
+              asynchronous: true
+              smooth: true
+            }
+          }
+        }
         Column {
           anchors.centerIn: parent
           // Wrapping needs the final pill width up front: keyed off the
@@ -5397,7 +5416,8 @@ Item {
           // grows from its compact size and then shrink again. With the
           // sprite on, the pill grows by its slot and the text stays
           // centred in the pill, stopping exactly where the sprite starts.
-          width: root.spriteOn ? root.targetW - 28 - 2 * root.spriteW : root.targetW - 36
+          width: root.spriteOn ? root.targetW - 28 - 2 * root.spriteW
+            : root.targetW - 36 - (root.overlayThumbOn ? 72 : 0)
           visible: root.takeover === "lyrics" && !root.launcherOpen
             && !root.settingsMenuOpen && !root.trayMenuOpen
           TapHandler { onTapped: root.setLyricsOverlay(false) }
