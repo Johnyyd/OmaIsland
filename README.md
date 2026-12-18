@@ -315,7 +315,12 @@ the notification list, and copies go through the plugin's own paste helpers
 the plugin's bookkeeping behave exactly as in its own panel. Each row also
 carries a pin toggle (pinned entries stay on top, through searches) and a
 delete button; pins and deletions are remembered by entry content in
-Island's state file, leaving the plugin's archive untouched.
+Island's state file, leaving the plugin's archive untouched. Hovering an
+image row enlarges it next to the cursor, and the header's
+**Clear >7 days** chip bulk-hides entries Island has known for over a
+week (the archive carries no timestamps, so first-seen times are stamped
+into the state file; pinned entries are always kept). The chip arms on
+first click and clears on the second.
 
 The focus timer section (footer chip, or `menu timer`) sets 15, 25 or 50
 minutes and starts, pauses and resets from there; Space toggles start/pause

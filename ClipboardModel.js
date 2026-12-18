@@ -103,6 +103,42 @@ function kindLabel(entry) {
   return entry.type === "image" ? (entry.mime || "Image") : "Text"
 }
 
+// The history file carries no timestamps, so Island remembers when it
+// first saw each entry (key -> epoch seconds) in its own state file.
+// Entries are stamped on first sight; stamps for entries the plugin has
+// since dropped are pruned.
+function stampSeen(seen, entries, nowSec) {
+  var out = {}
+  var list = Array.isArray(entries) ? entries : []
+  var now = Number(nowSec) || 0
+  for (var i = 0; i < list.length; i++) {
+    var key = entryKey(list[i])
+    if (key === "") continue
+    var prev = seen && isFinite(Number(seen[key])) ? Number(seen[key]) : 0
+    out[key] = prev > 0 ? prev : now
+  }
+  return out
+}
+
+// Keys a bulk clear would hide: seen longer ago than maxAgeSec, not
+// pinned, not already hidden. Unstamped entries are never eligible —
+// their age is unknown, not zero.
+function purgeKeys(entries, seen, pinnedKeys, hiddenKeys, nowSec, maxAgeSec) {
+  var out = []
+  var list = Array.isArray(entries) ? entries : []
+  var now = Number(nowSec) || 0
+  var maxAge = Number(maxAgeSec) || 0
+  for (var i = 0; i < list.length; i++) {
+    var key = entryKey(list[i])
+    if (key === "") continue
+    if (pinnedKeys && pinnedKeys.indexOf(key) >= 0) continue
+    if (hiddenKeys && hiddenKeys.indexOf(key) >= 0) continue
+    var t = seen && isFinite(Number(seen[key])) ? Number(seen[key]) : 0
+    if (t > 0 && now - t > maxAge) out.push(key)
+  }
+  return out
+}
+
 if (typeof module !== "undefined") {
   module.exports = {
     normalizeEntry: normalizeEntry,
@@ -110,6 +146,8 @@ if (typeof module !== "undefined") {
     filterEntries: filterEntries,
     previewText: previewText,
     kindLabel: kindLabel,
-    entryKey: entryKey
+    entryKey: entryKey,
+    stampSeen: stampSeen,
+    purgeKeys: purgeKeys
   }
 }

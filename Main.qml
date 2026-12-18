@@ -664,6 +664,14 @@ Item {
           root.clipHiddenKeys = parsed.clipHidden.map(String).filter(function(k) { return k !== "" }).slice(-1000)
         if (Array.isArray(parsed.clipPinned))
           root.clipPinnedKeys = parsed.clipPinned.map(String).filter(function(k) { return k !== "" }).slice(-1000)
+        if (parsed.clipSeen && typeof parsed.clipSeen === "object") {
+          var clipSeen = {}
+          for (var csk in parsed.clipSeen) {
+            var csv = Number(parsed.clipSeen[csk])
+            if (csk !== "" && isFinite(csv) && csv > 0) clipSeen[csk] = csv
+          }
+          root.clipSeenAt = clipSeen
+        }
         if (typeof parsed.lyricsOverlay === "boolean")
           root.lyricsOverlayOn = parsed.lyricsOverlay
         if (parsed.lyricsOffsets && typeof parsed.lyricsOffsets === "object") {
@@ -711,6 +719,7 @@ Item {
       hidden: notifHiddenKeys,
       clipHidden: root.clipHiddenKeys,
       clipPinned: root.clipPinnedKeys,
+      clipSeen: root.clipSeenAt,
       lyricsOverlay: root.lyricsOverlayOn,
       lyricsOffsets: root.lyricsOffsets,
       preferWired: root.preferWired,
@@ -1669,6 +1678,7 @@ Item {
         tip: root.tipText, tipPending: root.tipPending, tipCx: root.tipCx, clocks: root.clocks, takeover: root.takeover, expanded: root.expanded, w: root.targetW, h: root.targetH,
         lyrics: root.lyricsEnabled, lyricIdx: root.lyricIndex, lyricOffset: root.lyricsOffset, lyricLines: root.hasSyncedLines ? root.lyrics.lines.length : 0,
         spriteOn: root.spriteOn, spriteFrame: root.spriteFrame, spriteFrames: root.spriteFrames, spriteW: Math.round(root.spriteW), spriteSource: root.spriteSource, spriteGif: root.spriteIsGif, spriteGifFrame: spriteImage ? spriteImage.currentFrame : 0,
+        clipPurge: root.clipPurgeCandidates().length, clipSeen: Object.keys(root.clipSeenAt).length, clipPreview: root.clipPreviewSrc,
         pillW: Math.round(pill.width), pillY: Math.round(pill.y),
         wifi: root.wifiLabel, networkStatus: root.networkStatus, ethernet: root.wiredRows,
         preferWired: root.preferWired, uplink: (root.networkInfo && root.networkInfo.uplink) || null, tailscale: root.tailscaleInfo,
@@ -3656,6 +3666,18 @@ Item {
   // ClipboardModel.entryKey), so the plugin's own file stays untouched.
   property var clipHiddenKeys: []
   property var clipPinnedKeys: []
+  // First-seen epoch per entry key: the history file has no timestamps,
+  // so bulk clearing ages entries from when Island first saw them.
+  property var clipSeenAt: ({})
+  property bool clipPurgeArmed: false
+  Timer {
+    id: clipPurgeTimer
+    interval: 3000
+    onTriggered: root.clipPurgeArmed = false
+  }
+  property string clipPreviewSrc: ""
+  property real clipPreviewX: 0
+  property real clipPreviewY: 0
   readonly property var clipFilteredEntries: {
     var visible = root.clipboardEntries.filter(function(e) {
       return root.clipHiddenKeys.indexOf(ClipboardModel.entryKey(e)) < 0
@@ -3672,7 +3694,10 @@ Item {
     path: root.homeDir + "/.local/state/omarchy/clipboard-history.json"
     watchChanges: true
     printErrors: false
-    onLoaded: root.clipboardEntries = ClipboardModel.parseHistory(text(), 200)
+    onLoaded: {
+      root.clipboardEntries = ClipboardModel.parseHistory(text(), 200)
+      root.stampClipboardSeen()
+    }
     onLoadFailed: root.clipboardEntries = []
     onFileChanged: reload()
   }
@@ -3715,6 +3740,40 @@ Item {
     if (clipHiddenKeys.indexOf(key) < 0)
       clipHiddenKeys = clipHiddenKeys.concat([key]).slice(-1000)
     clipPinnedKeys = clipPinnedKeys.filter(function(k) { return k !== key })
+    saveIslandState()
+  }
+  function stampClipboardSeen() {
+    var stamped = ClipboardModel.stampSeen(root.clipSeenAt, root.clipboardEntries,
+      Math.floor(Date.now() / 1000))
+    if (JSON.stringify(stamped) !== JSON.stringify(root.clipSeenAt)) {
+      root.clipSeenAt = stamped
+      saveIslandState()
+    }
+  }
+  function clipPurgeCandidates() {
+    return ClipboardModel.purgeKeys(root.clipboardEntries, root.clipSeenAt,
+      root.clipPinnedKeys, root.clipHiddenKeys, Math.floor(Date.now() / 1000), 7 * 86400)
+  }
+  function clipPurgeLabel() {
+    if (root.clipPurgeArmed) return strings.t("clipboard.purgeConfirm")
+    var n = root.clipPurgeCandidates().length
+    return strings.t("clipboard.purgeOld") + (n > 0 ? " (" + n + ")" : "")
+  }
+  function purgeOldClipboard() {
+    if (!root.clipPurgeArmed) {
+      if (root.clipPurgeCandidates().length === 0) return
+      root.clipPurgeArmed = true
+      root.clipPurgeTimer.restart()
+      return
+    }
+    var keys = root.clipPurgeCandidates()
+    root.clipPurgeArmed = false
+    root.clipPurgeTimer.stop()
+    if (keys.length === 0) return
+    var hidden = root.clipHiddenKeys.slice()
+    for (var i = 0; i < keys.length; i++)
+      if (hidden.indexOf(keys[i]) < 0) hidden.push(keys[i])
+    root.clipHiddenKeys = hidden.slice(-1000)
     saveIslandState()
   }
   function copyClipboardEntry(entry) {
@@ -7391,10 +7450,29 @@ Item {
                 text: strings.t("notifications.recent").toUpperCase(); font.pixelSize: 10
               }
               T {
-                anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                anchors { right: clipPurgeChip.left; rightMargin: 8; verticalCenter: parent.verticalCenter }
                 text: root.clipboardEntries.length > 0
                   ? strings.tn("clipboard.count", root.clipboardEntries.length).arg(root.clipboardEntries.length) : ""
                 font.pixelSize: 9
+              }
+              Rectangle {
+                id: clipPurgeChip
+                anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                width: clipPurgeLabel.implicitWidth + 16; height: 18; radius: 9
+                color: root.clipPurgeArmed ? root.urgent : root.chip
+                opacity: (root.clipPurgeArmed || root.clipPurgeCandidates().length > 0) ? 1 : 0.45
+                T {
+                  id: clipPurgeLabel
+                  anchors.centerIn: parent
+                  text: root.clipPurgeLabel()
+                  color: root.clipPurgeArmed ? "#FFFFFF" : root.fg
+                  font.pixelSize: 9; font.bold: root.clipPurgeArmed
+                }
+                MouseArea {
+                  anchors.fill: parent
+                  cursorShape: Qt.PointingHandCursor
+                  onClicked: root.purgeOldClipboard()
+                }
               }
             }
             Rectangle {
@@ -7496,7 +7574,24 @@ Item {
                       anchors.fill: parent
                       hoverEnabled: true
                       cursorShape: Qt.PointingHandCursor
-                      onEntered: root.clipNavIndex = index
+                      onEntered: {
+                        root.clipNavIndex = index
+                        if (modelData.type === "image") {
+                          var ep = mapToItem(settingsMenuRoot, clipRowMouse.mouseX, clipRowMouse.mouseY)
+                          root.clipPreviewSrc = "file://" + modelData.path
+                          root.clipPreviewX = ep.x
+                          root.clipPreviewY = ep.y
+                        }
+                      }
+                      onPositionChanged: function(mouse) {
+                        if (modelData.type === "image") {
+                          var pp = mapToItem(settingsMenuRoot, mouse.x, mouse.y)
+                          root.clipPreviewSrc = "file://" + modelData.path
+                          root.clipPreviewX = pp.x
+                          root.clipPreviewY = pp.y
+                        }
+                      }
+                      onExited: root.clipPreviewSrc = ""
                       onClicked: root.copyClipboardEntry(modelData)
                     }
                     Item {
@@ -7555,6 +7650,26 @@ Item {
               text: strings.t("clipboard.noResults")
               wrapMode: Text.WordWrap
               font.pixelSize: 10
+            }
+          }
+
+          // Enlarged preview of the image under the cursor.
+          Item {
+            visible: root.clipPreviewSrc !== "" && root.settingsFocus === "clipboard"
+            z: 30
+            x: Math.max(6, Math.min(root.clipPreviewX + 16, width > 0 ? settingsMenuRoot.width - 150 - 6 : 0))
+            y: Math.max(6, Math.min(root.clipPreviewY + 16, settingsMenuRoot.height - 110 - 6))
+            width: 150; height: 110
+            Rectangle {
+              anchors.fill: parent; radius: 10; color: root.chip
+              Image {
+                anchors.fill: parent; anchors.margins: 4
+                source: root.clipPreviewSrc
+                fillMode: Image.PreserveAspectFit
+                asynchronous: true
+                smooth: true
+                visible: status === Image.Ready
+              }
             }
           }
 

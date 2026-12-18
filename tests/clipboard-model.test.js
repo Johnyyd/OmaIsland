@@ -59,3 +59,42 @@ test("previews collapse whitespace and name images by file", () => {
   assert.equal(Clipboard.kindLabel({ type: "text" }), "Text")
   assert.equal(Clipboard.previewText(null), "")
 })
+
+test("stampSeen stamps first sight, keeps old stamps and prunes gone entries", () => {
+  const a = { type: "text", text: "alpha" }
+  const b = { type: "text", text: "beta" }
+  const ka = Clipboard.entryKey(a)
+  const kb = Clipboard.entryKey(b)
+  const once = Clipboard.stampSeen({}, [a], 1000)
+  assert.equal(once[ka], 1000)
+  const twice = Clipboard.stampSeen(once, [a, b], 2000)
+  assert.equal(twice[ka], 1000)
+  assert.equal(twice[kb], 2000)
+  const pruned = Clipboard.stampSeen(twice, [b], 3000)
+  assert.deepEqual(Object.keys(pruned), [kb])
+  assert.deepEqual(Clipboard.stampSeen(null, null, 1000), {})
+})
+
+test("purgeKeys only takes unpinned, visible entries older than the limit", () => {
+  const day = 86400
+  const now = 30 * day
+  const mk = (text) => ({ type: "text", text })
+  const old = mk("old one")
+  const fresh = mk("fresh one")
+  const pinned = mk("pinned old")
+  const hidden = mk("hidden old")
+  const unstamped = mk("never seen")
+  const seen = {}
+  seen[Clipboard.entryKey(old)] = now - 8 * day
+  seen[Clipboard.entryKey(fresh)] = now - 1 * day
+  seen[Clipboard.entryKey(pinned)] = now - 9 * day
+  seen[Clipboard.entryKey(hidden)] = now - 9 * day
+  const keys = Clipboard.purgeKeys([old, fresh, pinned, hidden, unstamped], seen,
+    [Clipboard.entryKey(pinned)], [Clipboard.entryKey(hidden)], now, 7 * day)
+  assert.deepEqual(keys, [Clipboard.entryKey(old)])
+  // Exactly at the limit is not older than the limit.
+  const edge = mk("edge")
+  const edgeSeen = {}
+  edgeSeen[Clipboard.entryKey(edge)] = now - 7 * day
+  assert.deepEqual(Clipboard.purgeKeys([edge], edgeSeen, [], [], now, 7 * day), [])
+})
