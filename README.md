@@ -131,10 +131,10 @@ describe each one in full.
   used/total, a usage bar and the disk model; swap, loop images and LUKS
   containers are folded into their filesystems. Clicking a mounted volume
   opens it in the file manager.
-- **An 8-bit sprite at the pill's right edge** (the bundled Frieren sheet):
-  while the pill idles compact it lies still (frame 1) when nothing is
-  playing and plays frames 2–N while music plays; it keeps animating at the
-  right edge of the lyrics overlay pill too, with the lines giving it room.
+- **A sprite at the pill's right edge** (the bundled Zero Two GIF): while
+  the pill idles compact it rests on the first frame when nothing is
+  playing and animates while music plays; it keeps animating at the right
+  edge of the lyrics overlay pill too, with the lines giving it room.
   Bring your own character with `spriteSheet` — see
   [Custom sprite sheet](#custom-sprite-sheet) — or turn it off with
   `"sprite": false`.
@@ -449,38 +449,43 @@ The plugin reads its own entry in `~/.config/omarchy/shell.json` and follows edi
 | `autoHide` | `true` | Tuck the pill up into the top edge when idle, leaving a 3px sliver, so it does not cover app content. It comes back on its own for a hover on the sliver, any takeover, an empty desktop (the home page has no windows to cover), a new screenshot in `~/Pictures/Screenshots` (or `OMARCHY_SCREENSHOT_DIR`), media starting and track changes. It stays down while you are using it: a panel opened from the controls card holds it open, and a lost hover gets a 700ms grace before the tuck. Set to `false` to keep the pill always visible. |
 | `lyrics` | `true` | Live lyrics on a fourth card, highlighted in time with the track; tap a line to seek. On unless set to `false`. Looks each track up on `https://lrclib.net` once while it plays, using the player's track metadata. |
 | `sprite` | `true` | The 8-bit sprite at the right edge of the compact pill: lying still while nothing plays, dancing while music does. Set to `false` to hide it (and shrink the pill back). |
-| `spriteSheet` | bundled Frieren sheet | Custom sprite sheet image; see [Custom sprite sheet](#custom-sprite-sheet). A path that fails to load falls back to the bundled sheet. |
-| `spriteFrames` | `4` | Number of frames in the sheet (frame 1 idle, 2–N the animation loop), clamped to 1–32. |
+| `spriteSheet` | bundled Zero Two GIF | Custom sprite sheet image; see [Custom sprite sheet](#custom-sprite-sheet). A path that fails to load falls back to the bundled GIF. |
+| `spriteFrames` | `4` | Number of frames in a PNG sheet (frame 1 idle, 2–N the animation loop), clamped to 1–32. Ignored for GIFs, whose frame count and timing come from the file. |
 | `weather` | `false` | Show the current temperature in the pill. The Weather menu is always available and fetches `https://wttr.in/<place>?format=j1` on open; `<place>` is empty for IP lookup. With this on it also refreshes every 30 minutes. Your IP is visible to that service. |
 | `clocks` | `[]` | Up to 3 world clocks. `tz` is an IANA timezone name. With none configured, the World clock menu follows the Elsewhen widget on the bar. |
 
 ### Custom sprite sheet
 
-The sprite is one horizontal strip of equal frames, drawn unscaled to 32px
-tall with smoothing off, so paint at 16×16 (or 32×32) per frame on a
-transparent background and keep the whole sheet small. Frame numbering is
-the whole contract:
+Two formats are supported, both shown 32px tall at the pill's right edge:
 
-- **Frame 1 — idle.** Shown, completely still, whenever nothing is playing.
-- **Frames 2–N — animation.** Looped in order while music plays.
+- **GIF** (the bundled Zero Two GIF is one, with its corners rounded in the
+  asset). It animates on its own while music plays and rests on its first
+  frame otherwise; its frame count and timing come from the file, so
+  `spriteFrames` does not apply. Keep it small — the bundled one is
+  171×96, 60 frames, about 185KB.
+- **PNG strip** — one horizontal strip of equal frames on a transparent
+  background, drawn with smoothing off, so paint at 16×16 (or 32×32) per
+  frame and keep the whole sheet small. Frame numbering is the contract:
 
-A one-frame sheet is therefore a static mascot; a two-frame sheet jumps
-between its resting pose and one alternate pose. Start from the bundled
-sheet — copy `assets/sprite-template.png` (the bundled 5-frame Frieren
-sheet: frame 1 idle, frames 2–5 casting) and paint over it — then point the settings at your file, ideally outside the
-plugin folder so updates don't overwrite it:
+  - **Frame 1 — idle.** Shown, completely still, whenever nothing is playing.
+  - **Frames 2–N — animation.** Looped in order while music plays.
+
+  A one-frame sheet is therefore a static mascot; a two-frame sheet jumps
+  between its resting pose and one alternate pose.
+
+Point the settings at your file, ideally outside the plugin folder so
+updates don't overwrite it:
 
 ```json
 {
-  "spriteSheet": "~/.config/omarchy/sprites/my-cat.png",
-  "spriteFrames": 4
+  "spriteSheet": "~/.config/omarchy/sprites/my-sprite.gif"
 }
 ```
 
-Paths may be `~/...`, absolute, or relative to the plugin folder. Retiming
-is intentionally not configurable: the dance steps every 170ms. The sprite
-also keeps dancing at the right edge of the lyrics overlay pill, whose text
-column narrows to leave it room.
+Paths may be `~/...`, absolute, or relative to the plugin folder. For PNG
+strips the dance steps every 170ms and is intentionally not configurable.
+The sprite also keeps animating at the right edge of the lyrics overlay
+pill, whose text column narrows to leave it room.
 
 ## Dependencies
 

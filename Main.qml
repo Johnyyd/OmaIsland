@@ -1668,7 +1668,7 @@ Item {
         cpu: root.cpuNow, mem: root.memNow, rx: root.rxRate, tx: root.txRate, drives: root.driveRows,
         tip: root.tipText, tipPending: root.tipPending, tipCx: root.tipCx, clocks: root.clocks, takeover: root.takeover, expanded: root.expanded, w: root.targetW, h: root.targetH,
         lyrics: root.lyricsEnabled, lyricIdx: root.lyricIndex, lyricOffset: root.lyricsOffset, lyricLines: root.hasSyncedLines ? root.lyrics.lines.length : 0,
-        spriteOn: root.spriteOn, spriteFrame: root.spriteFrame, spriteFrames: root.spriteFrames, spriteW: Math.round(root.spriteW), spriteSource: root.spriteSource,
+        spriteOn: root.spriteOn, spriteFrame: root.spriteFrame, spriteFrames: root.spriteFrames, spriteW: Math.round(root.spriteW), spriteSource: root.spriteSource, spriteGif: root.spriteIsGif, spriteGifFrame: spriteImage ? spriteImage.currentFrame : 0,
         pillW: Math.round(pill.width), pillY: Math.round(pill.y),
         wifi: root.wifiLabel, networkStatus: root.networkStatus, ethernet: root.wiredRows,
         preferWired: root.preferWired, uplink: (root.networkInfo && root.networkInfo.uplink) || null, tailscale: root.tailscaleInfo,
@@ -4450,13 +4450,14 @@ Item {
     : (takeover !== "" ? 0.55 : (glowColor.a > 0 ? 0.28 : 0))
 
   // ---- Geometry. A floating capsule that grows downward when it has news.
-  // ---- Idle sprite at the compact pill's right edge: frame 1 rests while
-  //      nothing plays (timer stopped), frames 2..N loop as a dance while
-  //      music does. A custom sheet from the settings follows the same
-  //      convention; an unloadable one falls back to the bundled cat.
+  // ---- Idle sprite at the compact pill's right edge. A GIF animates on
+  //      its own while music plays and rests on its first frame otherwise;
+  //      a PNG strip follows frame 1 = rest, 2..N = the loop, stepped by
+  //      the timer below. An unloadable custom sheet falls back to the
+  //      bundled GIF.
   readonly property bool spriteOn: Settings.spriteEnabled(settings)
   readonly property int spriteFrames: Settings.spriteFrameCount(settings)
-  readonly property string spriteDefaultSource: Qt.resolvedUrl("assets/frieren.png").toString()
+  readonly property string spriteDefaultSource: Qt.resolvedUrl("assets/zerotwo.gif").toString()
   readonly property string spriteRequestedSource: {
     var p = Settings.spriteSheetPath(settings)
     if (p === "") return ""
@@ -4469,14 +4470,17 @@ Item {
   onSpriteRequestedSourceChanged: spriteBroken = false
   readonly property string spriteSource: (spriteRequestedSource !== "" && !spriteBroken)
     ? spriteRequestedSource : spriteDefaultSource
+  readonly property bool spriteIsGif: /\.gif(\?.*)?$/i.test(spriteSource)
+  readonly property int spriteEffFrames: spriteIsGif ? 1 : spriteFrames
   readonly property real spriteAspect: {
-    var w = spriteImage.sourceSize.width / Math.max(1, spriteFrames)
+    var w = spriteIsGif ? spriteImage.sourceSize.width
+      : spriteImage.sourceSize.width / Math.max(1, spriteFrames)
     var h = spriteImage.sourceSize.height
     return h > 0 ? w / h : 1
   }
   readonly property real spriteW: Math.max(16, Math.min(64, 32 * spriteAspect))
   property int spriteFrame: 0
-  onSpriteFramesChanged: if (spriteFrame >= spriteFrames) spriteFrame = 0
+  onSpriteEffFramesChanged: if (spriteFrame >= spriteEffFrames) spriteFrame = 0
   Timer {
     id: spriteTimer
     interval: 170
@@ -4485,7 +4489,7 @@ Item {
       && (root.takeover === "" || root.takeover === "lyrics")
       && !root.expanded && !root.settingsMenuOpen && !root.trayMenuOpen && !root.launcherOpen
     onTriggered: {
-      var count = root.spriteFrames
+      var count = root.spriteEffFrames
       if (count < 2) { root.spriteFrame = 0; return }
       var cur = root.spriteFrame
       root.spriteFrame = (cur < 1 || cur + 1 >= count) ? 1 : cur + 1
@@ -4532,7 +4536,8 @@ Item {
   }
   onPlayingChanged: {
     if (playing && hasMedia) peekPop(3000)
-    spriteFrame = (playing && spriteFrames >= 2) ? 1 : 0
+    spriteFrame = (playing && spriteEffFrames >= 2) ? 1 : 0
+    if (!playing) { spriteImage.currentFrame = 0; spriteOverlayImage.currentFrame = 0 }
   }
 
   // New screenshots: watch the directory instead of polling `ls` every 3s.
@@ -5237,14 +5242,17 @@ Item {
             height: 32
             anchors.verticalCenter: parent.verticalCenter
             clip: true
-            Image {
+            AnimatedImage {
               id: spriteImage
               height: 32
-              width: parent.width * root.spriteFrames
+              width: parent.width * root.spriteEffFrames
               x: -root.spriteFrame * parent.width
               y: 0
               source: root.spriteSource
-              smooth: false
+              playing: root.spriteOn && root.playing && !root.tucked
+                && (root.takeover === "" || root.takeover === "lyrics")
+                && !root.expanded && !root.settingsMenuOpen && !root.trayMenuOpen && !root.launcherOpen
+              smooth: root.spriteIsGif
               asynchronous: true
               onStatusChanged: if (status === Image.Error) root.spriteBroken = true
             }
@@ -5429,14 +5437,17 @@ Item {
           width: root.spriteW; height: 32
           clip: true
           TapHandler { onTapped: root.setLyricsOverlay(false) }
-          Image {
+          AnimatedImage {
             id: spriteOverlayImage
             height: 32
-            width: parent.width * root.spriteFrames
+            width: parent.width * root.spriteEffFrames
             x: -root.spriteFrame * parent.width
             y: 0
             source: root.spriteSource
-            smooth: false
+            playing: root.spriteOn && root.playing && !root.tucked
+              && root.takeover === "lyrics"
+              && !root.expanded && !root.settingsMenuOpen && !root.trayMenuOpen && !root.launcherOpen
+            smooth: root.spriteIsGif
             asynchronous: true
             onStatusChanged: if (status === Image.Error) root.spriteBroken = true
           }
