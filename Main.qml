@@ -14,6 +14,7 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui as Ui
 import "BatteryModel.js" as BatteryModel
+import "BluetoothModel.js" as BluetoothModel
 import "NotificationModel.js" as NotificationModel
 import "ClipboardModel.js" as ClipboardModel
 import "LauncherModel.js" as LauncherModel
@@ -4204,8 +4205,11 @@ Item {
   readonly property var btAdapter: Bluetooth.defaultAdapter
   readonly property var btDevices: Bluetooth.devices ? Bluetooth.devices.values : []
   readonly property string btConnectedName: {
-    for (var i = 0; i < btDevices.length; i++)
-      if (btDevices[i] && btDevices[i].connected) return String(btDevices[i].name || "Connected")
+    for (var i = 0; i < btDevices.length; i++) {
+      if (btDevices[i] && btDevices[i].connected) {
+        return BluetoothModel.deviceLabel(btDevices[i]) || "Connected"
+      }
+    }
     return ""
   }
   readonly property string btLabel: !btAdapter ? "No adapter"
@@ -4302,51 +4306,16 @@ Item {
     Quickshell.execDetached(["omarchy-network-wifi", Networking.wifiEnabled ? "off" : "on"])
   }
 
-  function bluetoothLabel(dev) {
-    if (!dev) return ""
-    var name = String(dev.name || dev.deviceName || "")
-    return name !== "" ? name : String(dev.address || "")
-  }
-  function bluetoothKnown(dev) { return !!(dev && (dev.paired || dev.bonded || dev.trusted)) }
+  function bluetoothLabel(dev) { return BluetoothModel.deviceLabel(dev) }
+  function bluetoothKnown(dev) { return BluetoothModel.isKnown(dev) }
   readonly property var bluetoothRows: {
     var tick = root.menuTick
     if (tick < 0) return []
-    var list = Bluetooth.devices ? Bluetooth.devices.values : []
-    var rows = []
-    var maxRows = 20
-    var rssiThreshold = -85
-    for (var i = 0; i < list.length; i++) {
-      var d = list[i]
-      if (!d) continue
-      var known = root.bluetoothKnown(d)
-      if (!d.connected && !known && !(root.btAdapter && root.btAdapter.discovering)) continue
-      var label = root.bluetoothLabel(d)
-      if (label === "") continue
-      // Filter by RSSI for discovered devices (avoid listing 100+ weak signals)
-      var rssi = d.rssi !== undefined && d.rssi !== null ? Number(d.rssi) : null
-      if (!d.connected && !known && rssi !== null && rssi < rssiThreshold) continue
-      rows.push({
-        address: String(d.address || ""),
-        name: label,
-        connected: !!d.connected,
-        known: known,
-        trusted: !!(d.trusted || d.bonded),
-        battery: d.batteryAvailable ? Number(d.battery) : -1,
-        rssi: rssi
-      })
-    }
-    rows.sort(function(a, b) {
-      if (a.connected !== b.connected) return a.connected ? -1 : 1
-      if (a.known !== b.known) return a.known ? -1 : 1
-      // Sort discovered by RSSI (stronger first)
-      if (!a.connected && !a.known && !b.connected && !b.known) {
-        var ar = a.rssi !== null ? a.rssi : -200
-        var br = b.rssi !== null ? b.rssi : -200
-        return br - ar
-      }
-      return a.name.localeCompare(b.name)
+    return BluetoothModel.buildRows(Bluetooth.devices ? Bluetooth.devices.values : [], {
+      scanning: root.btScanning,
+      discovering: !!(root.btAdapter && root.btAdapter.discovering),
+      maxRows: 50
     })
-    return rows.slice(0, maxRows)
   }
   function bluetoothDeviceFor(address) {
     var list = Bluetooth.devices ? Bluetooth.devices.values : []
