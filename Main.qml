@@ -223,9 +223,43 @@ Item {
   readonly property color chip: Qt.rgba(fg.r, fg.g, fg.b, 0.12)
 
   // ---- Media
+  readonly property var mpvWindow: findMpvWindow()
   readonly property var player: pickPlayer()
-  readonly property bool hasMedia: player !== null && (player.trackTitle || player.trackArtist)
+  readonly property bool hasMedia: player !== null && (!!player.trackTitle || !!player.trackArtist)
   readonly property bool playing: player !== null && player.isPlaying
+  readonly property string mediaPlayerName: player
+    ? String(player.identity || player.desktopEntry || "").trim() : ""
+  property bool mpvPlaying: true
+  property string mpvTitle: ""
+  property real mpvPosition: 0
+  property real mpvDuration: 0
+  property bool mpvIpcAvailable: false
+  property bool mpvLoopEnabled: false
+  property string mpvThumbnailUrl: ""
+  readonly property string mpvSocketPath:
+    (Quickshell.env("XDG_CONFIG_HOME") || (root.homeDir + "/.config")) + "/mpv/oma-island.sock"
+  readonly property string mpvIpcScript:
+    Qt.resolvedUrl("mpv-ipc.py").toString().replace("file://", "")
+  function findMpvWindow() {
+    var values = Hyprland.toplevels ? Hyprland.toplevels.values : []
+    var best = null
+    var bestFocus = Infinity
+    for (var i = 0; i < values.length; i++) {
+      var t = values[i]
+      if (!t) continue
+      var ipc = t.lastIpcObject || {}
+      var wayland = t.wayland || null
+      var appId = String((wayland && wayland.appId) || ipc["class"] || "")
+      if (!IslandMenus.isMpvAppId(appId)) continue
+      var focus = Number(ipc.focusHistoryID)
+      if (isNaN(focus)) focus = Infinity
+      if (best === null || focus < bestFocus) {
+        best = t
+        bestFocus = focus
+      }
+    }
+    return best
+  }
   function pickPlayer() {
     var list = Mpris.players ? Mpris.players.values : []
     var playingMeta = null
@@ -251,7 +285,118 @@ Item {
     // A paused browser keeps its paused player's metadata but also leaves a
     // stopped, metadata-less player registered; picking the first inactive
     // player blindly made hasMedia false and hid an open PiP while paused.
-    return playingMeta || playingAny || pausedMeta || pausedAny
+    return playingMeta || (mpvWindow ? mpvPlayer : null) || playingAny || pausedMeta || pausedAny
+  }
+  function queryMpvStatus() {
+    if (!mpvWindow || mpvStatusProc.running) return
+    mpvStatusProc.command = ["python3", mpvIpcScript, mpvSocketPath, "status"]
+    mpvStatusProc.running = true
+  }
+  function sendMpvCommand(action, value) {
+    if (!mpvIpcAvailable || mpvActionProc.running) return
+    var command = ["python3", mpvIpcScript, mpvSocketPath, action]
+    if (value !== undefined) command.push(String(value))
+    mpvActionProc.command = command
+    mpvActionProc.running = true
+  }
+  function requestMpvThumbnail() {
+    if (!mpvIpcAvailable || mpvThumbnailProc.running) return
+    mpvThumbnailProc.command = ["python3", mpvIpcScript, mpvSocketPath, "thumbnail"]
+    mpvThumbnailProc.running = true
+  }
+  QtObject {
+    id: mpvPlayer
+    readonly property string trackTitle: {
+      if (!root.mpvWindow) return ""
+      var wayland = root.mpvWindow.wayland || null
+      var ipc = root.mpvWindow.lastIpcObject || {}
+      var title = String((wayland && wayland.title) || ipc.title || "")
+      return String(root.mpvTitle || title.replace(/\s+[-—]\s+mpv$/i, "")).trim()
+    }
+    readonly property string trackArtist: ""
+    readonly property string identity: "mpv Media Player"
+    readonly property string desktopEntry: "mpv"
+    readonly property string trackArtUrl: root.mpvThumbnailUrl
+    readonly property bool isPlaying: root.mpvPlaying
+    readonly property bool canControl: root.mpvIpcAvailable
+    readonly property bool canPlay: root.mpvIpcAvailable
+    readonly property bool loopSupported: true
+    readonly property int loopState: root.mpvLoopEnabled ? MprisLoopState.Track : MprisLoopState.None
+    readonly property bool positionSupported: root.mpvIpcAvailable
+    readonly property bool lengthSupported: root.mpvIpcAvailable && root.mpvDuration > 0
+    readonly property bool canSeek: root.mpvIpcAvailable && root.mpvDuration > 0
+    readonly property real position: root.mpvPosition
+    readonly property real length: root.mpvDuration
+    readonly property string dbusName: "mpv-window"
+    function previous() { root.sendMpvCommand("previous") }
+    function next() { root.sendMpvCommand("next") }
+    function togglePlaying() { root.sendMpvCommand("toggle") }
+    function play() { root.sendMpvCommand("play") }
+    function toggleRepeat() { root.sendMpvCommand("repeat", root.mpvLoopEnabled ? "no" : "inf") }
+  }
+  onMpvWindowChanged: {
+    mpvIpcAvailable = false
+    mpvTitle = ""
+    mpvPosition = 0
+    mpvDuration = 0
+    mpvLoopEnabled = false
+    mpvThumbnailUrl = ""
+    if (mpvWindow) queryMpvStatus()
+  }
+  onMpvIpcAvailableChanged: if (mpvIpcAvailable) requestMpvThumbnail()
+  onMpvTitleChanged: if (mpvIpcAvailable) requestMpvThumbnail()
+  Process {
+    id: mpvStatusProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        var fallbackTitle = root.mpvWindow && root.mpvWindow.wayland
+          ? root.mpvWindow.wayland.title : ""
+        var status = IslandMenus.parseMpvStatus(text, fallbackTitle)
+        if (!status) return
+        root.mpvTitle = status.title
+        root.mpvPosition = status.position
+        root.mpvDuration = status.duration
+        root.mpvPlaying = status.isPlaying
+        root.mpvLoopEnabled = status.loopEnabled
+        root.mpvIpcAvailable = true
+        root.syncPosition()
+      }
+    }
+    stderr: StdioCollector { waitForEnd: true }
+    onExited: function(code) { if (code !== 0) root.mpvIpcAvailable = false }
+  }
+  Process { id: mpvActionProc }
+  Process {
+    id: mpvThumbnailProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        if (text.trim() === "") return
+        var result = null
+        try { result = JSON.parse(text) } catch (e) {
+          console.warn("mpv thumbnail helper returned invalid JSON")
+          return
+        }
+        if (!result || typeof result.url !== "string" || !result.url.startsWith("file://")) {
+          console.warn("mpv thumbnail helper returned no local image")
+          return
+        }
+        root.mpvThumbnailUrl = result.url + "?v=" + Date.now()
+      }
+    }
+    stderr: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: if (text.trim() !== "") console.warn("mpv thumbnail: " + text.trim())
+    }
+  }
+  Timer {
+    id: mpvStatusTimer
+    interval: root.mpvIpcAvailable ? 500 : 2000
+    repeat: true
+    triggeredOnStart: true
+    running: root.player === mpvPlayer && !!root.mpvWindow
+    onTriggered: root.queryMpvStatus()
   }
 
   // Repeat current track. Players exposing MPRIS LoopStatus get Track directly;
@@ -272,12 +417,16 @@ Item {
   }
   function applyRepeat() {
     var p = root.player
-    if (!p || !p.canControl || !p.loopSupported) return
+    if (!p || p === mpvPlayer || !p.canControl || !p.loopSupported) return
     var want = root.repeatOn ? MprisLoopState.Track : MprisLoopState.None
     if (p.loopState === want) return
     try { p.loopState = want } catch (e) {}
   }
   function toggleRepeat() {
+    if (root.player === mpvPlayer) {
+      mpvPlayer.toggleRepeat()
+      return
+    }
     root.repeatOn = !root.repeatActive
     root.applyRepeat()
     root.resetRepeatWatch()
@@ -285,7 +434,7 @@ Item {
   function watchRepeat() {
     var p = root.player
     if (!p || !root.repeatOn || root.nativeRepeat || !root.hasMedia
-        || !p.positionSupported || !p.canSeek) {
+        || p === mpvPlayer || !p.positionSupported || !p.canSeek) {
       root.resetRepeatWatch()
       return
     }
@@ -394,6 +543,12 @@ Item {
   readonly property bool pipWindowOn: root.pipOn && root.hasMedia && root.pipToplevel !== null
   function pickPipToplevel() {
     if (!hasMedia || !player) return null
+    if (player === mpvPlayer && mpvWindow) {
+      var mpvIpc = mpvWindow.lastIpcObject || {}
+      var mpvAddress = mpvWindow.address || mpvIpc.address || ""
+      var mpvSource = findPipToplevelByAddress(mpvAddress)
+      if (mpvSource) return mpvSource
+    }
     var list = ToplevelManager.toplevels ? ToplevelManager.toplevels.values : []
     var title = String(player.trackTitle || "").toLowerCase()
     var entry = String(player.desktopEntry || "").toLowerCase()
@@ -407,8 +562,7 @@ Item {
       if (!t) continue
       var tt = String(t.title || "").toLowerCase()
       var app = String(t.appId || "").toLowerCase()
-      var appMatch = (entry && app && (app === entry || app.indexOf(entry) >= 0 || entry.indexOf(app) >= 0))
-        || (ident && app && app.indexOf(ident) >= 0)
+      var appMatch = IslandMenus.mediaAppMatches(app, entry, ident)
       var score = 0
       if (title && tt && (tt.indexOf(title) >= 0 || title.indexOf(tt) >= 0)) score += 3
       if (appMatch) { score += 1; appCount += 1; appHit = t }
@@ -420,7 +574,7 @@ Item {
     return appCount === 1 ? appHit : null
   }
 
-  // Seek bar: MPRIS only reports position when asked.
+  // MPRIS reports position on demand; mpv IPC supplies the current values.
   property real pos: 0
   property real len: 0
   function fmt(sec) {
@@ -430,9 +584,15 @@ Item {
   }
   function syncPosition() {
     if (!player) { pos = 0; len = 0; return }
-    if (player.positionSupported) player.positionChanged()
+    if (player !== mpvPlayer && player.positionSupported) player.positionChanged()
     pos = player.position || 0
     len = player.lengthSupported ? (player.length || 0) : 0
+  }
+  function seekPlayer(p, position) {
+    if (!p || !p.canSeek || !p.positionSupported) return
+    var target = Math.max(0, Number(position) || 0)
+    if (p === mpvPlayer) root.sendMpvCommand("seek", target)
+    else p.position = target
   }
   Timer {
     // The lyrics overlay needs a live position even while the pill is idle,
@@ -524,6 +684,7 @@ Item {
   }
   function fetchLyrics() {
     if (!lyricsEnabled || !hasMedia || !player) return
+    if (player === mpvPlayer) { lyrics = Lyrics.build(null, trackKey); return }
     var title = Lyrics.cleanTitle(player.trackTitle || "")
     var artist = Lyrics.cleanArtist(player.trackArtist || "")
     // A video player often reports no artist; the title alone can still find
@@ -1644,6 +1805,7 @@ Item {
   }
   Timer { id: sudoRecheck; interval: 4000; onTriggered: if (!sudoProc.running) sudoProc.running = true }
   Component.onCompleted: {
+    if (mpvWindow) queryMpvStatus()
     sudoProc.running = true
     refreshAgents()
     if (!shotProc.running) shotProc.running = true
@@ -3425,6 +3587,9 @@ Item {
     for (var j = 0; j < values.length; j++) {
       var candidate = values[j]
       if (!candidate) continue
+      if (IslandMenus.mediaAppMatches(id,
+          String(candidate.id || "") + " " + String(candidate.startupClass || ""),
+          String(candidate.name || "") + " " + String(candidate.icon || ""))) return candidate
       var fields = [candidate.id, candidate.startupClass, candidate.icon, candidate.name]
       for (var f = 0; f < fields.length; f++) {
         var field = String(fields[f] || "").toLowerCase()
@@ -3466,11 +3631,15 @@ Item {
       if (wayland && wayland.parent && !minimized) continue
       var address = String(toplevel.address || ipc.address || "").trim()
       if (!address) continue
+      var isMediaPlayer = player && IslandMenus.mediaAppMatches(
+        appId, player.desktopEntry, player.identity)
       var entry = desktopEntryForAppId(appId)
+        || (isMediaPlayer ? desktopEntryForAppId(player.desktopEntry) : null)
       var key = entry && String(entry.id || "") !== "" ? String(entry.id) : appId
       var group = byKey[key]
       if (!group) {
-        var label = String((entry && entry.name) || (wayland && wayland.title) || ipc.title || appId)
+        var label = String((entry && entry.name) || (isMediaPlayer && mediaPlayerName)
+          || (wayland && wayland.title) || ipc.title || appId)
         group = {
           key: key, appId: appId, label: label,
           icon: runningAppIcon(entry, appId),
@@ -5593,6 +5762,8 @@ Item {
     signal closeRequested()
     signal activateRequested()
     signal toggleMediaRequested()
+    signal previousMediaRequested()
+    signal nextMediaRequested()
 
     // The region of the window shown in the box, as fractions of
     // the window. It starts as the whole window; right-dragging (or
@@ -5840,16 +6011,31 @@ Item {
           pipShell.userW = Math.max(180, Math.min(800, base + dy * 0.25))
         }
       }
-      Rectangle {
-        visible: pipShell.isMedia && (pipHover.hovered || pipMouse.containsMouse) && !pipMouse.moving && !pipMouse.framing
+      Row {
+        visible: pipShell.isMedia && root.player && root.player.canControl
+          && (pipHover.hovered || pipMouse.containsMouse) && !pipMouse.moving && !pipMouse.framing
         anchors.centerIn: parent
-        width: 52; height: 52; radius: 26
-        color: Qt.rgba(0, 0, 0, 0.55)
-        G {
-          anchors.centerIn: parent
-          text: root.playing ? "󰏤" : "󰐊"
-          color: "#ffffff"
-          font.pixelSize: 24
+        spacing: 8
+        IconBtn {
+          box: 36
+          glyph: "󰒮"
+          ink: "#ffffff"
+          tip: "Previous"
+          onHit: pipShell.previousMediaRequested()
+        }
+        IconBtn {
+          box: 44
+          glyph: root.playing ? "󰏤" : "󰐊"
+          ink: "#ffffff"
+          tip: root.playing ? "Pause" : "Play"
+          onHit: pipShell.toggleMediaRequested()
+        }
+        IconBtn {
+          box: 36
+          glyph: "󰒭"
+          ink: "#ffffff"
+          tip: "Next"
+          onHit: pipShell.nextMediaRequested()
         }
       }
       Rectangle {
@@ -5968,6 +6154,8 @@ Item {
     focusTip: "Show player window"
     WlrLayershell.namespace: "maestro-island-pip"
     onToggleMediaRequested: if (root.player) root.player.togglePlaying()
+    onPreviousMediaRequested: if (root.player) root.player.previous()
+    onNextMediaRequested: if (root.player) root.player.next()
     onActivateRequested: if (root.pipToplevel) root.pipToplevel.activate()
     onCloseRequested: root.pipOn = false
   }
@@ -6712,6 +6900,7 @@ Item {
               anchors.fill: parent
               source: root.hasMedia ? (root.player.trackArtUrl || "") : ""
               fillMode: Image.PreserveAspectCrop
+              sourceSize: root.player === mpvPlayer ? Qt.size(320, 180) : Qt.size(0, 0)
               asynchronous: true
             }
           }
@@ -6726,7 +6915,7 @@ Item {
             }
             T {
               width: parent.width
-              text: root.hasMedia ? root.player.trackArtist : ""
+              text: root.hasMedia ? (root.player.trackArtist || root.mediaPlayerName) : ""
               elide: Text.ElideRight
             }
           }
@@ -6737,12 +6926,15 @@ Item {
               model: ["prev", "toggle", "next", "repeat", "pip"]
               delegate: G {
                 required property string modelData
+                visible: modelData === "pip"
+                  || (root.player && (root.player.canControl || root.player === mpvPlayer))
                 text: modelData === "prev" ? "󰒮"
                   : (modelData === "next" ? "󰒭"
                   : (modelData === "repeat" ? "󰑖"
                   : (modelData === "pip" ? "󰹗" : (root.playing ? "󰏤" : "󰐊"))))
+                opacity: modelData !== "pip" && root.player === mpvPlayer && !root.mpvIpcAvailable ? 0.45 : 1
                 color: ((modelData === "repeat" && root.repeatActive)
-                    || (modelData === "pip" && root.pipOn))
+                    || (modelData === "pip" && root.pipWindowOn))
                   ? root.accent : (ma.pressed ? root.dim : root.fg)
                 font.pixelSize: 24
                 scale: ma.pressed ? 0.9 : 1
@@ -6752,15 +6944,21 @@ Item {
                   id: ma
                   anchors.fill: parent; anchors.margins: -6
                   hoverEnabled: true
-                  onEntered: root.showTip(modelData === "prev" ? "Previous"
+                  onEntered: root.showTip(root.player === mpvPlayer && !root.mpvIpcAvailable
+                    && modelData !== "pip" ? "Restart mpv to enable controls"
+                    : (modelData === "prev" ? "Previous"
                     : (modelData === "next" ? "Next"
                     : (modelData === "repeat" ? (root.repeatActive ? "Repeat: on" : "Repeat: off")
-                    : (modelData === "pip" ? (root.pipOn ? "Picture-in-picture: on" : "Picture-in-picture")
-                    : (root.playing ? "Pause" : "Play")))), parent)
+                    : (modelData === "pip" ? (root.pipWindowOn
+                      ? "Picture-in-picture: on · " + root.mediaPlayerName
+                      : (root.player === mpvPlayer && !root.mpvIpcAvailable
+                        ? "Picture-in-picture · Restart mpv to enable controls" : "Picture-in-picture"))
+                    : (root.playing ? "Pause" : "Play"))))), parent)
                   onExited: root.hideTip(parent)
                   onClicked: {
                     var p = root.player
                     if (!p) return
+                    if (modelData !== "pip" && !p.canControl) return
                     if (modelData === "prev") p.previous()
                     else if (modelData === "next") p.next()
                     else if (modelData === "repeat") root.toggleRepeat()
@@ -6830,7 +7028,7 @@ Item {
               onClicked: function(mouse) {
                 var p = root.player
                 if (p && p.canSeek && p.positionSupported && root.len > 0) {
-                  p.position = root.len * Math.max(0, Math.min(1, mouse.x / width))
+                  root.seekPlayer(p, root.len * Math.max(0, Math.min(1, mouse.x / width)))
                   root.syncPosition()
                 }
               }
@@ -9332,7 +9530,7 @@ Item {
                     anchors.fill: parent
                     onClicked: {
                       var p = root.player
-                      if (p && p.canSeek && p.positionSupported) p.position = Math.max(0, modelData.time)
+                      if (p && p.canSeek && p.positionSupported) root.seekPlayer(p, modelData.time)
                     }
                   }
                 }

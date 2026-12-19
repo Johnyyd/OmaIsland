@@ -18,6 +18,42 @@ const wttr = JSON.stringify({
   ]
 })
 
+test("matches media players across desktop-entry and MPRIS identity variants", () => {
+  assert.equal(Menus.mediaAppMatches("mpv", "io.mpv.Mpv.desktop", "mpv Media Player"), true)
+  assert.equal(Menus.mediaAppMatches("org.mozilla.firefox", "firefox.desktop", "Firefox"), true)
+  assert.equal(Menus.mediaAppMatches("vlc", "", "VLC media player"), true)
+  assert.equal(Menus.mediaAppMatches("chromium", "mpv.desktop", "mpv Media Player"), false)
+  assert.equal(Menus.mediaAppMatches("player", "", "Media Player"), false)
+  assert.equal(Menus.mediaAppMatches("", "mpv.desktop", "mpv Media Player"), false)
+})
+
+test("recognizes mpv window app ids without matching unrelated names", () => {
+  assert.equal(Menus.isMpvAppId("mpv"), true)
+  assert.equal(Menus.isMpvAppId("mpv.desktop"), true)
+  assert.equal(Menus.isMpvAppId("io.mpv.Mpv"), true)
+  assert.equal(Menus.isMpvAppId("my-mpv-video"), false)
+  assert.equal(Menus.isMpvAppId(""), false)
+})
+
+test("parses mpv IPC playback state and clamps invalid positions", () => {
+  assert.deepEqual(Menus.parseMpvStatus(JSON.stringify({
+    title: "Video title", position: 72.5, duration: 180, paused: false, loopFile: "inf"
+  }), "Window title"), {
+    title: "Video title", position: 72.5, duration: 180, isPlaying: true, loopEnabled: true
+  })
+  assert.deepEqual(Menus.parseMpvStatus(JSON.stringify({
+    position: 240, duration: 180, paused: true, loopFile: "no"
+  }), "Window title"), {
+    title: "Window title", position: 180, duration: 180, isPlaying: false, loopEnabled: false
+  })
+  assert.deepEqual(Menus.parseMpvStatus(JSON.stringify({
+    position: -1, duration: "unknown"
+  }), ""), {
+    title: "", position: 0, duration: 0, isPlaying: true, loopEnabled: false
+  })
+  assert.equal(Menus.parseMpvStatus("not json", ""), null)
+})
+
 test("parses wttr's current conditions, today and the next two days", () => {
   const report = Menus.parseWttrReport(wttr, false, 42)
   assert.equal(report.location, "Indore")

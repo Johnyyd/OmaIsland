@@ -14,6 +14,51 @@ function clamp01(value) {
   return Math.max(0, Math.min(1, n))
 }
 
+function mediaAppTokens(value) {
+  var ignored = {
+    application: true, desktop: true, media: true, player: true,
+    video: true, audio: true, org: true, com: true, net: true
+  }
+  return String(value || "")
+    .replace(/\.desktop$/i, "")
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(function(token) { return token.length >= 3 && !ignored[token] })
+}
+
+function mediaAppMatches(appId, desktopEntry, identity) {
+  var appTokens = mediaAppTokens(appId)
+  if (appTokens.length === 0) return false
+  var candidates = mediaAppTokens(desktopEntry).concat(mediaAppTokens(identity))
+  for (var i = 0; i < appTokens.length; i++)
+    if (candidates.indexOf(appTokens[i]) >= 0) return true
+  return false
+}
+
+function isMpvAppId(value) {
+  var id = String(value || "").trim().toLowerCase().replace(/\.desktop$/, "")
+  return id === "mpv" || id.endsWith(".mpv")
+}
+
+function parseMpvStatus(raw, fallbackTitle) {
+  var status = null
+  try { status = JSON.parse(String(raw || "")) } catch (e) { return null }
+  if (!status || typeof status !== "object" || Array.isArray(status)) return null
+  var position = number(status.position)
+  var duration = number(status.duration)
+  var loopFile = String(status.loopFile || "no").toLowerCase()
+  if (position === null || position < 0) position = 0
+  if (duration === null || duration < 0) duration = 0
+  if (duration > 0) position = Math.min(position, duration)
+  return {
+    title: String(status.title || fallbackTitle || "").trim(),
+    position: position,
+    duration: duration,
+    isPlaying: status.paused !== true,
+    loopEnabled: loopFile === "inf" || (Number(loopFile) > 0 && isFinite(Number(loopFile)))
+  }
+}
+
 // ---------------------------------------------------------------- weather
 
 // wttr.in code -> Nerd Font glyph. Mirrors Omarchy's own weather panel so the
@@ -383,6 +428,9 @@ if (typeof module !== "undefined") {
   module.exports = {
     weatherGlyph: weatherGlyph,
     weatherCondition: weatherCondition,
+    mediaAppMatches: mediaAppMatches,
+    isMpvAppId: isMpvAppId,
+    parseMpvStatus: parseMpvStatus,
     useImperial: useImperial,
     localeUsesImperial: localeUsesImperial,
     countryUsesImperial: countryUsesImperial,
