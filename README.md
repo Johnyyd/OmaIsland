@@ -114,6 +114,18 @@ describe each one in full.
 - **Repeat track**: the now-playing controls gain a repeat button. Players with
   MPRIS loop support loop the current track natively; for those without it the
   island restarts the track at the end, so browser videos repeat too.
+- **Picture-in-picture**: the now-playing card's PiP button mirrors the
+  player's window live into a small always-on-top box in the corner, so a
+  playing video stays visible while you work elsewhere. Click the box to
+  play/pause, the expand button focuses the real window, and the close button
+  dismisses it (or `media pip` over IPC). The box starts with the whole
+  player window; hover the box and pick Move or Frame with its corner
+  buttons: in Move mode dragging repositions the box, in Frame mode
+  dragging selects the exact region to show — for a browser window, just
+  the video area (right-drag or Alt-drag frames in either mode) — and the
+  fullscreen button returns to the whole window. Drag the top-left corner
+  (or scroll on the box) to resize it, and double-click the corner to
+  reset size and position. The overlay is session-only.
 - **Live lyrics on the pill**: the Overlay chip keeps just the current and next
   line on the pill itself, wrapping long lines and growing the pill to fit
   them; it keeps advancing while the island is idle, and the choice persists.

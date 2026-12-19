@@ -334,6 +334,48 @@ Item {
     onTriggered: root.watchRepeat()
   }
 
+  // Picture-in-picture: a live miniature of the player's window in the
+  // corner (see pipWin below). Session-only, like the repeat toggle.
+  property bool pipOn: false
+  readonly property var pipToplevel: root.pipOn ? root.pickPipToplevel() : null
+  readonly property bool pipWindowOn: root.pipOn && root.hasMedia && root.pipToplevel !== null
+  Timer {
+    id: pipRecapture
+    interval: 150
+    repeat: false
+    onTriggered: {
+      pipWin.pipCapturing = true
+      try { pipView.captureFrame() } catch (e) {}
+    }
+  }
+  function pickPipToplevel() {
+    if (!hasMedia || !player) return null
+    var list = ToplevelManager.toplevels ? ToplevelManager.toplevels.values : []
+    var title = String(player.trackTitle || "").toLowerCase()
+    var entry = String(player.desktopEntry || "").toLowerCase()
+    var ident = String(player.identity || "").toLowerCase()
+    var best = null
+    var bestScore = 0
+    var appHit = null
+    var appCount = 0
+    for (var i = 0; i < list.length; i++) {
+      var t = list[i]
+      if (!t) continue
+      var tt = String(t.title || "").toLowerCase()
+      var app = String(t.appId || "").toLowerCase()
+      var appMatch = (entry && app && (app === entry || app.indexOf(entry) >= 0 || entry.indexOf(app) >= 0))
+        || (ident && app && app.indexOf(ident) >= 0)
+      var score = 0
+      if (title && tt && (tt.indexOf(title) >= 0 || title.indexOf(tt) >= 0)) score += 3
+      if (appMatch) { score += 1; appCount += 1; appHit = t }
+      if (score > bestScore) { bestScore = score; best = t }
+    }
+    if (bestScore >= (title ? 3 : 1)) return best
+    // No title match: fall back to the app only when a single window
+    // belongs to it, so a browser's other windows are never mirrored.
+    return appCount === 1 ? appHit : null
+  }
+
   // Seek bar: MPRIS only reports position when asked.
   property real pos: 0
   property real len: 0
@@ -1724,6 +1766,7 @@ Item {
       if (action === "prev") p.previous()
       else if (action === "next") p.next()
       else if (action === "repeat") root.toggleRepeat()
+      else if (action === "pip") root.pipOn = !root.pipOn
       else p.togglePlaying()
       return "ok"
     }
@@ -5360,6 +5403,355 @@ Item {
       }
     }
   }
+  // Picture-in-picture overlay: ScreencopyView mirrors the player's whole
+  // window live into a small always-on-top box, so a playing video stays
+  // visible while working in other windows. The hover controls switch
+  // the box between Move mode (dragging repositions it) and Frame mode
+  // (dragging selects the exact region to show instead; right-drag or
+  // Alt-drag frames in either mode) — for a browser window, just the
+  // video area. Clicking the box toggles playback; the corner buttons
+  // focus the real window or dismiss it.
+  PanelWindow {
+    id: pipWin
+    // The region of the player window shown in the box, as fractions of
+    // the window. It starts as the whole window; right-dragging (or
+    // Alt-dragging) on the box selects the exact region to show instead.
+    // Switching to another player window drops the manual selection.
+    // What a plain left-drag on the box does: "move" repositions the box,
+    // "frame" selects the region to show. Switched by the corner buttons,
+    // so trackpads never need right-drag or Alt chords. Right-drag and
+    // Alt-drag always frame, in either mode.
+    property string pipMode: "move"
+    // Resizing the captured window kills its toplevel-export session: the
+    // view stops and falls back to the placeholder. Cycling the capture
+    // source through null renegotiates the session at the new size.
+    property bool pipCapturing: true
+    property real lastPipRestart: 0
+    function restartPipCapture() {
+      if (!root.pipWindowOn) return
+      var now = Date.now()
+      if (now - pipWin.lastPipRestart < 2000) return
+      pipWin.lastPipRestart = now
+      pipWin.pipCapturing = false
+      pipRecapture.restart()
+    }
+    property bool pipManual: false
+    property real manX: 0
+    property real manY: 0
+    property real manW: 1
+    property real manH: 1
+    readonly property var pipCrop: pipWin.pipManual
+      ? ({ x: pipWin.manX, y: pipWin.manY, w: pipWin.manW, h: pipWin.manH })
+      : ({ x: 0, y: 0, w: 1, h: 1 })
+    Connections {
+      target: root
+      function onPipToplevelChanged() { pipWin.pipManual = false }
+    }
+    readonly property bool pipCropped: pipCrop.x > 0.001 || pipCrop.y > 0.001
+      || pipCrop.w < 0.999 || pipCrop.h < 0.999
+    readonly property real pipAsp: pipView.sourceSize.width > 0
+      ? (pipWin.pipCrop.w * pipView.sourceSize.width)
+        / Math.max(1, pipWin.pipCrop.h * pipView.sourceSize.height)
+      : 16 / 9
+    property real userW: 0
+    readonly property real pipW: {
+      var asp = pipWin.pipAsp
+      var w = pipWin.userW > 0 ? pipWin.userW : Math.min(420, 320 * asp)
+      w = Math.max(180, Math.min(800, w))
+      if (w / asp > 560) w = 560 * asp
+      return w
+    }
+    readonly property real pipH: pipWin.pipW / pipWin.pipAsp
+    // Free placement: -1 keeps the default bottom-right corner; dragging
+    // the box sets an explicit position on its screen.
+    property real posX: -1
+    property real posY: -1
+    readonly property real screenW: pipWin.screen && pipWin.screen.width > 0 ? pipWin.screen.width : 1366
+    readonly property real screenH: pipWin.screen && pipWin.screen.height > 0 ? pipWin.screen.height : 768
+    readonly property real effX: pipWin.posX >= 0 ? pipWin.posX
+      : Math.max(0, pipWin.screenW - pipWin.pipW - 16)
+    readonly property real effY: pipWin.posY >= 0 ? pipWin.posY
+      : Math.max(0, pipWin.screenH - pipWin.pipH - 56)
+    anchors { top: true; left: true }
+    margins { left: pipWin.effX; top: pipWin.effY }
+    implicitWidth: pipWin.pipW
+    implicitHeight: pipWin.pipH
+    visible: root.pipWindowOn
+    color: "transparent"
+    exclusionMode: ExclusionMode.Ignore
+    WlrLayershell.layer: WlrLayer.Top
+    WlrLayershell.namespace: "maestro-island-pip"
+    WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+    mask: Region { item: pipBox }
+
+    Rectangle {
+      id: pipBox
+      anchors.fill: parent
+      radius: 12
+      color: "#000000"
+      clip: true
+      border.width: 1
+      border.color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.18)
+
+      // Hover tracked at the box level, not via pipMouse.containsMouse:
+      // the corner buttons' own MouseAreas would steal the hover from the
+      // box's MouseArea underneath them and make the controls flicker.
+      HoverHandler {
+        id: pipHover
+        Component.onCompleted: parent = pipWin.contentItem
+      }
+
+      ScreencopyView {
+        id: pipView
+        x: -pipWin.pipCrop.x * width
+        y: -pipWin.pipCrop.y * height
+        width: pipBox.width / pipWin.pipCrop.w
+        height: pipBox.height / pipWin.pipCrop.h
+        live: root.pipWindowOn
+        paintCursor: false
+        captureSource: pipWin.pipCapturing ? root.pipToplevel : null
+        constraintSize: pipWin.pipCropped ? Qt.size(1280, 1280) : Qt.size(640, 640)
+        onStopped: pipWin.restartPipCapture()
+        onHasContentChanged: if (!hasContent) pipWin.restartPipCapture()
+      }
+      // Placeholder until the player window produces frames (for example
+      // while it sits on another workspace): the track art keeps the box
+      // meaningful, with the title when there is no art.
+      Item {
+        anchors.fill: parent
+        visible: !pipView.hasContent
+        Image {
+          id: pipArt
+          anchors.fill: parent
+          source: root.hasMedia ? (root.player.trackArtUrl || "") : ""
+          fillMode: Image.PreserveAspectCrop
+          asynchronous: true
+          visible: status === Image.Ready
+        }
+        T {
+          anchors.centerIn: parent
+          width: parent.width - 32
+          horizontalAlignment: Text.AlignHCenter
+          elide: Text.ElideRight
+          visible: !pipArt.visible
+          text: root.hasMedia ? root.player.trackTitle : ""
+          color: root.fg
+          font.pixelSize: 12
+        }
+      }
+      Rectangle {
+        id: pipSel
+        visible: pipMouse.framing
+        x: Math.min(pipMouse.pressX, pipMouse.mouseX)
+        y: Math.min(pipMouse.pressY, pipMouse.mouseY)
+        width: Math.abs(pipMouse.mouseX - pipMouse.pressX)
+        height: Math.abs(pipMouse.mouseY - pipMouse.pressY)
+        color: Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.18)
+        border.width: 1.5
+        border.color: root.accent
+      }
+      MouseArea {
+        id: pipMouse
+        anchors.fill: parent
+        hoverEnabled: true
+        acceptedButtons: Qt.LeftButton | Qt.RightButton
+        property real pressX: 0
+        property real pressY: 0
+        property real startX: 0
+        property real startY: 0
+        property real baseX: 0
+        property real baseY: 0
+        property real baseW: 1
+        property real baseH: 1
+        property int pressButton: Qt.NoButton
+        property bool moving: false
+        property bool framing: false
+        property bool frameArmed: false
+        cursorShape: framing ? Qt.CrossCursor
+          : (moving ? Qt.SizeAllCursor
+          : (pipWin.pipMode === "frame" ? Qt.CrossCursor : Qt.PointingHandCursor))
+        onPressed: function(mouse) {
+          pressX = mouse.x; pressY = mouse.y
+          pressButton = mouse.button
+          startX = pipWin.effX; startY = pipWin.effY
+          var c = pipWin.pipCrop
+          baseX = c.x; baseY = c.y; baseW = c.w; baseH = c.h
+          frameArmed = mouse.button === Qt.RightButton
+            || (mouse.button === Qt.LeftButton
+              && ((mouse.modifiers & Qt.AltModifier) !== 0 || pipWin.pipMode === "frame"))
+          framing = false
+          moving = false
+        }
+        onPositionChanged: function(mouse) {
+          if (!pressed) return
+          if (frameArmed) {
+            if (Math.abs(mouse.x - pressX) + Math.abs(mouse.y - pressY) > 6)
+              framing = true
+            return
+          }
+          if (!moving && pressButton === Qt.LeftButton
+              && Math.abs(mouse.x - pressX) + Math.abs(mouse.y - pressY) > 6)
+            moving = true
+          if (!moving) return
+          pipWin.posX = Math.max(0, Math.min(Math.max(0, pipWin.screenW - pipWin.pipW),
+            startX + mouse.x - pressX))
+          pipWin.posY = Math.max(0, Math.min(Math.max(0, pipWin.screenH - pipWin.pipH),
+            startY + mouse.y - pressY))
+        }
+        onReleased: function(mouse) {
+          if (framing) {
+            var x0 = Math.max(0, Math.min(width, Math.min(pressX, mouse.x)))
+            var x1 = Math.max(0, Math.min(width, Math.max(pressX, mouse.x)))
+            var y0 = Math.max(0, Math.min(height, Math.min(pressY, mouse.y)))
+            var y1 = Math.max(0, Math.min(height, Math.max(pressY, mouse.y)))
+            if (x1 - x0 > 24 && y1 - y0 > 24) {
+              pipWin.manX = baseX + (x0 / width) * baseW
+              pipWin.manY = baseY + (y0 / height) * baseH
+              pipWin.manW = Math.max(0.04, ((x1 - x0) / width) * baseW)
+              pipWin.manH = Math.max(0.04, ((y1 - y0) / height) * baseH)
+              pipWin.pipManual = true
+            }
+          } else if (!moving && pressButton === Qt.LeftButton) {
+            var p = root.player
+            if (p) p.togglePlaying()
+          }
+          framing = false
+          moving = false
+          frameArmed = false
+        }
+        onCanceled: {
+          framing = false
+          moving = false
+          frameArmed = false
+        }
+      }
+      WheelHandler {
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+        orientation: Qt.Vertical
+        onWheel: function(event) {
+          var dy = event.angleDelta.y
+          if (dy === 0) return
+          event.accepted = true
+          var base = pipWin.userW > 0 ? pipWin.userW : pipWin.pipW
+          pipWin.userW = Math.max(180, Math.min(800, base + dy * 0.25))
+        }
+      }
+      Rectangle {
+        visible: (pipHover.hovered || pipMouse.containsMouse) && !pipMouse.moving && !pipMouse.framing
+        anchors.centerIn: parent
+        width: 52; height: 52; radius: 26
+        color: Qt.rgba(0, 0, 0, 0.55)
+        G {
+          anchors.centerIn: parent
+          text: root.playing ? "󰏤" : "󰐊"
+          color: "#ffffff"
+          font.pixelSize: 24
+        }
+      }
+      Rectangle {
+        visible: (pipHover.hovered || pipMouse.containsMouse) && !pipMouse.moving && !pipMouse.framing
+        anchors { left: parent.left; bottom: parent.bottom; margins: 8 }
+        width: pipHint.implicitWidth + 16; height: 22; radius: 6
+        color: Qt.rgba(0, 0, 0, 0.55)
+        T {
+          id: pipHint
+          anchors.centerIn: parent
+          text: pipWin.pipMode === "frame" ? "Drag to frame the video" : "Drag to move the box"
+          color: "#ffffff"
+          font.pixelSize: 10
+        }
+      }
+      Row {
+        visible: (pipHover.hovered || pipMouse.containsMouse) && !pipMouse.moving && !pipMouse.framing
+        anchors { top: parent.top; right: parent.right; margins: 8 }
+        spacing: 8
+        RoundChip {
+          box: 28
+          glyph: "󰆾"
+          tip: "Move mode: drag the box"
+          active: pipWin.pipMode === "move"
+          activeFill: Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.35)
+          ink: pipWin.pipMode === "move" ? root.accent : "#ffffff"
+          onHit: pipWin.pipMode = "move"
+        }
+        RoundChip {
+          box: 28
+          glyph: "󰆞"
+          tip: "Frame mode: drag to select a region"
+          active: pipWin.pipMode === "frame"
+          activeFill: Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.35)
+          ink: pipWin.pipMode === "frame" ? root.accent : "#ffffff"
+          onHit: pipWin.pipMode = "frame"
+        }
+        IconBtn {
+          visible: pipWin.pipManual
+          box: 28
+          glyph: "󰊔"
+          ink: "#ffffff"
+          tip: "Show whole window"
+          onHit: pipWin.pipManual = false
+        }
+        IconBtn {
+          box: 28
+          glyph: "󰊓"
+          ink: "#ffffff"
+          tip: "Show player window"
+          onHit: if (root.pipToplevel) root.pipToplevel.activate()
+        }
+        IconBtn {
+          box: 28
+          glyph: "󰅖"
+          ink: "#ffffff"
+          tip: "Close picture-in-picture"
+          onHit: root.pipOn = false
+        }
+      }
+      // Resize grip in the top-left corner; the bottom-right corner stays
+      // fixed while dragging. Scrolling on the box also sets the width;
+      // height follows the video aspect. Double-clicking resets the size
+      // and position to the automatic bottom-right default.
+      Item {
+        visible: !pipMouse.moving && !pipMouse.framing && (pipHover.hovered || pipMouse.containsMouse || pipResize.containsMouse)
+        x: 7; y: 7; width: 16; height: 16
+        opacity: 0.85
+        Rectangle { x: 0; y: 0; width: 14; height: 2; color: "#ffffff" }
+        Rectangle { x: 0; y: 0; width: 2; height: 14; color: "#ffffff" }
+        Rectangle { x: 5; y: 5; width: 9; height: 2; color: "#ffffff" }
+        Rectangle { x: 5; y: 5; width: 2; height: 9; color: "#ffffff" }
+      }
+      MouseArea {
+        id: pipResize
+        x: 0; y: 0; width: 30; height: 30
+        hoverEnabled: true
+        cursorShape: Qt.SizeBDiagCursor
+        property real dragX: 0
+        property real dragW: 0
+        property real dragRight: 0
+        property real dragBottom: 0
+        onPressed: function(mouse) {
+          dragX = mouse.x
+          dragW = pipWin.userW > 0 ? pipWin.userW : pipWin.pipW
+          dragRight = pipWin.effX + pipWin.pipW
+          dragBottom = pipWin.effY + pipWin.pipH
+          pipWin.posX = pipWin.effX
+          pipWin.posY = pipWin.effY
+        }
+        onPositionChanged: function(mouse) {
+          if (!pressed) return
+          var w = Math.max(180, Math.min(800, dragW + (dragX - mouse.x)))
+          if (w / pipWin.pipAsp > 560) w = 560 * pipWin.pipAsp
+          pipWin.userW = w
+          pipWin.posX = Math.max(0, dragRight - w)
+          pipWin.posY = Math.max(0, dragBottom - w / pipWin.pipAsp)
+        }
+        onDoubleClicked: {
+          pipWin.userW = 0
+          pipWin.posX = -1
+          pipWin.posY = -1
+        }
+      }
+    }
+  }
   PanelWindow {
     id: win
     screen: Quickshell.screens.length > 0 ? Quickshell.screens[0] : null
@@ -6100,13 +6492,15 @@ Item {
             anchors { left: art.right; leftMargin: 14; bottom: parent.bottom }
             spacing: 22
             Repeater {
-              model: ["prev", "toggle", "next", "repeat"]
+              model: ["prev", "toggle", "next", "repeat", "pip"]
               delegate: G {
                 required property string modelData
                 text: modelData === "prev" ? "󰒮"
                   : (modelData === "next" ? "󰒭"
-                  : (modelData === "repeat" ? "󰑖" : (root.playing ? "󰏤" : "󰐊")))
-                color: modelData === "repeat" && root.repeatActive
+                  : (modelData === "repeat" ? "󰑖"
+                  : (modelData === "pip" ? "󰹗" : (root.playing ? "󰏤" : "󰐊"))))
+                color: ((modelData === "repeat" && root.repeatActive)
+                    || (modelData === "pip" && root.pipOn))
                   ? root.accent : (ma.pressed ? root.dim : root.fg)
                 font.pixelSize: 24
                 scale: ma.pressed ? 0.9 : 1
@@ -6119,7 +6513,8 @@ Item {
                   onEntered: root.showTip(modelData === "prev" ? "Previous"
                     : (modelData === "next" ? "Next"
                     : (modelData === "repeat" ? (root.repeatActive ? "Repeat: on" : "Repeat: off")
-                    : (root.playing ? "Pause" : "Play"))), parent)
+                    : (modelData === "pip" ? (root.pipOn ? "Picture-in-picture: on" : "Picture-in-picture")
+                    : (root.playing ? "Pause" : "Play")))), parent)
                   onExited: root.hideTip(parent)
                   onClicked: {
                     var p = root.player
@@ -6127,6 +6522,7 @@ Item {
                     if (modelData === "prev") p.previous()
                     else if (modelData === "next") p.next()
                     else if (modelData === "repeat") root.toggleRepeat()
+                    else if (modelData === "pip") root.pipOn = !root.pipOn
                     else p.togglePlaying()
                   }
                 }
