@@ -1,0 +1,10 @@
+singleton App 1.0 App.qml
+singleton Theme 1.0 Theme.qml
+Lazy 1.0 Lazy.qml
+T 1.0 T.qml
+G 1.0 G.qml
+IconBtn 1.0 IconBtn.qml
+RoundChip 1.0 RoundChip.qml
+SliderRow 1.0 SliderRow.qml
+MenuRow 1.0 MenuRow.qml
+TrayGlyph 1.0 TrayGlyph.qml
