@@ -284,9 +284,14 @@ Item {
       repeatWasPlaying = false
       return
     }
+    if (p.positionSupported) p.positionChanged()
     var pos = p.position || 0
     if (p.isPlaying) {
-      if (pos >= len - 0.25) {
+      // The window is deliberately wide: a 100ms poll can land past a
+      // narrow threshold, and once the player advances to the next track
+      // the moment to restart this one is gone. Skipping the final
+      // fraction of a second is the price of a reliable loop.
+      if (pos >= len - 0.6) {
         p.position = 0
         repeatLastPos = 0
         repeatLastLen = len
@@ -322,7 +327,7 @@ Item {
   }
   Timer {
     id: repeatWatch
-    interval: 150
+    interval: 100
     repeat: true
     triggeredOnStart: true
     running: root.repeatOn && root.hasMedia && !root.nativeRepeat
