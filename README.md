@@ -109,6 +109,9 @@ describe each one in full.
 - **Peek Desktop**: one chip sweeps every non-pinned window of the active
   workspace onto a scratch workspace so the desktop shows through, and puts
   them back afterwards.
+- **Repeat track**: the now-playing controls gain a repeat button. Players with
+  MPRIS loop support loop the current track natively; for those without it the
+  island restarts the track at the end, so browser videos repeat too.
 - **Live lyrics on the pill**: the Overlay chip keeps just the current and next
   line on the pill itself, wrapping long lines and growing the pill to fit
   them; it keeps advancing while the island is idle, and the choice persists.

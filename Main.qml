@@ -235,6 +235,100 @@ Item {
     return fallback
   }
 
+  // Repeat current track. Players exposing MPRIS LoopStatus get Track directly;
+  // browsers and players that ignore it are restarted when they reach the end.
+  property bool repeatOn: false
+  readonly property bool nativeRepeat: player !== null && player.loopSupported
+    && player.loopState !== MprisLoopState.None
+  readonly property bool repeatActive: repeatOn || nativeRepeat
+  property string repeatWatchKey: ""
+  property real repeatLastPos: -1
+  property real repeatLastLen: 0
+  property bool repeatWasPlaying: false
+  function resetRepeatWatch() {
+    repeatWatchKey = ""
+    repeatLastPos = -1
+    repeatLastLen = 0
+    repeatWasPlaying = false
+  }
+  function applyRepeat() {
+    var p = root.player
+    if (!p || !p.canControl || !p.loopSupported) return
+    var want = root.repeatOn ? MprisLoopState.Track : MprisLoopState.None
+    if (p.loopState === want) return
+    try { p.loopState = want } catch (e) {}
+  }
+  function toggleRepeat() {
+    root.repeatOn = !root.repeatActive
+    root.applyRepeat()
+    root.resetRepeatWatch()
+  }
+  function watchRepeat() {
+    var p = root.player
+    if (!p || !root.repeatOn || root.nativeRepeat || !root.hasMedia
+        || !p.positionSupported || !p.canSeek) {
+      root.resetRepeatWatch()
+      return
+    }
+    var key = (p.dbusName || "") + "|" + (p.trackTitle || "") + "|" + (p.trackArtist || "")
+    if (key !== repeatWatchKey) {
+      repeatWatchKey = key
+      repeatLastPos = -1
+      repeatLastLen = 0
+      repeatWasPlaying = false
+    }
+    var len = p.lengthSupported ? (p.length || 0) : 0
+    if (len <= 0) {
+      repeatLastPos = -1
+      repeatLastLen = 0
+      repeatWasPlaying = false
+      return
+    }
+    var pos = p.position || 0
+    if (p.isPlaying) {
+      if (pos >= len - 0.25) {
+        p.position = 0
+        repeatLastPos = 0
+        repeatLastLen = len
+        repeatWasPlaying = true
+        return
+      }
+      repeatLastPos = pos
+      repeatLastLen = len
+      repeatWasPlaying = true
+      return
+    }
+    // Stopped or ended. Restart only when the last observed position was at
+    // the end, so pausing mid-track does not jump back to the start.
+    if (repeatWasPlaying && repeatLastLen > 0 && repeatLastPos >= repeatLastLen - 0.6) {
+      p.position = 0
+      if (p.canPlay) p.play()
+      repeatLastPos = 0
+      repeatLastLen = len
+      repeatWasPlaying = false
+      return
+    }
+    repeatWasPlaying = false
+    repeatLastPos = pos
+  }
+  onPlayerChanged: {
+    if (!player) {
+      repeatOn = false
+      resetRepeatWatch()
+      return
+    }
+    applyRepeat()
+    resetRepeatWatch()
+  }
+  Timer {
+    id: repeatWatch
+    interval: 150
+    repeat: true
+    triggeredOnStart: true
+    running: root.repeatOn && root.hasMedia && !root.nativeRepeat
+    onTriggered: root.watchRepeat()
+  }
+
   // Seek bar: MPRIS only reports position when asked.
   property real pos: 0
   property real len: 0
@@ -1624,6 +1718,7 @@ Item {
       if (!p) return "none"
       if (action === "prev") p.previous()
       else if (action === "next") p.next()
+      else if (action === "repeat") root.toggleRepeat()
       else p.togglePlaying()
       return "ok"
     }
@@ -5972,25 +6067,33 @@ Item {
             anchors { left: art.right; leftMargin: 14; bottom: parent.bottom }
             spacing: 22
             Repeater {
-              model: ["prev", "toggle", "next"]
+              model: ["prev", "toggle", "next", "repeat"]
               delegate: G {
                 required property string modelData
-                text: modelData === "prev" ? "󰒮" : (modelData === "next" ? "󰒭" : (root.playing ? "󰏤" : "󰐊"))
-                color: ma.pressed ? root.dim : root.fg
+                text: modelData === "prev" ? "󰒮"
+                  : (modelData === "next" ? "󰒭"
+                  : (modelData === "repeat" ? "󰑖" : (root.playing ? "󰏤" : "󰐊")))
+                color: modelData === "repeat" && root.repeatActive
+                  ? root.accent : (ma.pressed ? root.dim : root.fg)
                 font.pixelSize: 24
                 scale: ma.pressed ? 0.9 : 1
                 Behavior on scale { NumberAnimation { duration: Style.duration(80) } }
+                Behavior on color { ColorAnimation { duration: Style.duration(120) } }
                 MouseArea {
                   id: ma
                   anchors.fill: parent; anchors.margins: -6
                   hoverEnabled: true
-                  onEntered: root.showTip(modelData === "prev" ? "Previous" : (modelData === "next" ? "Next" : (root.playing ? "Pause" : "Play")), parent)
+                  onEntered: root.showTip(modelData === "prev" ? "Previous"
+                    : (modelData === "next" ? "Next"
+                    : (modelData === "repeat" ? (root.repeatActive ? "Repeat: on" : "Repeat: off")
+                    : (root.playing ? "Pause" : "Play"))), parent)
                   onExited: root.hideTip(parent)
                   onClicked: {
                     var p = root.player
                     if (!p) return
                     if (modelData === "prev") p.previous()
                     else if (modelData === "next") p.next()
+                    else if (modelData === "repeat") root.toggleRepeat()
                     else p.togglePlaying()
                   }
                 }
