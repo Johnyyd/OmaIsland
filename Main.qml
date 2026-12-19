@@ -1210,6 +1210,54 @@ Item {
     try { Pipewire.preferredDefaultAudioSource = node }
     catch (e) { Quickshell.execDetached(["wpctl", "set-default", String(node.id)]) }
   }
+  // Per-app mixer: live PipeWire playback and capture streams. Each row shows
+  // the owning app, a volume slider and a mute toggle, so a meeting or a loud
+  // tab can be turned down without opening pavucontrol.
+  readonly property var audioStreams: {
+    var values = Pipewire.nodes ? Pipewire.nodes.values : []
+    var out = []
+    for (var i = 0; i < values.length; i++) {
+      var node = values[i]
+      if (!node || !node.isStream) continue
+      var props = node.properties || {}
+      var mediaClass = String(props["media.class"] || "")
+      var isInput = mediaClass === "Stream/Input/Audio"
+      if (!isInput && mediaClass !== "Stream/Output/Audio") continue
+      var app = String(props["application.name"] || props["node.description"] || node.name || "")
+      if (app === "") app = isInput ? "Input" : "Application"
+      out.push({
+        node: node,
+        app: app,
+        isInput: isInput,
+        icon: root.streamIcon(node, app)
+      })
+    }
+    out.sort(function(a, b) {
+      if (a.isInput !== b.isInput) return a.isInput ? 1 : -1
+      var an = a.app.toLowerCase()
+      var bn = b.app.toLowerCase()
+      return an < bn ? -1 : an > bn ? 1 : 0
+    })
+    return out
+  }
+  function streamIcon(node, app) {
+    var props = node && node.properties ? node.properties : {}
+    var iconName = String(props["application.icon-name"] || "").trim()
+    var id = iconName !== "" ? iconName : String(app || "")
+    var entry = desktopEntryForAppId(id)
+    return runningAppIcon(entry, id)
+  }
+  readonly property var audioStreamNodes: {
+    var out = []
+    for (var i = 0; i < audioStreams.length; i++) out.push(audioStreams[i].node)
+    return out
+  }
+  PwObjectTracker { objects: root.audioStreamNodes }
+  readonly property var audioStreamRows: audioStreams.slice(0, 4)
+  readonly property int audioStreamExtra: Math.max(0, audioStreams.length - 4)
+  readonly property int audioStreamListHeight: audioStreams.length === 0 ? 0
+    : 6 + 16 + audioStreamRows.length * 30 + (audioStreamRows.length - 1) * 2
+      + (audioStreamExtra > 0 ? 20 : 0)
   readonly property real vol: sink && sink.audio ? sink.audio.volume : -1
   readonly property bool muted: sink && sink.audio ? sink.audio.muted : false
   readonly property var source: Pipewire.defaultAudioSource
@@ -1970,7 +2018,9 @@ Item {
         widgets: root.barWidgets.map(function(w) { return w.id }),
         apps: root.appRowItems.map(function(a) { return a.label }),
         openWindows: root.launcherWindowItems.length,
-        notifications: root.notificationEntries.length, notifUnread: root.notifUnread })
+        notifications: root.notificationEntries.length, notifUnread: root.notifUnread,
+        audioStreams: root.audioStreams.map(function(s) { return { app: s.app, input: s.isInput, vol: s.node.audio ? s.node.audio.volume : -1, muted: s.node.audio ? s.node.audio.muted : false } }),
+        streamDebug: (Pipewire.nodes ? Pipewire.nodes.values : []).filter(function(n) { return n.isStream }).map(function(n) { return { id: n.id, cls: String((n.properties || {})["media.class"] || ""), app: String((n.properties || {})["application.name"] || "") } }) })
     }
   }
 
@@ -5276,7 +5326,7 @@ Item {
       return maxCardH
     }
     if (expanded) return page === 0 ? (hasMedia ? 188 : 140)
-      : (page === 1 ? ((root.source !== null ? 168 : 140) + (root.trayRowVisible ? 36 : 0) + root.barWidgetRowHeight + root.audioSinkListHeight + root.audioSourceListHeight)
+      : (page === 1 ? ((root.source !== null ? 168 : 140) + (root.trayRowVisible ? 36 : 0) + root.barWidgetRowHeight + root.audioSinkListHeight + root.audioSourceListHeight + root.audioStreamListHeight)
       : (page === 2 ? 184 + root.drivesShift : maxCardH))
     return compactH
   }
@@ -6976,6 +7026,106 @@ Item {
                   cursorShape: Qt.PointingHandCursor
                   onClicked: root.setAudioSink(modelData)
                 }
+              }
+            }
+          }
+
+          // Per-app mixer: playing and recording streams with a mute toggle
+          // and volume slider each. Capped at four rows; the rest open the
+          // audio panel.
+          Column {
+            visible: root.audioStreams.length > 0
+            width: parent.width
+            spacing: 2
+            Item {
+              width: parent.width; height: 16
+              T {
+                anchors.verticalCenter: parent.verticalCenter
+                text: "Applications"
+                color: root.dim
+                font.pixelSize: 10
+              }
+            }
+            Repeater {
+              model: root.audioStreamRows
+              delegate: Item {
+                id: streamRow
+                required property var modelData
+                readonly property var audio: modelData.node ? modelData.node.audio : null
+                readonly property bool muted: audio ? audio.muted : false
+                width: parent.width; height: 30
+                G {
+                  x: 0; width: 22
+                  anchors.verticalCenter: parent.verticalCenter
+                  text: modelData.isInput ? (streamRow.muted ? "󰍭" : "󰍬")
+                    : (streamRow.muted ? "󰝟" : "󰕾")
+                  color: streamRow.muted ? root.dim : root.fg
+                  font.pixelSize: 15
+                  MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: if (streamRow.audio) streamRow.audio.muted = !streamRow.audio.muted
+                  }
+                }
+                Item {
+                  x: 26; width: 16; height: 16
+                  anchors.verticalCenter: parent.verticalCenter
+                  Image {
+                    id: streamIconImg
+                    anchors.fill: parent
+                    source: String(modelData.icon || "")
+                    sourceSize: Qt.size(32, 32)
+                    fillMode: Image.PreserveAspectFit
+                    asynchronous: true
+                    visible: status === Image.Ready && String(source || "").length > 0
+                  }
+                  G {
+                    anchors.centerIn: parent
+                    visible: !streamIconImg.visible
+                    text: "󰀻"
+                    color: root.dim
+                    font.pixelSize: 12
+                  }
+                }
+                T {
+                  x: 46; width: 100
+                  anchors.verticalCenter: parent.verticalCenter
+                  text: modelData.app
+                  elide: Text.ElideRight
+                  color: streamRow.muted ? root.dim : root.fg
+                }
+                Ui.PanelSlider {
+                  x: 150; width: streamRow.width - 196
+                  anchors.verticalCenter: parent.verticalCenter
+                  value: streamRow.audio ? Math.max(0, streamRow.audio.volume) : 0
+                  step: 0.05
+                  fillColor: root.fg; knobColor: root.fg; trackColor: root.chip
+                  onMoved: function(v) { if (streamRow.audio) streamRow.audio.volume = v }
+                  onRightClicked: if (streamRow.audio) streamRow.audio.muted = !streamRow.audio.muted
+                }
+                T {
+                  width: 42; horizontalAlignment: Text.AlignRight
+                  anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                  text: streamRow.muted ? "Muted"
+                    : Math.round((streamRow.audio ? Math.max(0, streamRow.audio.volume) : 0) * 100) + "%"
+                  color: streamRow.muted ? root.dim : root.fg
+                  font.pixelSize: 10
+                }
+              }
+            }
+            Item {
+              visible: root.audioStreamExtra > 0
+              width: parent.width; height: 20
+              T {
+                anchors.verticalCenter: parent.verticalCenter
+                text: "+" + root.audioStreamExtra + " more applications"
+                color: root.dim
+                font.pixelSize: 10
+              }
+              MouseArea {
+                anchors.fill: parent
+                cursorShape: Qt.PointingHandCursor
+                onClicked: root.openPanel("omarchy.audio")
               }
             }
           }
