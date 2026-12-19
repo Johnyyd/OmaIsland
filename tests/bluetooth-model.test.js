@@ -89,3 +89,42 @@ test("buildRows hides discovered devices when not scanning/discovering and sorts
   ])
   assert.equal(activeRows[0].battery, 0.85)
 })
+
+test("deviceGlyph maps dev.icon and name hints to device-type glyphs", () => {
+  assert.equal(BluetoothModel.deviceGlyph({ name: "MX Master", icon: "input-mouse" }), "󰍽")
+  assert.equal(BluetoothModel.deviceGlyph({ name: "Keychron", icon: "input-keyboard" }), "󰌌")
+  assert.equal(BluetoothModel.deviceGlyph({ name: "WH-1000XM5", icon: "audio-headset" }), "󰋋")
+  assert.equal(BluetoothModel.deviceGlyph({ name: "JBL Flip", icon: "audio-speakers" }), "󰓃")
+  assert.equal(BluetoothModel.deviceGlyph({ name: "Pixel", icon: "phone" }), "󰏲")
+  assert.equal(BluetoothModel.deviceGlyph({ name: "DualSense", icon: "input-gaming" }), "󰊴")
+  assert.equal(BluetoothModel.deviceGlyph({ name: "Logitech Mouse", icon: "" }), "󰍽")
+  assert.equal(BluetoothModel.deviceGlyph({ name: "Unknown Gadget", icon: "", connected: true }), "󰂱")
+  assert.equal(BluetoothModel.deviceGlyph({ name: "Unknown Gadget", icon: "", connected: false }), "󰂯")
+})
+
+test("buildRows prioritizes pinned devices, recently used devices, and peripherals", () => {
+  const devices = [
+    { address: "01:02:03:04:05:01", name: "Phone", icon: "phone", paired: true },
+    { address: "01:02:03:04:05:02", name: "Old Mouse", icon: "input-mouse", paired: true },
+    { address: "01:02:03:04:05:03", name: "Recent Headset", icon: "audio-headset", paired: true },
+    { address: "01:02:03:04:05:04", name: "Pinned Keyboard", icon: "input-keyboard", paired: true },
+    { address: "01:02:03:04:05:05", name: "Active Speaker", icon: "audio-speakers", paired: true, connected: true }
+  ]
+
+  const rows = BluetoothModel.buildRows(devices, {
+    scanning: false,
+    discovering: false,
+    pinnedAddresses: ["01-02-03-04-05-04"],
+    recentAt: { "01:02:03:04:05:03": 1700000200, "01:02:03:04:05:01": 1700000100 }
+  })
+
+  assert.deepEqual(rows.map((r) => r.name), [
+    "Active Speaker",
+    "Pinned Keyboard",
+    "Recent Headset",
+    "Phone",
+    "Old Mouse"
+  ])
+  assert.equal(rows[1].pinned, true)
+  assert.equal(rows[1].glyph, "󰌌")
+})

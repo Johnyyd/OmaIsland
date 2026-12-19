@@ -161,6 +161,8 @@
   "bluetooth.forget": "Forget device",
   "bluetooth.trust": "Trust device",
   "bluetooth.untrust": "Untrust device",
+  "bluetooth.pin": "Pin device",
+  "bluetooth.unpin": "Unpin device",
   "bluetooth.settings": "Bluetooth settings",
   "weather.title": "Weather",
   "weather.local": "Local weather",

@@ -851,6 +851,19 @@ Item {
           root.clipHiddenKeys = parsed.clipHidden.map(String).filter(function(k) { return k !== "" }).slice(-1000)
         if (Array.isArray(parsed.clipPinned))
           root.clipPinnedKeys = parsed.clipPinned.map(String).filter(function(k) { return k !== "" }).slice(-1000)
+        if (Array.isArray(parsed.btPinned))
+          root.btPinnedAddresses = parsed.btPinned.map(function(a) { return BluetoothModel.normalizeAddress(a) })
+            .filter(function(a) { return a !== "" }).slice(-200)
+        if (parsed.btRecent && typeof parsed.btRecent === "object") {
+          var btRecent = {}
+          var btKeys = Object.keys(parsed.btRecent).slice(-200)
+          for (var bi = 0; bi < btKeys.length; bi++) {
+            var ba = BluetoothModel.normalizeAddress(btKeys[bi])
+            var bv = Number(parsed.btRecent[btKeys[bi]])
+            if (ba !== "" && isFinite(bv) && bv > 0) btRecent[ba] = bv
+          }
+          root.btRecentAt = btRecent
+        }
         if (parsed.clipSeen && typeof parsed.clipSeen === "object") {
           var clipSeen = {}
           for (var csk in parsed.clipSeen) {
@@ -914,6 +927,8 @@ Item {
       clipHidden: root.clipHiddenKeys,
       clipPinned: root.clipPinnedKeys,
       clipSeen: root.clipSeenAt,
+      btPinned: root.btPinnedAddresses,
+      btRecent: root.btRecentAt,
       lyricsOverlay: root.lyricsOverlayOn,
       lyricsOffsets: root.lyricsOffsets,
       preferWired: root.preferWired,
@@ -3227,6 +3242,7 @@ Item {
     }
     if (action === "forget") forgetBluetoothDevice(row)
     else if (action === "trust") toggleBluetoothTrust(row)
+    else if (action === "pin") toggleBluetoothPin(row)
     else pressBluetoothRow(row)
   }
   readonly property var settingsContextActions: {
@@ -3240,6 +3256,7 @@ Item {
     } else {
       out.push({ id: "toggle", label: row.connected ? strings.t("bluetooth.disconnect")
         : (row.known ? strings.t("bluetooth.connect") : strings.t("bluetooth.pair")) })
+      out.push({ id: "pin", label: row.pinned ? strings.t("bluetooth.unpin") : strings.t("bluetooth.pin") })
       if (row.known) out.push({ id: "forget", label: strings.t("bluetooth.forget"), danger: true })
       if (row.known) out.push({ id: "trust", label: row.trusted ? strings.t("bluetooth.untrust") : strings.t("bluetooth.trust") })
       if (hasBarEntry("omarchy.bluetooth")) out.push({ id: "panel", label: strings.t("bluetooth.settings") })
@@ -4356,6 +4373,34 @@ Item {
     Quickshell.execDetached(["omarchy-network-wifi", Networking.wifiEnabled ? "off" : "on"])
   }
 
+  property var btPinnedAddresses: []
+  property var btRecentAt: ({})
+  function stampBluetoothRecent(address, forceSave) {
+    var norm = BluetoothModel.normalizeAddress(address)
+    if (norm === "") return
+    var now = Math.floor(Date.now() / 1000)
+    var prev = Number(btRecentAt[norm] || 0)
+    if (!forceSave && now - prev < 60) return
+    var next = Object.assign({}, btRecentAt)
+    next[norm] = now
+    btRecentAt = next
+    saveIslandState()
+  }
+  function toggleBluetoothPin(row) {
+    if (!row || !row.address) return
+    var norm = BluetoothModel.normalizeAddress(row.address)
+    if (norm === "") return
+    btPinnedAddresses = btPinnedAddresses.indexOf(norm) >= 0
+      ? btPinnedAddresses.filter(function(a) { return a !== norm })
+      : btPinnedAddresses.concat([norm]).slice(-200)
+    saveIslandState()
+  }
+  onBtDevicesChanged: {
+    for (var i = 0; i < btDevices.length; i++) {
+      var d = btDevices[i]
+      if (d && d.connected && d.address) stampBluetoothRecent(d.address, false)
+    }
+  }
   function bluetoothLabel(dev) { return BluetoothModel.deviceLabel(dev) }
   function bluetoothKnown(dev) { return BluetoothModel.isKnown(dev) }
   readonly property var bluetoothRows: {
@@ -4364,7 +4409,9 @@ Item {
     return BluetoothModel.buildRows(Bluetooth.devices ? Bluetooth.devices.values : [], {
       scanning: root.btScanning,
       discovering: !!(root.btAdapter && root.btAdapter.discovering),
-      maxRows: 50
+      maxRows: 50,
+      pinnedAddresses: root.btPinnedAddresses,
+      recentAt: root.btRecentAt
     })
   }
   function bluetoothDeviceFor(address) {
@@ -4376,10 +4423,22 @@ Item {
   function pressBluetoothRow(row) {
     if (!row || row.address === "") return
     var action = row.connected ? "disconnect" : (row.known ? "connect" : "pair")
+    if (action === "connect" || action === "pair") stampBluetoothRecent(row.address, true)
     Quickshell.execDetached(["omarchy-bluetooth", action, "--", row.address])
   }
   function forgetBluetoothDevice(row) {
     if (!row || row.address === "") return
+    var norm = BluetoothModel.normalizeAddress(row.address)
+    if (norm !== "") {
+      if (btPinnedAddresses.indexOf(norm) >= 0)
+        btPinnedAddresses = btPinnedAddresses.filter(function(a) { return a !== norm })
+      if (btRecentAt[norm]) {
+        var next = Object.assign({}, btRecentAt)
+        delete next[norm]
+        btRecentAt = next
+      }
+      saveIslandState()
+    }
     Quickshell.execDetached(["omarchy-bluetooth", "forget", "--", String(row.address)])
   }
   function toggleBluetoothTrust(row) {
@@ -7775,14 +7834,14 @@ Item {
                   delegate: MenuRow {
                     required property var modelData
                     rowData: modelData
-                    glyph: modelData.connected ? "󰂱" : "󰂯"
+                    glyph: modelData.glyph || (modelData.connected ? "󰂱" : "󰂯")
                     name: modelData.name
                     connected: modelData.connected
-                    detail: modelData.connected
+                    detail: (modelData.pinned ? "★ · " : "") + (modelData.connected
                       ? (modelData.battery >= 0
                         ? Commons.I18n.formatNumber(Math.round(modelData.battery * 100)) + "%"
                         : strings.t("bluetooth.connected"))
-                      : (modelData.known ? strings.t("bluetooth.saved") : strings.t("bluetooth.availableOne"))
+                      : (modelData.known ? strings.t("bluetooth.saved") : strings.t("bluetooth.availableOne")))
                     onActivated: root.pressBluetoothRow(modelData)
                     onMenu: {
                       var p = mapToItem(settingsMenuRoot, 0, 0)
