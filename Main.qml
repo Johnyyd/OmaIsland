@@ -191,13 +191,29 @@ Item {
   property real dragOpacity: -1
   readonly property real bodyOpacity: dragOpacity >= 0 ? dragOpacity
     : (settings && settings.opacity !== undefined ? Math.max(0.3, Math.min(1, Number(settings.opacity))) : 0.7)
+  // Opacity updates apply live through dragOpacity; the shell.json write and
+  // settings merge are deferred until the slider or wheel settles.
   function saveOpacity(v) {
+    opacitySave.stop()
     var entry = { id: pluginId }
     for (var k in settings) if (k !== "id") entry[k] = settings[k]
     entry.opacity = Math.round(v * 100) / 100
     settings = entry
     dragOpacity = -1
     if (shell && typeof shell.updateEntryInline === "function") shell.updateEntryInline(entry.id, entry)
+  }
+  function nudgeOpacity(dir) {
+    var v = Math.max(0.3, Math.min(1, root.bodyOpacity + dir * 0.05))
+    v = Math.round(v * 100) / 100
+    if (v === root.bodyOpacity) return
+    root.dragOpacity = v
+    opacitySave.restart()
+  }
+  Timer {
+    id: opacitySave
+    interval: 180
+    repeat: false
+    onTriggered: if (root.dragOpacity >= 0) root.saveOpacity(root.dragOpacity)
   }
   readonly property color bodyColor: Qt.rgba(0, 0, 0, bodyOpacity)
   // The launcher is a working surface, so it keeps a readable backdrop even
@@ -2844,6 +2860,24 @@ Item {
     panelFold.restart()
     Quickshell.execDetached([root.barWidgetScript, "open", String(id)])
   }
+  // Wheel and sideways-swipe navigation. dir +1 is the card or menu on
+  // the right, -1 the one on the left; both wrap around at the ends.
+  function stepPage(dir) {
+    if (dir === 0 || pageCount <= 0) return false
+    page = (((page + dir) % pageCount) + pageCount) % pageCount
+    return true
+  }
+  function stepSettingsMenu(dir) {
+    if (dir === 0 || menuSections.length === 0) return false
+    if (wifiPromptOpen || settingsContextOpen) return false
+    if (!settingsMenuOpen && !(menuSwitching && !pendingLyricsPage)) return false
+    var current = menuSwitching ? pendingSettingsFocus : settingsFocus
+    var i = menuSections.indexOf(current)
+    if (i < 0) i = dir > 0 ? -1 : 0
+    var count = menuSections.length
+    toggleSettingsMenu(menuSections[(((i + dir) % count) + count) % count])
+    return true
+  }
   function toggleSettingsMenu(section) {
     if (root.menuSections.indexOf(section) < 0) return
     if (trayMenuOpen) closeTrayMenu()
@@ -5099,6 +5133,16 @@ Item {
     signal mute()
     width: parent ? parent.width : 0
     height: 30
+    // Hovering the row (anywhere on it) and scrolling nudges the slider.
+    // The track itself has its own wheel handling in Ui.PanelSlider.
+    function nudge(dir) {
+      var s = panelSlider
+      var next = Math.max(s.minimum, Math.min(s.maximum, s.liveValue + dir * s.step))
+      if (s.integer) next = Math.round(next)
+      s.liveValue = next
+      if (sliderRow.live) sliderRow.moved(next)
+      else sliderRow.released(next)
+    }
     G {
       x: 0; width: 22
       anchors.verticalCenter: parent.verticalCenter
@@ -5109,6 +5153,7 @@ Item {
     }
     T { x: 30; width: 108; anchors.verticalCenter: parent.verticalCenter; text: sliderRow.label; elide: Text.ElideRight; color: root.fg }
     Ui.PanelSlider {
+      id: panelSlider
       x: 152; width: sliderRow.width - 220
       anchors.verticalCenter: parent.verticalCenter
       value: Math.max(0, sliderRow.value)
@@ -5131,6 +5176,16 @@ Item {
       glyph: "󰅂"
       tip: sliderRow.tip
       onHit: root.openPanel(sliderRow.panelId)
+    }
+    WheelHandler {
+      acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+      orientation: Qt.Vertical
+      onWheel: function(event) {
+        var dy = event.angleDelta.y
+        if (dy === 0) return
+        event.accepted = true
+        sliderRow.nudge(dy > 0 ? 1 : -1)
+      }
     }
   }
   component MenuRow: Rectangle {
@@ -5317,46 +5372,60 @@ Item {
       Behavior on radius { NumberAnimation { duration: Style.duration(180); easing.type: Easing.OutCubic } }
 
       property real hAcc: 0
-      property real vAcc: 0
+      property real vNavAcc: 0
       property bool swiped: false
       property bool dragged: false
+      // Plain wheel navigation: moves to the card or menu on the right
+      // (dir +1) or on the left (dir -1), wrapping around. There are no
+      // modifier tiers and the item lists in menus no longer scroll with
+      // the wheel, so a wheel over a list still moves between menus.
+      function stepNavigation(dir) {
+        if (dir === 0) return false
+        if (root.settingsMenuOpen || (root.menuSwitching && !root.pendingLyricsPage)) {
+          if (!root.stepSettingsMenu(dir)) return false
+        } else if (!root.stepPage(dir)) {
+          return false
+        }
+        pill.swiped = true
+        return true
+      }
+      function wheelVertical(dy) {
+        if (dy === 0) return false
+        gestureEnd.restart()
+        if (pill.swiped || root.takeover !== "" || root.trayMenuOpen || root.launcherOpen) return false
+        pill.vNavAcc += dy
+        if (Math.abs(pill.vNavAcc) < 60) return false
+        // Wheel up is a positive delta and steps to the card or menu on
+        // the right; wheel down steps back to the one on the left.
+        var dir = pill.vNavAcc > 0 ? 1 : -1
+        pill.vNavAcc = 0
+        return pill.stepNavigation(dir)
+      }
+      function wheelHorizontal(dx, dy) {
+        gestureEnd.restart()
+        // Touchpads leak some vertical motion into the horizontal axis;
+        // only a sideways-dominant gesture turns the page or menu.
+        if (dx === 0 || Math.abs(dx) <= Math.abs(dy)) return false
+        if (pill.swiped || root.takeover !== "" || root.trayMenuOpen || root.launcherOpen) return false
+        pill.hAcc += dx
+        if (Math.abs(pill.hAcc) < 60) return false
+        // Qt reports a swipe to the right as a negative x delta.
+        var dir = pill.hAcc < 0 ? 1 : -1
+        pill.hAcc = 0
+        return pill.stepNavigation(dir)
+      }
       WheelHandler {
         acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
         orientation: Qt.Horizontal
         onWheel: function(event) {
-          gestureEnd.restart()
-          if (pill.swiped || root.takeover !== "" || root.settingsMenuOpen || root.trayMenuOpen || root.launcherOpen) return
-          pill.hAcc += event.angleDelta.x
-          if (Math.abs(pill.hAcc) >= 60) {
-            root.page = pill.hAcc < 0 ? (root.page + 1) % root.pageCount
-              : (root.page + root.pageCount - 1) % root.pageCount
-            pill.swiped = true
-            pill.hAcc = 0
-          }
+          event.accepted = pill.wheelHorizontal(event.angleDelta.x, event.angleDelta.y)
         }
       }
       WheelHandler {
         acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
         orientation: Qt.Vertical
         onWheel: function(event) {
-          var dy = event.angleDelta.y
-          gestureEnd.restart()
-          if ((event.modifiers & Qt.ShiftModifier) && dy !== 0 && !pill.swiped && !root.settingsMenuOpen && !root.trayMenuOpen && !root.launcherOpen) {
-            pill.hAcc += dy
-            if (Math.abs(pill.hAcc) >= 60) {
-              root.page = pill.hAcc < 0 ? (root.page + 1) % root.pageCount
-                : (root.page + root.pageCount - 1) % root.pageCount
-              pill.swiped = true
-              pill.hAcc = 0
-            }
-            return
-          }
-          pill.vAcc += dy
-          while (Math.abs(pill.vAcc) >= 120) {
-            if (root.settingsMenuOpen || root.trayMenuOpen || root.launcherOpen) { pill.vAcc = 0; return }
-            root.scrollVolume(pill.vAcc)
-            pill.vAcc -= pill.vAcc > 0 ? 120 : -120
-          }
+          event.accepted = pill.wheelVertical(event.angleDelta.y)
         }
       }
       DragHandler {
@@ -5367,13 +5436,12 @@ Item {
         onTranslationChanged: {
           if (!active || pill.dragged || !root.expanded || root.takeover !== "" || root.settingsMenuOpen || root.trayMenuOpen || root.launcherOpen
               || Math.abs(translation.x) < 40) return
-          root.page = translation.x < 0 ? (root.page + 1) % root.pageCount
-            : (root.page + root.pageCount - 1) % root.pageCount
+          root.stepPage(translation.x < 0 ? 1 : -1)
           pill.dragged = true
         }
         onActiveChanged: if (!active) pill.dragged = false
       }
-      Timer { id: gestureEnd; interval: 220; onTriggered: { pill.swiped = false; pill.hAcc = 0; pill.vAcc = 0 } }
+      Timer { id: gestureEnd; interval: 220; onTriggered: { pill.swiped = false; pill.hAcc = 0; pill.vNavAcc = 0 } }
       TapHandler {
         acceptedButtons: Qt.MiddleButton
         onTapped: Quickshell.execDetached(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"])
@@ -6572,7 +6640,8 @@ Item {
           }
         }
 
-        // Opacity: drag to change how see-through the pill is; saved on release.
+        // Opacity: drag or scroll to change how see-through the pill is; the
+        // value updates live and is saved once the adjustment settles.
         Row {
           x: 18; y: 134 + root.drivesShift; width: parent.width - 36; height: 20
           spacing: 10
@@ -6608,13 +6677,23 @@ Item {
               }
               onEntered: root.showTip("Pill opacity", opTrack)
               onExited: root.hideTip(opTrack)
-              onPressed: function(m) { setFrom(m.x) }
+              onPressed: function(m) { opacitySave.stop(); setFrom(m.x) }
               onPositionChanged: function(m) { if (pressed) setFrom(m.x) }
               onReleased: if (root.dragOpacity >= 0) root.saveOpacity(root.dragOpacity)
               onCanceled: if (root.dragOpacity >= 0) root.saveOpacity(root.dragOpacity)
             }
           }
           T { id: opValue; anchors.verticalCenter: parent.verticalCenter; width: 30; horizontalAlignment: Text.AlignRight; text: Math.round(root.bodyOpacity * 100) + "%"; color: root.fg; font.pixelSize: 11 }
+          WheelHandler {
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+            orientation: Qt.Vertical
+            onWheel: function(event) {
+              var dy = event.angleDelta.y
+              if (dy === 0) return
+              event.accepted = true
+              root.nudgeOpacity(dy > 0 ? 1 : -1)
+            }
+          }
         }
 
         // ---- Hidden settings menu, outside the page carousel.
@@ -8047,6 +8126,32 @@ Item {
               }
             }
           }
+          // Wheel over anything in a settings menu moves to the
+          // neighbouring menu; the item lists no longer take the wheel, so
+          // it never scrolls the list under the pointer. This transparent
+          // layer only handles the wheel: clicks, drags and hovers pass
+          // through to the rows and lists below.
+          Item {
+            anchors.fill: parent
+            z: 40
+            visible: settingsMenuRoot.opacity > 0
+            WheelHandler {
+              acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+              orientation: Qt.Vertical
+              onWheel: function(event) {
+                event.accepted = true
+                pill.wheelVertical(event.angleDelta.y)
+              }
+            }
+            WheelHandler {
+              acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+              orientation: Qt.Horizontal
+              onWheel: function(event) {
+                event.accepted = true
+                pill.wheelHorizontal(event.angleDelta.x, event.angleDelta.y)
+              }
+            }
+          }
         }
         // ================= Tray app menu =================
         // One app's own D-Bus menu, drawn inside the island.
@@ -8272,6 +8377,23 @@ Item {
                   }
                 }
               }
+            }
+          }
+          // The tray menu keeps its drag-to-scroll, but the wheel must
+          // not scroll the list or leak through to the pages: consume it.
+          Item {
+            anchors.fill: parent
+            z: 40
+            visible: root.trayMenuOpen
+            WheelHandler {
+              acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+              orientation: Qt.Vertical
+              onWheel: function(event) { event.accepted = true }
+            }
+            WheelHandler {
+              acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+              orientation: Qt.Horizontal
+              onWheel: function(event) { event.accepted = true }
             }
           }
         }

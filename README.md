@@ -43,9 +43,10 @@ in this fork are in the next section.
   Island, built from Omarchy's own live services: battery percentage, health,
   24-hour history and power profiles; nearby/saved Wi-Fi networks with a radio
   switch; paired and discovered Bluetooth devices with a radio switch and
-  on-demand scanning. Wi-Fi and Bluetooth rows scroll, and right-clicking a row
-  (or its trailing dots) opens connect/disconnect, forget, trust and settings
-  actions. These menus are not part of the page carousel.
+  on-demand scanning. Wi-Fi and Bluetooth rows can still be dragged to scroll,
+  and right-clicking a row (or its trailing dots) opens connect/disconnect,
+  forget, trust and settings actions. These menus are not part of the page
+  carousel.
 - Notification takeovers resolve a safe themed app icon, show up to two
   sender actions, open the default action from the notification text, and
   dismiss only that notification instead of clearing the whole queue.
@@ -71,7 +72,13 @@ in this fork are in the next section.
   Results are keyboard-navigable (arrows, Tab, Enter, Escape) and launch apps,
   open paths in the default app, or open addresses and searches in the default
   browser.
-- Two-finger horizontal swipes and horizontal wheel scroll turn pages.
+- Wheel navigation moves between the cards and between the menus: wheel up (or
+  right) goes to the one on the right, wheel down (or left) back to the one on
+  the left, wrapping around. The item lists inside menus and the tray app menu
+  no longer take the wheel, so scrolling over a list still moves between menus;
+  when the pointer is over a slider (output, microphone, display, pill opacity)
+  the wheel adjusts that slider instead. A sideways wheel or two-finger swipe
+  moves between cards and menus too.
 - The pill no longer tucks away while you are using it: panels opened from
   the controls card hold it down, the hover zone extends past the bottom
   edge of the card, and losing the hover gets a 700ms grace before the tuck
@@ -158,8 +165,14 @@ devices;
 Weather shows current conditions and forecast; World clock lists local and
 configured zones; AI usage lists provider records. The controls card keeps only
 the output, microphone and display sliders, so those controls are not repeated
-there. Long lists scroll with the wheel. Right-click a Wi-Fi or Bluetooth row,
-or click its trailing dots, for more: connect or disconnect, forget a saved
+there. The wheel moves between menus (battery → Wi-Fi → Bluetooth → weather →
+clocks → agents → notifications → clipboard → timer), wheel up going to the menu
+on the right and wheel down back to the left; a sideways wheel or two-finger
+swipe does the same. Item lists inside the menus and the tray app menu no longer
+receive the wheel, so it never gets stuck scrolling a list; hovering a slider
+(output, microphone, display or pill opacity) and scrolling turns it up or down.
+Right-click a Wi-Fi or Bluetooth row, or click its trailing dots, for more:
+connect or disconnect, forget a saved
 network or paired device, trust or untrust a Bluetooth device, and, when the
 stock panel's widget is on the bar, jump to that panel. Clicking a new secured
 Wi-Fi network asks for its passphrase in the card itself (with a username for
@@ -177,8 +190,8 @@ The first card's footer is the only place with weather, world-clock and
 AI-usage shortcuts. Clicking any of them opens that menu inside the Island;
 weather temperature is shown when enabled, and the AI glyph turns urgent when
 any agent is at 90% of a limit. The three menus share the
-battery/Wi‑Fi/Bluetooth header styling; world-clock and AI-usage lists scroll
-when they outgrow the card.
+battery/Wi‑Fi/Bluetooth header styling; world-clock and AI-usage lists can
+still be dragged to scroll when they outgrow the card.
 
 - **Weather** reads `https://wttr.in/<place>?format=j1` through the bounded fetcher:
   current conditions, location, feels-like/humidity/wind/rain, today and the
@@ -460,7 +473,7 @@ The plugin reads its own entry in `~/.config/omarchy/shell.json` and follows edi
 
 | Key | Default | Meaning |
 |-----|---------|---------|
-| `opacity` | `0.7` | Pill background opacity, 0.3 to 1. Also adjustable with the Opacity slider on the pill's second card (hover the pill and swipe or click the page dots); the slider saves here. |
+| `opacity` | `0.7` | Pill background opacity, 0.3 to 1. Also adjustable by scrolling or dragging the Opacity slider on the pill's second card (hover the pill and swipe or click the page dots); the slider saves here. |
 | `autoHide` | `true` | Tuck the pill up into the top edge when idle, leaving a 3px sliver, so it does not cover app content. It comes back on its own for a hover on the sliver, any takeover, an empty desktop (the home page has no windows to cover), a new screenshot in `~/Pictures/Screenshots` (or `OMARCHY_SCREENSHOT_DIR`), media starting and track changes. It stays down while you are using it: a panel opened from the controls card holds it open, and a lost hover gets a 700ms grace before the tuck. Set to `false` to keep the pill always visible. |
 | `tuckFullscreen` | `true` | Tuck the pill away while the focused window is full-screen (movie, presentation, game), even if a takeover or focus timer is active, so content is never covered. Hovering the top sliver or opening a menu brings it back as usual; exiting fullscreen briefly reveals it before normal `autoHide` rules resume. Set to `false` to leave full-screen windows under the normal `autoHide` rules. |
 | `lyrics` | `true` | Live lyrics on a fourth card, highlighted in time with the track; tap a line to seek. On unless set to `false`. Looks each track up on `https://lrclib.net` once while it plays, using the player's track metadata. |
