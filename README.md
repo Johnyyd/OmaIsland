@@ -118,7 +118,8 @@ describe each one in full.
   player's window live into a small always-on-top box in the corner, so a
   playing video stays visible while you work elsewhere. Click the box to
   play/pause, the expand button focuses the real window, and the close button
-  dismisses it (or `media pip` over IPC). The box starts with the whole
+  dismisses it (or `media pip` over IPC). Run `pip` over IPC to put the focused
+  application window into PiP. The box starts with the whole
   player window; hover the box and pick Move or Frame with its corner
   buttons: in Move mode dragging repositions the box, in Frame mode
   dragging selects the exact region to show — for a browser window, just
@@ -295,16 +296,31 @@ the shell's open/close/opened contract still work.
 
 ### Keyboard shortcuts
 
-Omarchy's stock panel shortcuts can open these menus instead. Add the rebinds
-to `~/.config/hypr/bindings.lua` and reload Hyprland:
+These Island shortcuts are currently configured in
+`~/.config/hypr/bindings.lua`:
 
 ```lua
 o.rebind("SUPER + ALT + SPACE", "Island launcher", "omarchy-shell io.github.tringuyen.island launcher")
+o.rebind("SUPER + SHIFT + ALT + COMMA", "Notification history", "omarchy-shell io.github.tringuyen.island menu notifications")
+o.bind("SUPER + CTRL + SHIFT + P", "Focused window PiP", "omarchy-shell io.github.tringuyen.island pip")
+```
+
+The PiP shortcut puts the focused window into PiP without opening its context
+menu; the equivalent IPC command is `pip`. The launcher shortcut replaces the
+dock's Apps panel while leaving `SUPER + SPACE` for Omarchy's own menu. It
+widens the Island into a search field, and pressing it again (or Escape) closes
+it. The IPC commands are `launcher` to toggle and `search <query>` to open with
+text already filled in.
+
+The notification shortcut opens the Island's history instead of replaying
+recent notification cards through the stock service. For optional shortcuts to
+other menus and live lyrics, add bindings such as these:
+
+```lua
 o.rebind("SUPER + CTRL + P", "Battery", "omarchy-shell io.github.tringuyen.island menu battery")
 o.rebind("SUPER + CTRL + N", "Wi-Fi", "omarchy-shell io.github.tringuyen.island menu wifi")
 o.rebind("SUPER + CTRL + B", "Bluetooth", "omarchy-shell io.github.tringuyen.island menu bluetooth")
 o.bind("SUPER + CTRL + ALT + L", "Live lyrics", "omarchy-shell io.github.tringuyen.island lyrics")
-o.rebind("SUPER + SHIFT + ALT + COMMA", "Notification history", "omarchy-shell io.github.tringuyen.island menu notifications")
 ```
 
 The service-menu shortcuts open without moving the mouse. Switching between
@@ -320,15 +336,7 @@ shows the current offset and resets it when clicked), remembered per track,
 for badly timed LRC files. Escape folds a service menu away, and
 pressing its shortcut again toggles it closed.
 
-`SUPER + ALT + SPACE` replaces the dock's Apps panel; `SUPER + SPACE` keeps
-opening Omarchy's own menu. Pressing `SUPER + ALT + SPACE` widens the Island
-into a search field, and pressing it again (or Escape) closes it. The IPC
-commands are `launcher` to toggle and `search <query>` to open with text
-already filled in.
-
-`SUPER + SHIFT + ALT + COMMA` normally replays recent notifications as cards
-through the stock notification service; the rebind above opens the Island's
-notification history instead. That menu — the bell chip in the clock card's
+The notification menu — the bell chip in the clock card's
 footer, or `menu notifications` over IPC — lists what this session saw merged
 with the service's own history file (24 hours), plus the notification
 center's archive when that plugin is installed (30 days). Clicking a row

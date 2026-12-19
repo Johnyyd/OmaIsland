@@ -1811,6 +1811,21 @@ Item {
       else p.togglePlaying()
       return "ok"
     }
+    function pip(): string {
+      var values = Hyprland.toplevels ? Hyprland.toplevels.values : []
+      for (var i = 0; i < values.length; i++) {
+        var toplevel = values[i]
+        if (!toplevel) continue
+        var ipc = toplevel.lastIpcObject || {}
+        if (Number(ipc.focusHistoryID) !== 0) continue
+        var address = root.normalizeWindowAddress(toplevel.address || ipc.address || "")
+        if (address === "") return "no-window"
+        if (root.findPipToplevelByAddress(address) === null) return "unsupported"
+        if (!root.hasAppPip(address)) root.toggleAppPip(address)
+        return "ok"
+      }
+      return "no-window"
+    }
     function expand(on: string): string { root.forcedOpen = on === "1"; return "ok" }
     function setOpacity(v: string): string {
       var f = parseFloat(v)
