@@ -228,12 +228,30 @@ Item {
   readonly property bool playing: player !== null && player.isPlaying
   function pickPlayer() {
     var list = Mpris.players ? Mpris.players.values : []
-    var fallback = null
+    var playingMeta = null
+    var playingAny = null
+    var pausedMeta = null
+    var pausedAny = null
     for (var i = 0; i < list.length; i++) {
-      if (list[i].isPlaying) return list[i]
-      if (!fallback) fallback = list[i]
+      var p = list[i]
+      if (!p) continue
+      var hasMeta = !!(p.trackTitle || p.trackArtist)
+      if (p.isPlaying) {
+        if (hasMeta) {
+          if (!playingMeta) playingMeta = p
+        } else if (!playingAny) {
+          playingAny = p
+        }
+      } else if (hasMeta) {
+        if (!pausedMeta) pausedMeta = p
+      } else if (!pausedAny) {
+        pausedAny = p
+      }
     }
-    return fallback
+    // A paused browser keeps its paused player's metadata but also leaves a
+    // stopped, metadata-less player registered; picking the first inactive
+    // player blindly made hasMedia false and hid an open PiP while paused.
+    return playingMeta || playingAny || pausedMeta || pausedAny
   }
 
   // Repeat current track. Players exposing MPRIS LoopStatus get Track directly;
@@ -5505,6 +5523,13 @@ Item {
   // Alt-drag frames in either mode) — for a browser window, just the
   // video area. Clicking the box toggles playback; the corner buttons
   // focus the real window or dismiss it.
+  //
+  // The box mirrors whatever texture the compositor holds for the source
+  // window. A player that stops presenting while its window sits on
+  // another workspace — Qt players such as Media Viewer do — therefore
+  // stays frozen on its last frame there; that pause is in the app, not
+  // the capture. Players that keep presenting while hidden (mpv,
+  // browsers) stream into the box from any workspace.
   component PipWindow: PanelWindow {
     id: pipShell
     property bool active: false
@@ -5530,26 +5555,38 @@ Item {
     property string pipMode: "move"
     // Resizing the captured window kills its toplevel-export session: the
     // view stops and falls back to the placeholder. Cycling the capture
-    // source through null renegotiates the session at the new size.
+    // source through null renegotiates the session at the new size. One
+    // layout change can kill several sessions in a row (a cover window
+    // opening, then closing, resizes the source twice), and a stop that
+    // lands while the box is inactive must not be the last retry — so a
+    // watchdog keeps cycling the capture until frames arrive again,
+    // instead of trusting a single restart attempt to stick.
     property bool pipCapturing: true
-    property real lastPipRestart: 0
+    property bool pipRestartPending: false
     Timer {
       id: recaptureTimer
       interval: 150
       repeat: false
       onTriggered: {
+        pipShell.pipRestartPending = false
         pipShell.pipCapturing = true
         try { pipView.captureFrame() } catch (e) {}
       }
     }
     function restartPipCapture() {
-      if (!pipShell.active) return
-      var now = Date.now()
-      if (now - pipShell.lastPipRestart < 2000) return
-      pipShell.lastPipRestart = now
+      if (!pipShell.active || pipShell.pipRestartPending) return
+      pipShell.pipRestartPending = true
       pipShell.pipCapturing = false
       recaptureTimer.restart()
     }
+    Timer {
+      id: pipWatchdog
+      interval: 800
+      repeat: true
+      running: pipShell.active && !pipView.hasContent && !pipShell.pipRestartPending
+      onTriggered: pipShell.restartPipCapture()
+    }
+    onActiveChanged: if (active) restartPipCapture()
     property bool pipManual: false
     property real manX: 0
     property real manY: 0
@@ -5558,7 +5595,10 @@ Item {
     readonly property var pipCrop: pipShell.pipManual
       ? ({ x: pipShell.manX, y: pipShell.manY, w: pipShell.manW, h: pipShell.manH })
       : ({ x: 0, y: 0, w: 1, h: 1 })
-    onSourceToplevelChanged: pipShell.pipManual = false
+    onSourceToplevelChanged: {
+      pipShell.pipManual = false
+      if (pipShell.active) pipShell.restartPipCapture()
+    }
     readonly property bool pipCropped: pipCrop.x > 0.001 || pipCrop.y > 0.001
       || pipCrop.w < 0.999 || pipCrop.h < 0.999
     readonly property real pipAsp: pipView.sourceSize.width > 0
@@ -5591,7 +5631,10 @@ Item {
     visible: pipShell.active
     color: "transparent"
     exclusionMode: ExclusionMode.Ignore
-    WlrLayershell.layer: WlrLayer.Top
+    // Overlay, not Top: a fullscreen window covers the Top layer, which
+    // would hide the box exactly while the user is watching video or has
+    // another app fullscreen — the moments PiP is wanted.
+    WlrLayershell.layer: WlrLayer.Overlay
     WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
     mask: Region { item: pipBox }
 
@@ -5908,9 +5951,8 @@ Item {
     implicitHeight: 520
     color: "transparent"
     exclusionMode: ExclusionMode.Ignore
-    // A fullscreen client can cover the Top layer's input surface, and newly
-    // mapped PiP windows on Top stack above earlier Top surfaces. Raise the
-    // masked island above them while fullscreen tuck or any PiP is active.
+    // A fullscreen client can cover the Top layer's input surface. Raise
+    // the masked island to Overlay while fullscreen tuck or any PiP is active.
     WlrLayershell.layer: (root.fullscreenActive && root.fullscreenTuck)
       || root.pipWindowOn || root.appPipAddresses.length > 0
       ? WlrLayer.Overlay : WlrLayer.Top
