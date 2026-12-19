@@ -301,7 +301,7 @@ These Island shortcuts are currently configured in
 
 ```lua
 o.rebind("SUPER + ALT + SPACE", "Island launcher", "omarchy-shell io.github.tringuyen.island launcher")
-o.rebind("SUPER + SHIFT + ALT + COMMA", "Notification history", "omarchy-shell io.github.tringuyen.island menu notifications")
+o.rebind("SUPER + SHIFT + ALT + comma", "Notification history", "omarchy-shell io.github.tringuyen.island menu notifications")
 o.bind("SUPER + CTRL + SHIFT + P", "Focused window PiP", "omarchy-shell io.github.tringuyen.island pip")
 ```
 
