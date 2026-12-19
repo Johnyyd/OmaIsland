@@ -336,19 +336,44 @@ Item {
   }
 
   // Picture-in-picture: a live miniature of the player's window in the
-  // corner (see pipWin below). Session-only, like the repeat toggle.
+  // corner (see pipWin below), plus independent PiP windows for chosen apps.
   property bool pipOn: false
-  readonly property var pipToplevel: root.pipOn ? root.pickPipToplevel() : null
-  readonly property bool pipWindowOn: root.pipOn && root.hasMedia && root.pipToplevel !== null
-  Timer {
-    id: pipRecapture
-    interval: 150
-    repeat: false
-    onTriggered: {
-      pipWin.pipCapturing = true
-      try { pipView.captureFrame() } catch (e) {}
+  property var appPipAddresses: []
+  function normalizeWindowAddress(address) {
+    return String(address || "").trim().replace(/^0x/i, "").toLowerCase()
+  }
+  function findPipToplevelByAddress(address) {
+    var bare = normalizeWindowAddress(address)
+    if (bare === "") return null
+    var values = Hyprland.toplevels ? Hyprland.toplevels.values : []
+    for (var i = 0; i < values.length; i++) {
+      var t = values[i]
+      if (!t) continue
+      var addr = normalizeWindowAddress(t.address || (t.lastIpcObject && t.lastIpcObject.address) || "")
+      if (addr === bare) return t.wayland || null
+    }
+    return null
+  }
+  function hasAppPip(address) {
+    var bare = normalizeWindowAddress(address)
+    return bare !== "" && appPipAddresses.indexOf(bare) >= 0
+  }
+  function toggleAppPip(address) {
+    var bare = normalizeWindowAddress(address)
+    if (bare === "") return
+    if (appPipAddresses.indexOf(bare) >= 0) {
+      appPipAddresses = appPipAddresses.filter(function(a) { return a !== bare })
+    } else if (findPipToplevelByAddress(bare) !== null) {
+      appPipAddresses = appPipAddresses.concat([bare])
     }
   }
+  function closeAppPip(address) {
+    var bare = normalizeWindowAddress(address)
+    if (bare === "") return
+    appPipAddresses = appPipAddresses.filter(function(a) { return a !== bare })
+  }
+  readonly property var pipToplevel: root.pipOn ? root.pickPipToplevel() : null
+  readonly property bool pipWindowOn: root.pipOn && root.hasMedia && root.pipToplevel !== null
   function pickPipToplevel() {
     if (!hasMedia || !player) return null
     var list = ToplevelManager.toplevels ? ToplevelManager.toplevels.values : []
@@ -3449,6 +3474,10 @@ Item {
   // Bring a window to the focused workspace and raise it. Minimized windows
   // wait on the special:minimized workspace, so they move back first.
   function focusWindow(win) {
+    if (action === "togglePip") {
+      root.toggleAppPip(win.address)
+      return
+    }
     var address = windowAddress(win)
     if (!address) return
     var target = 'window = "address:' + address + '"'
@@ -3462,6 +3491,10 @@ Item {
     Hyprland.dispatch('hl.dsp.window.alter_zorder({ mode = "top", ' + target + ' })')
   }
   function closeWindow(win) {
+    if (action === "togglePip") {
+      root.toggleAppPip(win.address)
+      return
+    }
     var address = windowAddress(win)
     if (!address) return
     Hyprland.dispatch('hl.dsp.window.close({ window = "address:' + address + '" })')
@@ -3540,7 +3573,15 @@ Item {
     }
     return null
   }
-  onRunningAppsChanged: if (windowMenuApp && !windowMenuLiveApp) closeTrayMenu()
+  onRunningAppsChanged: {
+    if (windowMenuApp && !windowMenuLiveApp) closeTrayMenu()
+    if (appPipAddresses.length > 0) {
+      var alive = appPipAddresses.filter(function(addr) {
+        return findPipToplevelByAddress(addr) !== null
+      })
+      if (alive.length !== appPipAddresses.length) appPipAddresses = alive
+    }
+  }
   function windowMenuRows() {
     var app = windowMenuLiveApp || windowMenuApp
     var wins = app && app.windows ? app.windows : []
@@ -3596,6 +3637,11 @@ Item {
     var pinned = row("Pinned", "togglePin")
     pinned.glyph = win.pinned ? "󰄬" : ""
     out.push(pinned)
+    var bare = normalizeWindowAddress(win.address)
+    var pip = row("Picture-in-picture", "togglePip")
+    pip.glyph = root.hasAppPip(bare) ? "󰄬" : ""
+    pip.enabled = bare !== "" && root.findPipToplevelByAddress(win.address) !== null
+    out.push(pip)
     out.push(separator())
     var workspaces = []
     for (var id = 1; id <= 10; id++) {
@@ -3686,6 +3732,10 @@ Item {
         var bare = windowAddress(win)
         if (bare !== "") Quickshell.execDetached(["omarchy-hyprland-window-minimize", bare])
       }
+      return
+    }
+    if (action === "togglePip") {
+      root.toggleAppPip(win.address)
       return
     }
     var address = windowAddress(win)
@@ -5380,12 +5430,24 @@ Item {
   // Alt-drag frames in either mode) — for a browser window, just the
   // video area. Clicking the box toggles playback; the corner buttons
   // focus the real window or dismiss it.
-  PanelWindow {
-    id: pipWin
-    // The region of the player window shown in the box, as fractions of
+  component PipWindow: PanelWindow {
+    id: pipShell
+    property bool active: false
+    property var sourceToplevel: null
+    property bool isMedia: false
+    property string placeholderArt: ""
+    property string placeholderText: ""
+    property string focusTip: "Show window"
+    property real defaultOffsetX: 16
+    property real defaultOffsetY: 56
+    signal closeRequested()
+    signal activateRequested()
+    signal toggleMediaRequested()
+
+    // The region of the window shown in the box, as fractions of
     // the window. It starts as the whole window; right-dragging (or
     // Alt-dragging) on the box selects the exact region to show instead.
-    // Switching to another player window drops the manual selection.
+    // Switching to another source window drops the manual selection.
     // What a plain left-drag on the box does: "move" repositions the box,
     // "frame" selects the region to show. Switched by the corner buttons,
     // so trackpads never need right-drag or Alt chords. Right-drag and
@@ -5396,60 +5458,65 @@ Item {
     // source through null renegotiates the session at the new size.
     property bool pipCapturing: true
     property real lastPipRestart: 0
+    Timer {
+      id: recaptureTimer
+      interval: 150
+      repeat: false
+      onTriggered: {
+        pipShell.pipCapturing = true
+        try { pipView.captureFrame() } catch (e) {}
+      }
+    }
     function restartPipCapture() {
-      if (!root.pipWindowOn) return
+      if (!pipShell.active) return
       var now = Date.now()
-      if (now - pipWin.lastPipRestart < 2000) return
-      pipWin.lastPipRestart = now
-      pipWin.pipCapturing = false
-      pipRecapture.restart()
+      if (now - pipShell.lastPipRestart < 2000) return
+      pipShell.lastPipRestart = now
+      pipShell.pipCapturing = false
+      recaptureTimer.restart()
     }
     property bool pipManual: false
     property real manX: 0
     property real manY: 0
     property real manW: 1
     property real manH: 1
-    readonly property var pipCrop: pipWin.pipManual
-      ? ({ x: pipWin.manX, y: pipWin.manY, w: pipWin.manW, h: pipWin.manH })
+    readonly property var pipCrop: pipShell.pipManual
+      ? ({ x: pipShell.manX, y: pipShell.manY, w: pipShell.manW, h: pipShell.manH })
       : ({ x: 0, y: 0, w: 1, h: 1 })
-    Connections {
-      target: root
-      function onPipToplevelChanged() { pipWin.pipManual = false }
-    }
+    onSourceToplevelChanged: pipShell.pipManual = false
     readonly property bool pipCropped: pipCrop.x > 0.001 || pipCrop.y > 0.001
       || pipCrop.w < 0.999 || pipCrop.h < 0.999
     readonly property real pipAsp: pipView.sourceSize.width > 0
-      ? (pipWin.pipCrop.w * pipView.sourceSize.width)
-        / Math.max(1, pipWin.pipCrop.h * pipView.sourceSize.height)
+      ? (pipShell.pipCrop.w * pipView.sourceSize.width)
+        / Math.max(1, pipShell.pipCrop.h * pipView.sourceSize.height)
       : 16 / 9
     property real userW: 0
     readonly property real pipW: {
-      var asp = pipWin.pipAsp
-      var w = pipWin.userW > 0 ? pipWin.userW : Math.min(420, 320 * asp)
+      var asp = pipShell.pipAsp
+      var w = pipShell.userW > 0 ? pipShell.userW : Math.min(420, 320 * asp)
       w = Math.max(180, Math.min(800, w))
       if (w / asp > 560) w = 560 * asp
       return w
     }
-    readonly property real pipH: pipWin.pipW / pipWin.pipAsp
+    readonly property real pipH: pipShell.pipW / pipShell.pipAsp
     // Free placement: -1 keeps the default bottom-right corner; dragging
     // the box sets an explicit position on its screen.
     property real posX: -1
     property real posY: -1
-    readonly property real screenW: pipWin.screen && pipWin.screen.width > 0 ? pipWin.screen.width : 1366
-    readonly property real screenH: pipWin.screen && pipWin.screen.height > 0 ? pipWin.screen.height : 768
-    readonly property real effX: pipWin.posX >= 0 ? pipWin.posX
-      : Math.max(0, pipWin.screenW - pipWin.pipW - 16)
-    readonly property real effY: pipWin.posY >= 0 ? pipWin.posY
-      : Math.max(0, pipWin.screenH - pipWin.pipH - 56)
+    readonly property real screenW: pipShell.screen && pipShell.screen.width > 0 ? pipShell.screen.width : 1366
+    readonly property real screenH: pipShell.screen && pipShell.screen.height > 0 ? pipShell.screen.height : 768
+    readonly property real effX: pipShell.posX >= 0 ? pipShell.posX
+      : Math.max(0, pipShell.screenW - pipShell.pipW - pipShell.defaultOffsetX)
+    readonly property real effY: pipShell.posY >= 0 ? pipShell.posY
+      : Math.max(0, pipShell.screenH - pipShell.pipH - pipShell.defaultOffsetY)
     anchors { top: true; left: true }
-    margins { left: pipWin.effX; top: pipWin.effY }
-    implicitWidth: pipWin.pipW
-    implicitHeight: pipWin.pipH
-    visible: root.pipWindowOn
+    margins { left: pipShell.effX; top: pipShell.effY }
+    implicitWidth: pipShell.pipW
+    implicitHeight: pipShell.pipH
+    visible: pipShell.active
     color: "transparent"
     exclusionMode: ExclusionMode.Ignore
     WlrLayershell.layer: WlrLayer.Top
-    WlrLayershell.namespace: "maestro-island-pip"
     WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
     mask: Region { item: pipBox }
 
@@ -5467,23 +5534,23 @@ Item {
       // box's MouseArea underneath them and make the controls flicker.
       HoverHandler {
         id: pipHover
-        Component.onCompleted: parent = pipWin.contentItem
+        Component.onCompleted: parent = pipShell.contentItem
       }
 
       ScreencopyView {
         id: pipView
-        x: -pipWin.pipCrop.x * width
-        y: -pipWin.pipCrop.y * height
-        width: pipBox.width / pipWin.pipCrop.w
-        height: pipBox.height / pipWin.pipCrop.h
-        live: root.pipWindowOn
+        x: -pipShell.pipCrop.x * width
+        y: -pipShell.pipCrop.y * height
+        width: pipBox.width / pipShell.pipCrop.w
+        height: pipBox.height / pipShell.pipCrop.h
+        live: pipShell.active
         paintCursor: false
-        captureSource: pipWin.pipCapturing ? root.pipToplevel : null
-        constraintSize: pipWin.pipCropped ? Qt.size(1280, 1280) : Qt.size(640, 640)
-        onStopped: pipWin.restartPipCapture()
-        onHasContentChanged: if (!hasContent) pipWin.restartPipCapture()
+        captureSource: pipShell.pipCapturing ? pipShell.sourceToplevel : null
+        constraintSize: pipShell.pipCropped ? Qt.size(1280, 1280) : Qt.size(640, 640)
+        onStopped: pipShell.restartPipCapture()
+        onHasContentChanged: if (!hasContent) pipShell.restartPipCapture()
       }
-      // Placeholder until the player window produces frames (for example
+      // Placeholder until the window produces frames (for example
       // while it sits on another workspace): the track art keeps the box
       // meaningful, with the title when there is no art.
       Item {
@@ -5492,7 +5559,7 @@ Item {
         Image {
           id: pipArt
           anchors.fill: parent
-          source: root.hasMedia ? (root.player.trackArtUrl || "") : ""
+          source: pipShell.placeholderArt
           fillMode: Image.PreserveAspectCrop
           asynchronous: true
           visible: status === Image.Ready
@@ -5503,7 +5570,7 @@ Item {
           horizontalAlignment: Text.AlignHCenter
           elide: Text.ElideRight
           visible: !pipArt.visible
-          text: root.hasMedia ? root.player.trackTitle : ""
+          text: pipShell.placeholderText
           color: root.fg
           font.pixelSize: 12
         }
@@ -5538,16 +5605,16 @@ Item {
         property bool frameArmed: false
         cursorShape: framing ? Qt.CrossCursor
           : (moving ? Qt.SizeAllCursor
-          : (pipWin.pipMode === "frame" ? Qt.CrossCursor : Qt.PointingHandCursor))
+          : (pipShell.pipMode === "frame" ? Qt.CrossCursor : Qt.PointingHandCursor))
         onPressed: function(mouse) {
           pressX = mouse.x; pressY = mouse.y
           pressButton = mouse.button
-          startX = pipWin.effX; startY = pipWin.effY
-          var c = pipWin.pipCrop
+          startX = pipShell.effX; startY = pipShell.effY
+          var c = pipShell.pipCrop
           baseX = c.x; baseY = c.y; baseW = c.w; baseH = c.h
           frameArmed = mouse.button === Qt.RightButton
             || (mouse.button === Qt.LeftButton
-              && ((mouse.modifiers & Qt.AltModifier) !== 0 || pipWin.pipMode === "frame"))
+              && ((mouse.modifiers & Qt.AltModifier) !== 0 || pipShell.pipMode === "frame"))
           framing = false
           moving = false
         }
@@ -5562,9 +5629,9 @@ Item {
               && Math.abs(mouse.x - pressX) + Math.abs(mouse.y - pressY) > 6)
             moving = true
           if (!moving) return
-          pipWin.posX = Math.max(0, Math.min(Math.max(0, pipWin.screenW - pipWin.pipW),
+          pipShell.posX = Math.max(0, Math.min(Math.max(0, pipShell.screenW - pipShell.pipW),
             startX + mouse.x - pressX))
-          pipWin.posY = Math.max(0, Math.min(Math.max(0, pipWin.screenH - pipWin.pipH),
+          pipShell.posY = Math.max(0, Math.min(Math.max(0, pipShell.screenH - pipShell.pipH),
             startY + mouse.y - pressY))
         }
         onReleased: function(mouse) {
@@ -5574,15 +5641,15 @@ Item {
             var y0 = Math.max(0, Math.min(height, Math.min(pressY, mouse.y)))
             var y1 = Math.max(0, Math.min(height, Math.max(pressY, mouse.y)))
             if (x1 - x0 > 24 && y1 - y0 > 24) {
-              pipWin.manX = baseX + (x0 / width) * baseW
-              pipWin.manY = baseY + (y0 / height) * baseH
-              pipWin.manW = Math.max(0.04, ((x1 - x0) / width) * baseW)
-              pipWin.manH = Math.max(0.04, ((y1 - y0) / height) * baseH)
-              pipWin.pipManual = true
+              pipShell.manX = baseX + (x0 / width) * baseW
+              pipShell.manY = baseY + (y0 / height) * baseH
+              pipShell.manW = Math.max(0.04, ((x1 - x0) / width) * baseW)
+              pipShell.manH = Math.max(0.04, ((y1 - y0) / height) * baseH)
+              pipShell.pipManual = true
             }
           } else if (!moving && pressButton === Qt.LeftButton) {
-            var p = root.player
-            if (p) p.togglePlaying()
+            if (pipShell.isMedia) pipShell.toggleMediaRequested()
+            else pipShell.activateRequested()
           }
           framing = false
           moving = false
@@ -5601,12 +5668,12 @@ Item {
           var dy = event.angleDelta.y
           if (dy === 0) return
           event.accepted = true
-          var base = pipWin.userW > 0 ? pipWin.userW : pipWin.pipW
-          pipWin.userW = Math.max(180, Math.min(800, base + dy * 0.25))
+          var base = pipShell.userW > 0 ? pipShell.userW : pipShell.pipW
+          pipShell.userW = Math.max(180, Math.min(800, base + dy * 0.25))
         }
       }
       Rectangle {
-        visible: (pipHover.hovered || pipMouse.containsMouse) && !pipMouse.moving && !pipMouse.framing
+        visible: pipShell.isMedia && (pipHover.hovered || pipMouse.containsMouse) && !pipMouse.moving && !pipMouse.framing
         anchors.centerIn: parent
         width: 52; height: 52; radius: 26
         color: Qt.rgba(0, 0, 0, 0.55)
@@ -5625,7 +5692,9 @@ Item {
         T {
           id: pipHint
           anchors.centerIn: parent
-          text: pipWin.pipMode === "frame" ? "Drag to frame the video" : "Drag to move the box"
+          text: pipShell.pipMode === "frame"
+            ? (pipShell.isMedia ? "Drag to frame the video" : "Drag to frame region")
+            : "Drag to move the box"
           color: "#ffffff"
           font.pixelSize: 10
         }
@@ -5638,41 +5707,41 @@ Item {
           box: 28
           glyph: "󰆾"
           tip: "Move mode: drag the box"
-          active: pipWin.pipMode === "move"
+          active: pipShell.pipMode === "move"
           activeFill: Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.35)
-          ink: pipWin.pipMode === "move" ? root.accent : "#ffffff"
-          onHit: pipWin.pipMode = "move"
+          ink: pipShell.pipMode === "move" ? root.accent : "#ffffff"
+          onHit: pipShell.pipMode = "move"
         }
         RoundChip {
           box: 28
           glyph: "󰆞"
           tip: "Frame mode: drag to select a region"
-          active: pipWin.pipMode === "frame"
+          active: pipShell.pipMode === "frame"
           activeFill: Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.35)
-          ink: pipWin.pipMode === "frame" ? root.accent : "#ffffff"
-          onHit: pipWin.pipMode = "frame"
+          ink: pipShell.pipMode === "frame" ? root.accent : "#ffffff"
+          onHit: pipShell.pipMode = "frame"
         }
         IconBtn {
-          visible: pipWin.pipManual
+          visible: pipShell.pipManual
           box: 28
           glyph: "󰊔"
           ink: "#ffffff"
           tip: "Show whole window"
-          onHit: pipWin.pipManual = false
+          onHit: pipShell.pipManual = false
         }
         IconBtn {
           box: 28
           glyph: "󰊓"
           ink: "#ffffff"
-          tip: "Show player window"
-          onHit: if (root.pipToplevel) root.pipToplevel.activate()
+          tip: pipShell.focusTip
+          onHit: pipShell.activateRequested()
         }
         IconBtn {
           box: 28
           glyph: "󰅖"
           ink: "#ffffff"
           tip: "Close picture-in-picture"
-          onHit: root.pipOn = false
+          onHit: pipShell.closeRequested()
         }
       }
       // Resize grip in the top-left corner; the bottom-right corner stays
@@ -5699,25 +5768,59 @@ Item {
         property real dragBottom: 0
         onPressed: function(mouse) {
           dragX = mouse.x
-          dragW = pipWin.userW > 0 ? pipWin.userW : pipWin.pipW
-          dragRight = pipWin.effX + pipWin.pipW
-          dragBottom = pipWin.effY + pipWin.pipH
-          pipWin.posX = pipWin.effX
-          pipWin.posY = pipWin.effY
+          dragW = pipShell.userW > 0 ? pipShell.userW : pipShell.pipW
+          dragRight = pipShell.effX + pipShell.pipW
+          dragBottom = pipShell.effY + pipShell.pipH
+          pipShell.posX = pipShell.effX
+          pipShell.posY = pipShell.effY
         }
         onPositionChanged: function(mouse) {
           if (!pressed) return
           var w = Math.max(180, Math.min(800, dragW + (dragX - mouse.x)))
-          if (w / pipWin.pipAsp > 560) w = 560 * pipWin.pipAsp
-          pipWin.userW = w
-          pipWin.posX = Math.max(0, dragRight - w)
-          pipWin.posY = Math.max(0, dragBottom - w / pipWin.pipAsp)
+          if (w / pipShell.pipAsp > 560) w = 560 * pipShell.pipAsp
+          pipShell.userW = w
+          pipShell.posX = Math.max(0, dragRight - w)
+          pipShell.posY = Math.max(0, dragBottom - w / pipShell.pipAsp)
         }
         onDoubleClicked: {
-          pipWin.userW = 0
-          pipWin.posX = -1
-          pipWin.posY = -1
+          pipShell.userW = 0
+          pipShell.posX = -1
+          pipShell.posY = -1
         }
+      }
+    }
+  }
+  PipWindow {
+    id: pipWin
+    active: root.pipWindowOn
+    sourceToplevel: root.pipToplevel
+    isMedia: true
+    placeholderArt: root.hasMedia ? (root.player.trackArtUrl || "") : ""
+    placeholderText: root.hasMedia ? root.player.trackTitle : ""
+    focusTip: "Show player window"
+    WlrLayershell.namespace: "maestro-island-pip"
+    onToggleMediaRequested: if (root.player) root.player.togglePlaying()
+    onActivateRequested: if (root.pipToplevel) root.pipToplevel.activate()
+    onCloseRequested: root.pipOn = false
+  }
+  Variants {
+    model: root.appPipAddresses
+    delegate: Component {
+      PipWindow {
+        required property var modelData
+        readonly property string winAddr: String(modelData || "")
+        readonly property int slotIndex: Math.max(0, root.appPipAddresses.indexOf(winAddr))
+        readonly property var targetToplevel: root.findPipToplevelByAddress(winAddr)
+        active: targetToplevel !== null
+        sourceToplevel: targetToplevel
+        isMedia: false
+        placeholderText: targetToplevel ? String(targetToplevel.title || "") : ""
+        focusTip: "Focus window"
+        defaultOffsetX: 16 + (slotIndex * 28)
+        defaultOffsetY: (root.pipWindowOn ? 270 : 56) + (slotIndex * 28)
+        WlrLayershell.namespace: "maestro-island-app-pip-" + winAddr
+        onActivateRequested: if (targetToplevel) targetToplevel.activate()
+        onCloseRequested: root.closeAppPip(winAddr)
       }
     }
   }
@@ -5730,9 +5833,12 @@ Item {
     implicitHeight: 520
     color: "transparent"
     exclusionMode: ExclusionMode.Ignore
-    // A fullscreen client can cover the Top layer's input surface. Raise the
-    // masked edge target above it only while fullscreen tuck is active.
-    WlrLayershell.layer: root.fullscreenActive && root.fullscreenTuck ? WlrLayer.Overlay : WlrLayer.Top
+    // A fullscreen client can cover the Top layer's input surface, and newly
+    // mapped PiP windows on Top stack above earlier Top surfaces. Raise the
+    // masked island above them while fullscreen tuck or any PiP is active.
+    WlrLayershell.layer: (root.fullscreenActive && root.fullscreenTuck)
+      || root.pipWindowOn || root.appPipAddresses.length > 0
+      ? WlrLayer.Overlay : WlrLayer.Top
     WlrLayershell.namespace: "maestro-island"
     WlrLayershell.keyboardFocus: (root.settingsMenuOpen || root.trayMenuOpen || root.wifiPromptOpen || root.launcherOpen) ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
     mask: Region { item: hitZone }
