@@ -183,6 +183,8 @@ Item {
   readonly property color urgent: Commons.Color.urgent
   readonly property color orange: "#ff9f0a"
   readonly property color green: "#30d158"
+  readonly property color yellow: "#ffd60a"
+  readonly property color red: "#ff453a"
   property real dragOpacity: -1
   readonly property real bodyOpacity: dragOpacity >= 0 ? dragOpacity
     : (settings && settings.opacity !== undefined ? Math.max(0.3, Math.min(1, Number(settings.opacity))) : 0.7)
@@ -3361,6 +3363,10 @@ Item {
   readonly property bool batteryPresent: !!(batteryDevice && batteryDevice.isPresent)
   readonly property real batteryFraction: batteryPresent
     ? Math.max(0, Math.min(1, Number(batteryDevice.percentage) || 0)) : 0
+  // Battery level colour, like the system indicator: green above 70%,
+  // yellow down to 30%, red below that.
+  readonly property color batteryLevelColor: batteryFraction > 0.7 ? green
+    : (batteryFraction >= 0.3 ? yellow : red)
   readonly property string batteryGlyph: {
     if (!batteryPresent) return "󰂑"
     if (!UPower.onBattery && batteryDevice.state !== UPowerDeviceState.FullyCharged) {
@@ -3377,13 +3383,13 @@ Item {
     return UPower.onBattery ? strings.t("battery.discharging") : strings.t("battery.charging")
   }
 
-  // ---- Charger arrival: a green fill, a popping bolt and a light sweep.
+  // ---- Charger arrival: a ring fills around the battery glyph and the
+  //      percentage sits beside it, then a bolt pops in.
   readonly property bool acOnline: !UPower.onBattery
   property bool powerReady: false
   property bool lastAcOnline: false
   property real chargeFill: 0
   property real chargePop: 1
-  property real chargeSheen: 0
   Timer {
     interval: 2000; running: true
     onTriggered: { root.lastAcOnline = root.acOnline; root.powerReady = true }
@@ -3400,21 +3406,11 @@ Item {
     from: 0.4; to: 1
     duration: 480; easing.type: Easing.OutBack
   }
-  SequentialAnimation {
-    id: chargeSheenAnim
-    loops: 2
-    NumberAnimation {
-      target: root; property: "chargeSheen"
-      from: 0; to: 1; duration: 750; easing.type: Easing.InOutQuad
-    }
-    PauseAnimation { duration: 180 }
-  }
   readonly property string chargeTitle: batteryDevice && batteryDevice.state === UPowerDeviceState.FullyCharged
     ? strings.t("battery.fullyCharged") : strings.t("battery.charging")
   readonly property string powerSubtitle: {
-    var pct = Math.round(root.batteryFraction * 100) + "%"
     var reading = root.batteryReading("time")
-    return reading && reading !== "—" ? pct + " · " + reading : pct
+    return reading && reading !== "—" ? reading : ""
   }
   function playChargingArrival() {
     var ms = batteryDevice && batteryDevice.state === UPowerDeviceState.FullyCharged ? 3200 : 4200
@@ -3422,10 +3418,8 @@ Item {
     if (takeover !== "charging") return
     chargeFill = 0
     chargePop = 0.45
-    chargeSheen = 0
     chargeFillAnim.restart()
     chargePopAnim.restart()
-    chargeSheenAnim.restart()
   }
   onAcOnlineChanged: {
     if (!powerReady || !batteryPresent) return
@@ -3541,23 +3535,6 @@ Item {
   }
   onPageChanged: { tipItem = null; tipText = "" }
   onTakeoverChanged: { tipItem = null; tipText = "" }
-
-  // ---- Ambient glow: what the island is currently telling you, in a colour.
-  readonly property color glowColor: {
-    if (takeover === "notif") return accent
-    if (takeover === "caps") return accent
-    if (takeover === "charging") return green
-    if (takeover === "unplugged") return orange
-    if (takeover === "volume" || takeover === "brightness") return fg
-    if (takeover === "workspace") return accent
-    if (stRec) return urgent
-    if (micOn) return orange
-    if (camOn) return green
-    if (playing) return accent
-    return "transparent"
-  }
-  readonly property real glowStrength: takeover === "unplugged" ? 0.32
-    : (takeover !== "" ? 0.55 : (glowColor.a > 0 ? 0.28 : 0))
 
   // ---- Geometry. A floating capsule that grows downward when it has news.
   readonly property real compactW: (hasMedia ? 222 : 132) + activeCount * 20 + (terminalBackgroundAlive && !terminalOpen ? 22 : 0)
@@ -3910,24 +3887,6 @@ Item {
       }
     }
 
-    // Glow: a blurred copy of the pill's footprint, behind it. The blur layer
-    // is disabled whenever there is nothing to glow with.
-    Rectangle {
-      id: glow
-      x: pill.x - 8
-      y: pill.y - 6
-      width: pill.width + 16
-      height: pill.height + 12
-      radius: pill.radius + 8
-      color: root.glowColor
-      opacity: root.glowStrength
-      visible: opacity > 0.01
-      Behavior on opacity { NumberAnimation { duration: Style.duration(220); easing.type: Easing.OutCubic } }
-      Behavior on color { ColorAnimation { duration: Style.duration(220) } }
-      layer.enabled: opacity > 0.01
-      layer.effect: MultiEffect { blurEnabled: true; blur: 1.0; blurMax: 28 }
-    }
-
     Rectangle {
       id: pill
       anchors.horizontalCenter: parent.horizontalCenter
@@ -4263,8 +4222,8 @@ Item {
           }
         }
 
-        // ---- Charger arrival: the battery fills green, a bolt pops in and a
-        //      light sweeps across it.
+        // ---- Charger arrival / unplug: a ring fills around the battery glyph,
+        //      tinted by level (green, yellow, red), with the percentage beside it.
         Item {
           anchors.fill: parent
           opacity: root.takeover === "charging" || root.takeover === "unplugged" ? 1 : 0
@@ -4272,82 +4231,82 @@ Item {
           Behavior on opacity { NumberAnimation { duration: Style.duration(120) } }
           Row {
             anchors.centerIn: parent
-            spacing: 14
+            spacing: 12
             scale: root.takeover === "charging" ? 1 : 0.94
             Behavior on scale { SpringAnimation { spring: 4.8; damping: 0.5; epsilon: 0.01 } }
             Item {
-              width: 66; height: 32
+              id: powerRing
+              width: 42; height: 42
               anchors.verticalCenter: parent.verticalCenter
               Rectangle {
-                x: 62; y: 9; width: 4; height: 14; radius: 2
-                color: root.takeover === "charging" ? root.green : root.dim
-              }
-              Rectangle {
-                anchors.centerIn: battBody
-                width: 74; height: 42; radius: 21
-                color: Qt.rgba(root.green.r, root.green.g, root.green.b, 0.16)
+                anchors.centerIn: parent
+                width: 52; height: 52; radius: 26
+                color: Qt.rgba(root.batteryLevelColor.r, root.batteryLevelColor.g,
+                  root.batteryLevelColor.b, 0.15)
                 visible: root.takeover === "charging"
                 SequentialAnimation on scale {
                   running: root.takeover === "charging"
                   loops: Animation.Infinite
-                  NumberAnimation { to: 1.12; duration: 1100; easing.type: Easing.InOutSine }
+                  NumberAnimation { to: 1.10; duration: 1100; easing.type: Easing.InOutSine }
                   NumberAnimation { to: 1.0; duration: 1100; easing.type: Easing.InOutSine }
                 }
               }
-              Rectangle {
-                id: battBody
-                width: 62; height: 32; radius: 9
-                color: "transparent"
-                border.width: 2
-                border.color: root.takeover === "charging" ? root.green : root.dim
-              }
-              Rectangle {
-                id: battClip
-                x: 3; y: 3; width: 56; height: 26; radius: 6
-                color: "transparent"
-                clip: true
-                Rectangle {
-                  height: parent.height; radius: 4
-                  width: parent.width * root.chargeFill
-                  color: root.takeover === "charging" ? root.green : root.orange
-                  Rectangle {
-                    visible: root.takeover === "charging"
-                    width: 18; height: parent.height; radius: 4
-                    x: root.chargeSheen * (battClip.width + 18) - 18
-                    color: Qt.rgba(1, 1, 1, 0.20)
-                  }
-                }
-              }
               Canvas {
-                visible: root.takeover === "charging"
-                width: 18; height: 22
-                anchors.centerIn: battBody
-                scale: root.chargePop
+                id: powerRingArc
+                anchors.fill: parent
+                readonly property real level: Math.max(0, Math.min(1, root.chargeFill))
+                readonly property color levelColor: root.batteryLevelColor
+                onLevelChanged: requestPaint()
+                onLevelColorChanged: requestPaint()
+                Component.onCompleted: requestPaint()
                 onPaint: {
                   var ctx = getContext("2d")
                   ctx.reset()
+                  var cx = width / 2, cy = height / 2
+                  var lw = 4
+                  var r = Math.min(cx, cy) - lw / 2 - 0.5
+                  ctx.lineWidth = lw
+                  ctx.lineCap = "round"
                   ctx.beginPath()
-                  ctx.moveTo(11, 0)
-                  ctx.lineTo(2, 12)
-                  ctx.lineTo(8, 12)
-                  ctx.lineTo(6, 22)
-                  ctx.lineTo(16, 9)
-                  ctx.lineTo(10, 9)
-                  ctx.closePath()
-                  ctx.fillStyle = "#ffffff"
-                  ctx.fill()
+                  ctx.arc(cx, cy, r, 0, Math.PI * 2)
+                  ctx.strokeStyle = Qt.rgba(levelColor.r, levelColor.g, levelColor.b, 0.18)
+                  ctx.stroke()
+                  if (level > 0.001) {
+                    ctx.beginPath()
+                    var start = -Math.PI / 2
+                    ctx.arc(cx, cy, r, start, start + Math.PI * 2 * level)
+                    ctx.strokeStyle = levelColor
+                    ctx.stroke()
+                  }
                 }
               }
+              G {
+                anchors.centerIn: parent
+                text: root.takeover === "charging" ? "" : root.batteryGlyph
+                color: root.batteryLevelColor
+                font.pixelSize: root.takeover === "charging" ? 18 : 19
+                scale: root.takeover === "charging" ? root.chargePop : 1
+              }
+            }
+            T {
+              anchors.verticalCenter: parent.verticalCenter
+              text: Math.round(root.batteryFraction * 100) + "%"
+              color: root.batteryLevelColor
+              font.pixelSize: 21; font.bold: true
             }
             Column {
               anchors.verticalCenter: parent.verticalCenter
               spacing: 1
               T {
                 text: root.takeover === "charging" ? root.chargeTitle : strings.t("battery.onBattery")
-                color: root.takeover === "charging" ? root.green : root.fg
-                font.pixelSize: 15; font.bold: true
+                color: root.fg
+                font.pixelSize: 14; font.bold: true
               }
-              T { text: root.powerSubtitle }
+              T {
+                visible: text !== ""
+                text: root.powerSubtitle
+                font.pixelSize: 11
+              }
             }
           }
         }

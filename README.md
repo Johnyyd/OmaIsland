@@ -42,9 +42,11 @@ a fresh screenshot, media and a hovering cursor.
   dismiss only that notification instead of clearing the whole queue.
 - Auto-hide: the pill tucks into the top edge when idle and comes back for
   takeovers, the empty desktop, screenshots, media and hover.
-- Plugging in the charger plays a green arrival: the battery fills, a bolt pops
-  in and a light sweeps across it, with the current percentage and time to full.
-  Unplugging gets a quieter "On battery" flash.
+- Plugging in the charger plays an arrival: a level-coloured ring fills around a
+  battery glyph, a bolt pops in, and the percentage sits outside the circle next
+  to the charging state and time to full. The colour tracks the level (green
+  above 70%, yellow down to 30%, red below). Unplugging gets a quieter
+  "On battery" flash in the same style.
 - Live lyrics: an opt-in fourth card synced to the track and looked up on
   LRCLIB when `"lyrics": true` is set. The line being sung lights up word by
   word, and the card keeps time with players that do not expose a position (or
