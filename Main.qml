@@ -789,10 +789,14 @@ Item {
   property bool peek: false
   property bool forcedOpen: false
   property bool settingsMenuOpen: false
-  property string settingsFocus: "battery"
-  property string pendingSettingsFocus: "battery"
+  property string settingsFocus: batteryPresent ? "battery" : "wifi"
+  property string pendingSettingsFocus: batteryPresent ? "battery" : "wifi"
   property bool menuSwitching: false
-  readonly property var menuSections: ["battery", "wifi", "bluetooth", "weather", "clocks", "agents", "notifications", "clipboard", "timer"]
+  readonly property var menuSections: {
+    var sections = ["wifi", "bluetooth", "weather", "clocks", "agents", "notifications", "clipboard", "timer"]
+    if (batteryPresent) sections.unshift("battery")
+    return sections
+  }
   property bool pendingLyricsPage: false
   property bool settingsContextOpen: false
   property string settingsContextKind: ""
@@ -1390,6 +1394,8 @@ Item {
         node: node,
         app: app,
         isInput: isInput,
+        appId: String(props["application.id"] || props["application.desktop"] || ""),
+        pid: Number(props["application.process.id"]) || 0,
         icon: root.streamIcon(node, app)
       })
     }
@@ -1407,6 +1413,51 @@ Item {
     var id = iconName !== "" ? iconName : String(app || "")
     var entry = desktopEntryForAppId(id)
     return runningAppIcon(entry, id)
+  }
+  function activateAudioStream(stream) {
+    if (!stream) return
+    var values = Hyprland.toplevels ? Hyprland.toplevels.values : []
+    var best = null
+    var bestPidMatch = false
+    var bestFocus = Infinity
+    for (var i = 0; i < values.length; i++) {
+      var toplevel = values[i]
+      if (!toplevel) continue
+      var ipc = toplevel.lastIpcObject || {}
+      var wayland = toplevel.wayland || null
+      var windowPid = Number(ipc.pid || (wayland && wayland.pid)) || 0
+      var pidMatch = stream.pid > 0 && windowPid === stream.pid
+      var appId = String((wayland && wayland.appId) || ipc["class"] || "")
+      var appMatch = appId !== "" && IslandMenus.mediaAppMatches(
+        appId, stream.appId, stream.app)
+      if (!pidMatch && !appMatch) continue
+      var focus = Number(ipc.focusHistoryID)
+      if (isNaN(focus)) focus = Infinity
+      if (best === null || (pidMatch && !bestPidMatch)
+          || (pidMatch === bestPidMatch && focus < bestFocus)) {
+        best = {
+          address: toplevel.address || ipc.address || "",
+          minimized: !!toplevel.workspace && String(toplevel.workspace.name || "") === "special:minimized"
+        }
+        bestPidMatch = pidMatch
+        bestFocus = focus
+      }
+    }
+    if (best) {
+      focusWindow(best)
+      return
+    }
+    var desktop = desktopEntryForAppId(stream.appId) || desktopEntryForAppId(stream.app)
+    var appLibrary = root.shell ? root.shell.appLibrary : null
+    if (desktop && appLibrary && typeof appLibrary.launch === "function") {
+      appLibrary.launch(desktop.id, desktop.name)
+      return
+    }
+    if (desktop && String(desktop.id || "") !== "") {
+      Quickshell.execDetached(["gtk-launch", String(desktop.id).replace(/\.desktop$/, "") + ".desktop"])
+      return
+    }
+    if (stream.app) Quickshell.execDetached(["omarchy-hyprland-focus-app", stream.app])
   }
   readonly property var audioStreamNodes: {
     var out = []
@@ -3744,10 +3795,6 @@ Item {
   // Bring a window to the focused workspace and raise it. Minimized windows
   // wait on the special:minimized workspace, so they move back first.
   function focusWindow(win) {
-    if (action === "togglePip") {
-      root.toggleAppPip(win.address)
-      return
-    }
     var address = windowAddress(win)
     if (!address) return
     var target = 'window = "address:' + address + '"'
@@ -3761,10 +3808,6 @@ Item {
     Hyprland.dispatch('hl.dsp.window.alter_zorder({ mode = "top", ' + target + ' })')
   }
   function closeWindow(win) {
-    if (action === "togglePip") {
-      root.toggleAppPip(win.address)
-      return
-    }
     var address = windowAddress(win)
     if (!address) return
     Hyprland.dispatch('hl.dsp.window.close({ window = "address:' + address + '" })')
@@ -4783,6 +4826,11 @@ Item {
   // ---- Battery: live UPower state, readings and the persisted 24-hour tally.
   readonly property var batteryDevice: UPower.displayDevice
   readonly property bool batteryPresent: !!(batteryDevice && batteryDevice.isPresent)
+  onBatteryPresentChanged: {
+    if (batteryPresent) return
+    if (settingsFocus === "battery") settingsFocus = "wifi"
+    if (pendingSettingsFocus === "battery") pendingSettingsFocus = "wifi"
+  }
   readonly property real batteryFraction: batteryPresent
     ? Math.max(0, Math.min(1, Number(batteryDevice.percentage) || 0)) : 0
   readonly property string batteryGlyph: {
@@ -7284,6 +7332,14 @@ Item {
                     color: root.dim
                     font.pixelSize: 12
                   }
+                  MouseArea {
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onEntered: root.showTip("Open " + streamRow.modelData.app, parent)
+                    onExited: root.hideTip(parent)
+                    onClicked: root.activateAudioStream(streamRow.modelData)
+                  }
                 }
                 T {
                   x: 46; width: 100
@@ -9582,23 +9638,23 @@ Item {
           }
         }
 
-        // Shortcuts are part of the island surface, not the bar: battery,
-        // Wi-Fi and Bluetooth sit in the card's top-right corner.
+        // Shortcuts are part of the island surface, not the bar.
         Row {
           id: settingsShortcutButtons
           x: parent.width - width - 16
           y: 14
-          width: 110; height: 24
+          width: root.batteryPresent ? 110 : 52; height: 24
           spacing: 4
           z: 10
           visible: root.takeover === "" && root.expanded && !root.settingsMenuOpen && !root.trayMenuOpen && !root.launcherOpen && root.page === 0
           Rectangle {
             width: 54; height: 24; radius: 12; color: root.chip
+            visible: root.batteryPresent
             Row {
               anchors.centerIn: parent
               spacing: 3
               G {
-                text: root.batteryPresent ? root.batteryGlyph : "󰂑"
+                text: root.batteryGlyph
                 color: root.batteryFraction <= 0.15 ? root.urgent : root.fg
                 font.pixelSize: 14
                 anchors.verticalCenter: parent.verticalCenter
