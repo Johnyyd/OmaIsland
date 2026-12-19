@@ -11,5 +11,5 @@ echo "night=${night:-false}"
 awake=$(omarchy toggle idle --status 2>/dev/null | sed -n 's/.*"enabled"[[:space:]]*:[[:space:]]*\([a-z][a-z]*\).*/\1/p')
 echo "awake=${awake:-false}"
 for zone in "$@"; do
-  printf 'tz=%s|%s\n' "$(TZ=$zone date +%H:%M)" "$(TZ=$zone date +%z)"
+  printf 'tz=%s\n' "$(TZ=$zone date '+%H:%M|%z')"
 done

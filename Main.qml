@@ -1275,10 +1275,11 @@ Item {
     command: ["sh", "-c", "ls -d /sys/class/leds/*capslock 2>/dev/null | head -1"]
     stdout: StdioCollector { waitForEnd: true; onStreamFinished: root.capsPath = text.trim() }
   }
-  Timer { interval: 500; repeat: true; running: root.capsPath !== ""; onTriggered: capsFile.reload() }
   FileView {
     id: capsFile
     path: root.capsPath !== "" ? root.capsPath + "/brightness" : ""
+    watchChanges: true
+    onFileChanged: reload()
     onLoaded: {
       var v = parseInt(text()) > 0 ? 1 : 0
       var first = root.capsState < 0
