@@ -5327,6 +5327,34 @@ Item {
       onHit: menuRow.menu()
     }
   }
+  // Menu lists scroll with the wheel when they overflow. The handler is
+  // disabled for a list that fits, so the wheel falls through to menu
+  // navigation instead of being swallowed by a list that cannot move.
+  component ListFlickable: Flickable {
+    id: listFlick
+    contentWidth: width
+    clip: true
+    boundsBehavior: Flickable.StopAtBounds
+    flickableDirection: Flickable.VerticalFlick
+    interactive: contentHeight > height
+    WheelHandler {
+      acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+      orientation: Qt.Vertical
+      enabled: listFlick.contentHeight > listFlick.height
+        && !root.settingsContextOpen && !root.wifiPromptOpen
+      onWheel: function(event) {
+        var step = event.pixelDelta && event.pixelDelta.y !== 0
+          ? event.pixelDelta.y : event.angleDelta.y * 0.5
+        if (step === 0) return
+        event.accepted = true
+        var maxY = Math.max(0, listFlick.contentHeight - listFlick.height)
+        var nextY = Math.max(0, Math.min(maxY, listFlick.contentY - step))
+        if (nextY === listFlick.contentY) return
+        if (listFlick.moving) listFlick.cancelFlick()
+        listFlick.contentY = nextY
+      }
+    }
+  }
   PanelWindow {
     id: win
     screen: Quickshell.screens.length > 0 ? Quickshell.screens[0] : null
@@ -5472,8 +5500,8 @@ Item {
       property bool dragged: false
       // Plain wheel navigation: moves to the card or menu on the right
       // (dir +1) or on the left (dir -1), wrapping around. There are no
-      // modifier tiers and the item lists in menus no longer scroll with
-      // the wheel, so a wheel over a list still moves between menus.
+      // modifier tiers; scrollable item lists take the vertical wheel
+      // themselves, so the wheel only moves between menus outside them.
       function stepNavigation(dir) {
         if (dir === 0) return false
         if (root.settingsMenuOpen || (root.menuSwitching && !root.pendingLyricsPage)) {
@@ -7093,16 +7121,11 @@ Item {
                 font.pixelSize: 9
               }
             }
-            Flickable {
+            ListFlickable {
               id: wifiList
               width: parent.width
               height: Math.min(wifiColumn.implicitHeight, root.maxCardH - 54 - 16 - 8)
-              contentWidth: width
               contentHeight: wifiColumn.implicitHeight
-              clip: true
-              boundsBehavior: Flickable.StopAtBounds
-              flickableDirection: Flickable.VerticalFlick
-              interactive: contentHeight > height
               Column {
                 id: wifiColumn
                 width: wifiList.width
@@ -7262,16 +7285,11 @@ Item {
                 font.pixelSize: 9
               }
             }
-            Flickable {
+            ListFlickable {
               id: btList
               width: parent.width
               height: Math.min(btColumn.implicitHeight, root.maxCardH - 54 - 16 - 8)
-              contentWidth: width
               contentHeight: btColumn.implicitHeight
-              clip: true
-              boundsBehavior: Flickable.StopAtBounds
-              flickableDirection: Flickable.VerticalFlick
-              interactive: contentHeight > height
               Column {
                 id: btColumn
                 width: btList.width
@@ -7428,16 +7446,11 @@ Item {
               }
             }
 
-            Flickable {
+            ListFlickable {
               id: clockList
               width: parent.width
               height: Math.min(clockColumn.implicitHeight, root.maxCardH - 54 - 16 - 8)
-              contentWidth: width
               contentHeight: clockColumn.implicitHeight
-              clip: true
-              boundsBehavior: Flickable.StopAtBounds
-              flickableDirection: Flickable.VerticalFlick
-              interactive: contentHeight > height
               Column {
                 id: clockColumn
                 width: clockList.width
@@ -7527,16 +7540,11 @@ Item {
               }
             }
 
-            Flickable {
+            ListFlickable {
               id: agentList
               width: parent.width
               height: Math.min(agentColumn.implicitHeight, root.maxCardH - 54 - 16 - 8)
-              contentWidth: width
               contentHeight: agentColumn.implicitHeight
-              clip: true
-              boundsBehavior: Flickable.StopAtBounds
-              flickableDirection: Flickable.VerticalFlick
-              interactive: contentHeight > height
               Column {
                 id: agentColumn
                 width: agentList.width
@@ -7662,16 +7670,11 @@ Item {
               }
             }
 
-            Flickable {
+            ListFlickable {
               id: notifList
               width: parent.width
               height: Math.min(notifColumn.implicitHeight, root.maxCardH - 54 - 16 - 8)
-              contentWidth: width
               contentHeight: notifColumn.implicitHeight
-              clip: true
-              boundsBehavior: Flickable.StopAtBounds
-              flickableDirection: Flickable.VerticalFlick
-              interactive: contentHeight > height
               Column {
                 id: notifColumn
                 width: notifList.width
@@ -7854,16 +7857,11 @@ Item {
                 }
               }
             }
-            Flickable {
+            ListFlickable {
               id: clipList
               width: parent.width
               height: Math.min(clipColumn.implicitHeight, root.maxCardH - 54 - 52 - 8)
-              contentWidth: width
               contentHeight: clipColumn.implicitHeight
-              clip: true
-              boundsBehavior: Flickable.StopAtBounds
-              flickableDirection: Flickable.VerticalFlick
-              interactive: contentHeight > height
               Column {
                 id: clipColumn
                 width: clipList.width
@@ -8229,23 +8227,16 @@ Item {
               }
             }
           }
-          // Wheel over anything in a settings menu moves to the
-          // neighbouring menu; the item lists no longer take the wheel, so
-          // it never scrolls the list under the pointer. This transparent
-          // layer only handles the wheel: clicks, drags and hovers pass
-          // through to the rows and lists below.
+          // Vertical wheel over a scrollable list is consumed by the list
+          // itself; over the rest of the menu it reaches the pill's wheel
+          // handler and moves to the neighbouring menu. A sideways wheel or
+          // touchpad swipe still moves between menus anywhere. This
+          // transparent layer only handles the horizontal wheel: clicks,
+          // drags and hovers pass through to the rows and lists below.
           Item {
             anchors.fill: parent
             z: 40
             visible: settingsMenuRoot.opacity > 0
-            WheelHandler {
-              acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-              orientation: Qt.Vertical
-              onWheel: function(event) {
-                event.accepted = true
-                pill.wheelVertical(event.angleDelta.y)
-              }
-            }
             WheelHandler {
               acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
               orientation: Qt.Horizontal
@@ -8295,16 +8286,11 @@ Item {
             }
           }
 
-          Flickable {
+          ListFlickable {
             id: trayMenuList
             x: 14; y: 50; width: parent.width - 28
             height: Math.max(0, parent.height - 62)
-            contentWidth: width
             contentHeight: root.trayWindowMoveOpen ? trayMoveRow.implicitHeight : trayMenuColumn.implicitHeight
-            clip: true
-            boundsBehavior: Flickable.StopAtBounds
-            flickableDirection: Flickable.VerticalFlick
-            interactive: contentHeight > height
             // Move-to-workspace: the numbered workspaces laid out sideways
             // as chips instead of a tall list. The current one is filled.
             Row {
@@ -8480,23 +8466,6 @@ Item {
                   }
                 }
               }
-            }
-          }
-          // The tray menu keeps its drag-to-scroll, but the wheel must
-          // not scroll the list or leak through to the pages: consume it.
-          Item {
-            anchors.fill: parent
-            z: 40
-            visible: root.trayMenuOpen
-            WheelHandler {
-              acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-              orientation: Qt.Vertical
-              onWheel: function(event) { event.accepted = true }
-            }
-            WheelHandler {
-              acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-              orientation: Qt.Horizontal
-              onWheel: function(event) { event.accepted = true }
             }
           }
         }
