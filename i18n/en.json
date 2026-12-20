@@ -193,5 +193,14 @@
     "other": "%1 agents"
   },
   "menu.refresh": "Refresh",
-  "agents.nearLimit": "near limit"
+  "agents.nearLimit": "near limit",
+  "displays.title": "Displays",
+  "displays.pill": "Pill screen",
+  "displays.primary": "Primary",
+  "displays.focused": "Focused",
+  "displays.here": "Pill",
+  "displays.count": {
+    "one": "%1 display",
+    "other": "%1 displays"
+  }
 }

@@ -42,6 +42,21 @@ function spriteSheetPath(value) {
   return value.spriteSheet.trim()
 }
 
+// The screen the pill renders on: "primary" (the monitor at the layout
+// origin) unless the entry says otherwise — "focused" follows the monitor
+// with focus, a monitor name pins it to that output. Anything else falls
+// back to "primary", so a typo or a monitor that was renamed cannot strand
+// the pill on nothing.
+function screenChoice(value) {
+  if (!isRecord(value) || typeof value.screen !== "string") return "primary"
+  var v = value.screen.trim()
+  if (v === "" || v === "primary" || v === "focused") return v === "" ? "primary" : v
+  // Monitor names are connector names (DP-3, HDMI-A-1): no spaces, and a
+  // "desc:" match may carry punctuation but never whitespace.
+  if (/^[A-Za-z0-9_.:-]+$/.test(v)) return v
+  return "primary"
+}
+
 // Frame count of the sheet (frame 1 idle, 2..N the animation chain),
 // clamped so a stray value cannot break the display width math.
 function spriteFrameCount(value) {
@@ -83,5 +98,5 @@ function fill(entry, saved) {
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { isRecord: isRecord, copy: copy, equal: equal, fill: fill, lyricsEnabled: lyricsEnabled, spriteEnabled: spriteEnabled, spriteSheetPath: spriteSheetPath, spriteFrameCount: spriteFrameCount }
+  module.exports = { isRecord: isRecord, copy: copy, equal: equal, fill: fill, lyricsEnabled: lyricsEnabled, spriteEnabled: spriteEnabled, spriteSheetPath: spriteSheetPath, spriteFrameCount: spriteFrameCount, screenChoice: screenChoice }
 }

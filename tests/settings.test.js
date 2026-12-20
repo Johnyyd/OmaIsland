@@ -111,3 +111,20 @@ test("sprite frame count defaults to 4 and clamps to 1..32", () => {
   assert.equal(Settings.spriteFrameCount({ spriteFrames: "junk" }), 5)
   assert.equal(Settings.spriteFrameCount(null), 5)
 })
+
+test("screen choice defaults to primary and accepts the known modes", () => {
+  assert.equal(Settings.screenChoice({}), "primary")
+  assert.equal(Settings.screenChoice(null), "primary")
+  assert.equal(Settings.screenChoice({ screen: "primary" }), "primary")
+  assert.equal(Settings.screenChoice({ screen: "focused" }), "focused")
+  assert.equal(Settings.screenChoice({ screen: " DP-3 " }), "DP-3")
+  assert.equal(Settings.screenChoice({ screen: "HDMI-A-1" }), "HDMI-A-1")
+})
+
+test("an unusable screen choice falls back to primary", () => {
+  assert.equal(Settings.screenChoice({ screen: "" }), "primary")
+  assert.equal(Settings.screenChoice({ screen: "   " }), "primary")
+  assert.equal(Settings.screenChoice({ screen: "DP 3" }), "primary")
+  assert.equal(Settings.screenChoice({ screen: "DP-3; rm -rf" }), "primary")
+  assert.equal(Settings.screenChoice({ screen: 42 }), "primary")
+})

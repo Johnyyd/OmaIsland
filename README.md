@@ -6,7 +6,9 @@ pulse and title, and the active status glyphs, and expands on hover or click. Wh
 of the way; it slides back down on its own for takeovers, an empty desktop,
 a fresh screenshot, media and a hovering cursor. With more than one display
 attached, the pill stays on the primary screen only — the monitor at the layout
-origin (0,0), where Hyprland puts the main display.
+origin (0,0), where Hyprland puts the main display. Which screen that is is
+yours to pick with the `screen` setting (`primary`, `focused`, or a monitor
+name), also reachable from the pill's own Displays menu.
 
 ![OmaIsland expanded, showing the playing track, clock and status glyphs](preview.png)
 
@@ -169,6 +171,13 @@ describe each one in full.
   Bring your own character with `spriteSheet` — see
   [Custom sprite sheet](#custom-sprite-sheet) — or turn it off with
   `"sprite": false`.
+- **Multi-display controls**: with two or more displays attached the pill
+  lives on one screen — the monitor at the layout origin by default — and a
+  **Displays** menu (monitor chip in the clock card's footer) lists every
+  attached display with its resolution, scale and position, focuses one on
+  click, and switches the pill between Primary, Focused or a pinned monitor
+  name. The choice persists in `screen`. The picture-in-picture box follows
+  the display its player is on, not the pill's.
 - **Performance and feel**: idle hot paths trimmed, icon caching, cheaper glow,
   no cursor polling while idle, and smoother hover-in/retract.
 
@@ -183,12 +192,15 @@ starred with its IP and gateway, a Prefer wired chip pins the wired route, and
 a Tailscale row shows the tunnel state when the CLI is installed; Bluetooth lists
 devices;
 Weather shows current conditions and forecast; World clock lists local and
-configured zones; AI usage lists provider records. The controls card keeps only
+configured zones; AI usage lists provider records; Displays (only with two or
+more displays attached) lists each monitor with its resolution, scale and
+position, focuses one on click, and sets which screen the pill lives on —
+Primary, Focused or a pinned monitor name. The controls card keeps only
 the output, microphone and display sliders, so those controls are not repeated
 there. The wheel moves between menus (battery → Wi-Fi → Bluetooth → weather →
-clocks → agents → notifications → clipboard → timer), wheel up going to the menu
-on the right and wheel down back to the left; a sideways wheel or two-finger
-swipe does the same. While the pointer is over a menu or tray list that
+clocks → agents → notifications → clipboard → timer → displays), wheel up going
+to the menu on the right and wheel down back to the left; a sideways wheel or
+two-finger swipe does the same. While the pointer is over a menu or tray list that
 overflows, the wheel scrolls the list instead and stops at its ends; hovering a
 slider (output, microphone, display or pill opacity) and scrolling turns it up
 or down. Right-click a Wi-Fi or Bluetooth row, or click its trailing dots, for more:
@@ -555,6 +567,7 @@ The plugin reads its own entry in `~/.config/omarchy/shell.json` and follows edi
 | `opacity` | `0.7` | Pill background opacity, 0.3 to 1. Also adjustable by scrolling or dragging the Opacity slider on the pill's second card (hover the pill and swipe or click the page dots); the slider saves here. |
 | `autoHide` | `true` | Tuck the pill up into the top edge when idle, leaving a 3px sliver, so it does not cover app content. It comes back on its own for a hover on the sliver, any takeover, an empty desktop (the home page has no windows to cover), a new screenshot in `~/Pictures/Screenshots` (or `OMARCHY_SCREENSHOT_DIR`), media starting and track changes. It stays down while you are using it: a panel opened from the controls card holds it open, and a lost hover gets a 700ms grace before the tuck. Set to `false` to keep the pill always visible. |
 | `tuckFullscreen` | `true` | Tuck the pill away while the focused window is full-screen (movie, presentation, game), even if a takeover or focus timer is active, so content is never covered. Hovering the top sliver or opening a menu brings it back as usual; exiting fullscreen briefly reveals it before normal `autoHide` rules resume. Set to `false` to leave full-screen windows under the normal `autoHide` rules. |
+| `screen` | `primary` | Which display the pill lives on when several are attached: `primary` for the monitor at the layout origin (0,0), `focused` to follow the monitor with focus, or a monitor name such as `DP-4` to pin it. Anything else — an unknown name, a typo — falls back to `primary`, and with a single display every choice is that display. Change it from the Displays menu (monitor chip in the clock card's footer, present only with two or more displays); the menu also focuses a display on click. |
 | `lyrics` | `true` | Live lyrics on a fourth card, highlighted in time with the track; tap a line to seek. On unless set to `false`. Looks each track up on `https://lrclib.net` once while it plays, using the player's track metadata. |
 | `sprite` | `true` | The 8-bit sprite at the right edge of the compact pill: lying still while nothing plays, dancing while music does. Set to `false` to hide it (and shrink the pill back). |
 | `spriteSheet` | bundled Zero Two GIF | Custom sprite sheet image; see [Custom sprite sheet](#custom-sprite-sheet). A path that fails to load falls back to the bundled GIF. |
@@ -629,9 +642,14 @@ typed). Omarchy command suggestions come from the local
 
 ```sh
 omarchy plugin validate .
-/usr/lib/qt6/bin/qmllint -I /usr/share/omarchy/shell Main.qml BatteryModel.js IslandMenus.js LauncherModel.js
+/usr/lib/qt6/bin/qmllint -I /usr/share/omarchy/shell Main.qml BatteryModel.js IslandMenus.js LauncherModel.js ScreenModel.js Settings.js
 node --test tests/
 ```
+
+`tests/` runs the pure JavaScript the QML leans on — battery estimates, menu
+and launcher filtering, settings restoration across a disable/re-enable, and
+[ScreenModel.js](ScreenModel.js) picking the pill's screen — so
+`ScreenModel.js` and `Settings.js` are linted alongside the QML.
 
 ## Credits
 

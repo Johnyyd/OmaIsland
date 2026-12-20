@@ -22,6 +22,7 @@ import "IslandMenus.js" as IslandMenus
 import "NetworkModel.js" as NetworkModel
 import "Lyrics.js" as Lyrics
 import "Settings.js" as Settings
+import "ScreenModel.js" as ScreenModel
 import "SystemModel.js" as SystemModel
 import "/usr/share/omarchy/shell/plugins/menu/MenuModel.js" as OmarchyMenuModel
 
@@ -36,28 +37,106 @@ Item {
 
   readonly property string pluginId: manifest && manifest.id ? manifest.id : "io.github.tringuyen.island"
 
-  // The pill lives on the primary screen only when more than one display is
-  // attached. Hyprland has no explicit primary flag, so the primary is the
-  // active monitor at the origin (0,0), where the main display is laid out.
-  // With a single screen it is that screen; if nothing sits at the origin,
-  // fall back to the first screen.
-  readonly property var primaryScreen: {
-    var all = Quickshell.screens || []
-    var screens = all.filter(function(s) {
-      return s && s.name !== "FALLBACK" && s.width > 0 && s.height > 0
-    })
-    if (screens.length === 0) screens = all
-    if (screens.length <= 1) return screens.length === 1 ? screens[0] : null
-    var monitors = Hyprland.monitors && Hyprland.monitors.values ? Hyprland.monitors.values : []
-    for (var i = 0; i < monitors.length; i++) {
-      var m = monitors[i]
-      if (!m || m.disabled || m.x !== 0 || m.y !== 0) continue
-      for (var j = 0; j < screens.length; j++)
-        if (String(screens[j].name) === String(m.name)) return screens[j]
+  // The pill lives on one screen. `screen` in the plugin settings picks it:
+  // "primary" (the monitor at the layout origin) by default, "focused" to
+  // follow the monitor with focus, or a monitor name to pin it. Hyprland
+  // has no explicit primary flag, so ScreenModel takes the active monitor
+  // at (0,0) as primary; a choice that matches nothing falls back to it,
+  // and with a single display every choice is that display.
+  readonly property string screenChoice: Settings.screenChoice(settings)
+  readonly property var islandScreen: {
+    // Reading focusedMonitor first makes the binding re-run when focus
+    // moves, which is what "focused" has to follow.
+    var focused = Hyprland.focusedMonitor
+    var monitors = Hyprland.monitors ? Hyprland.monitors.values : []
+    return ScreenModel.pick(Quickshell.screens, monitors, root.screenChoice)
+  }
+
+  // ---- Displays: one row per attached monitor for the Displays menu, plus
+  //      the monitor with focus and the screen the pill is actually on. The
+  //      rows read only stable fields (name, geometry), so a focus change
+  //      rewrites the focus labels alone instead of the model and every
+  //      delegate in it.
+  readonly property var monitorRows: {
+    var mons = Hyprland.monitors && Hyprland.monitors.values ? Hyprland.monitors.values : []
+    var out = []
+    for (var i = 0; i < mons.length; i++) {
+      var m = mons[i]
+      if (!m || !m.name || Number(m.width) <= 0 || Number(m.height) <= 0) continue
+      out.push({
+        name: String(m.name), x: Number(m.x), y: Number(m.y),
+        w: Number(m.width), h: Number(m.height),
+        scale: Number(m.scale) || 1, desc: String(m.description || "")
+      })
     }
-    for (var k = 0; k < screens.length; k++)
-      if (screens[k].x === 0 && screens[k].y === 0) return screens[k]
-    return screens[0]
+    return out
+  }
+  readonly property int monitorCount: monitorRows.length
+  readonly property string focusedMonitorName: {
+    var m = Hyprland.focusedMonitor
+    return m && m.name ? String(m.name) : ""
+  }
+  readonly property string islandScreenName:
+    islandScreen && islandScreen.name ? String(islandScreen.name) : ""
+
+  // The pill-screen chips: the two behaviours first, then every attached
+  // connector pinned by name. A connector that happens to be called
+  // "primary" or "focused" is skipped so it cannot shadow the keyword.
+  readonly property var screenChoiceChips: {
+    var chips = [
+      { value: "primary", label: strings.t("displays.primary") },
+      { value: "focused", label: strings.t("displays.focused") }
+    ]
+    for (var i = 0; i < monitorRows.length; i++) {
+      var n = monitorRows[i].name
+      if (n === "primary" || n === "focused") continue
+      chips.push({ value: n, label: n })
+    }
+    return chips
+  }
+
+  // Persist `screen` the way opacity is saved: the entry keeps every other
+  // setting and the shell writes shell.json for us. The value goes through
+  // Settings.screenChoice, so an unusable choice lands on "primary" rather
+  // than in the file.
+  function saveScreenChoice(choice) {
+    var v = Settings.screenChoice({ screen: String(choice) })
+    var entry = { id: pluginId }
+    for (var k in settings) if (k !== "id") entry[k] = settings[k]
+    entry.screen = v
+    settings = entry
+    if (shell && typeof shell.updateEntryInline === "function") shell.updateEntryInline(entry.id, entry)
+    return v
+  }
+  // Focus a display through the same dispatcher the workspaces widget uses
+  // to jump to a monitor. The name comes from Hyprland, but it is still
+  // matched against the connector grammar before it reaches the expression.
+  function focusDisplay(name) {
+    var n = String(name || "")
+    if (!/^[A-Za-z0-9_.:-]+$/.test(n)) return false
+    Hyprland.dispatch('hl.dsp.focus({ monitor = "' + n + '" })')
+    return true
+  }
+  property int displaysNavIndex: 0
+  function displaysNavMove(delta) {
+    var count = monitorRows.length
+    if (count === 0) { displaysNavIndex = 0; return }
+    var pos = displaysNavIndex
+    if (pos < 0 || pos >= count) pos = delta > 0 ? -1 : 0
+    displaysNavIndex = ((pos + delta) % count + count) % count
+  }
+  function focusDisplayAt(index) {
+    var row = monitorRows[index]
+    if (row) focusDisplay(row.name)
+  }
+  // The section only exists with several displays attached, so a second
+  // monitor unplugged while it is open must not leave the menu pointing at
+  // a section that is no longer in menuSections.
+  onMonitorCountChanged: {
+    if (monitorCount > 1) return
+    if (settingsFocus === "displays") settingsFocus = "wifi"
+    if (pendingSettingsFocus === "displays") pendingSettingsFocus = "wifi"
+    if (displaysNavIndex >= monitorCount) displaysNavIndex = 0
   }
 
   // Remote lookups run through fetch.sh, which stops curl at the byte budget
@@ -818,6 +897,9 @@ Item {
   property bool menuSwitching: false
   readonly property var menuSections: {
     var sections = ["wifi", "bluetooth", "weather", "clocks", "agents", "notifications", "clipboard", "timer"]
+    // The Displays section only exists while several displays are attached;
+    // with one screen there is nothing to choose between.
+    if (monitorCount > 1) sections.push("displays")
     if (batteryPresent) sections.unshift("battery")
     return sections
   }
@@ -4816,6 +4898,7 @@ Item {
     : settingsFocus === "notifications" ? strings.t("notifications.title")
     : settingsFocus === "clipboard" ? strings.t("clipboard.title")
     : settingsFocus === "timer" ? strings.t("timer.title")
+    : settingsFocus === "displays" ? strings.t("displays.title")
     : strings.t("battery.title")
   readonly property string settingsGlyph: settingsFocus === "wifi"
       ? (root.ethernetConnected ? "󰈀"
@@ -4829,6 +4912,7 @@ Item {
     : settingsFocus === "notifications" ? "󰂚"
     : settingsFocus === "clipboard" ? "󰅌"
     : settingsFocus === "timer" ? "󰅐"
+    : settingsFocus === "displays" ? "󰍹"
     : root.batteryGlyph
   readonly property string settingsStatus: settingsFocus === "wifi" ? root.networkStatus
     : settingsFocus === "bluetooth" ? root.btLabel
@@ -4845,6 +4929,8 @@ Item {
          : strings.t("clipboard.empty"))
     : settingsFocus === "timer"
       ? (root.timerActive ? root.timerFormat(root.timerRemaining) : strings.t("timer.ready"))
+    : settingsFocus === "displays"
+      ? strings.tn("displays.count", root.monitorCount).arg(root.monitorCount)
     : root.batteryStateLabel + (root.batteryInfo.rate ? " · " + root.batteryReading("rate") : "")
 
   // ---- Battery: live UPower state, readings and the persisted 24-hour tally.
@@ -5559,6 +5645,11 @@ Item {
     if (settingsMenuOpen) {
       if (settingsFocus === "battery" && root.accessoryCount > 0) return maxCardH + 20
       if (settingsFocus === "timer") return maxCardH + 48
+      if (settingsFocus === "displays") {
+        // Header + pill-screen chips + one row per monitor, each 30 tall.
+        var displayRows = Math.max(1, monitorCount)
+        return Math.max(maxCardH, 131 + 34 * displayRows)
+      }
       if (settingsFocus === "wifi" && root.wifiMenuExtra > 0) {
         var wifiCount = root.wifiNetworkRows.length
         var wifiListH = wifiCount > 0 ? Math.min(wifiCount * 27 - 2, maxCardH - 54 - 16 - 8) : 0
@@ -5911,11 +6002,27 @@ Item {
     // the box sets an explicit position on its screen.
     property real posX: -1
     property real posY: -1
+    // The box lives on the screen showing its source window, so a video
+    // playing on the second display keeps its PiP there instead of
+    // floating over the primary one. A window on no screen yet (starting
+    // up, or reporting geometry late) falls back to the island's screen.
+    readonly property var targetScreen: {
+      var list = sourceToplevel && sourceToplevel.screens ? sourceToplevel.screens : []
+      for (var i = 0; i < list.length; i++)
+        if (ScreenModel.isReal(list[i])) return list[i]
+      return root.islandScreen
+    }
+    screen: pipShell.targetScreen
     readonly property real screenW: pipShell.screen && pipShell.screen.width > 0 ? pipShell.screen.width : 1366
     readonly property real screenH: pipShell.screen && pipShell.screen.height > 0 ? pipShell.screen.height : 768
-    readonly property real effX: pipShell.posX >= 0 ? pipShell.posX
+    // A dragged position is clamped into whichever screen the box is on
+    // now, so a window moving to a smaller display cannot strand it off
+    // the edge.
+    readonly property real effX: pipShell.posX >= 0
+      ? Math.max(0, Math.min(pipShell.posX, pipShell.screenW - pipShell.pipW))
       : Math.max(0, pipShell.screenW - pipShell.pipW - pipShell.defaultOffsetX)
-    readonly property real effY: pipShell.posY >= 0 ? pipShell.posY
+    readonly property real effY: pipShell.posY >= 0
+      ? Math.max(0, Math.min(pipShell.posY, pipShell.screenH - pipShell.pipH))
       : Math.max(0, pipShell.screenH - pipShell.pipH - pipShell.defaultOffsetY)
     anchors { top: true; left: true }
     margins { left: pipShell.effX; top: pipShell.effY }
@@ -6254,7 +6361,7 @@ Item {
   }
   PanelWindow {
     id: win
-    screen: root.primaryScreen
+    screen: root.islandScreen
     anchors { top: true }
     margins.top: 0
     implicitWidth: 720
@@ -6324,6 +6431,12 @@ Item {
           }
         } else if (root.settingsMenuOpen && root.settingsFocus === "timer") {
           if (event.key === Qt.Key_Space) { root.timerToggle(); event.accepted = true }
+        } else if (root.settingsMenuOpen && root.settingsFocus === "displays") {
+          if (event.key === Qt.Key_Down) { root.displaysNavMove(1); event.accepted = true }
+          else if (event.key === Qt.Key_Up) { root.displaysNavMove(-1); event.accepted = true }
+          else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+            root.focusDisplayAt(root.displaysNavIndex); event.accepted = true
+          }
         }
       }
     }
@@ -7220,6 +7333,15 @@ Item {
               color: root.timerRunning ? root.fg : root.dim
               font.pixelSize: 10; font.bold: true
               anchors.verticalCenter: parent.verticalCenter
+            }
+            RoundChip {
+              visible: root.monitorCount > 1
+              box: 24
+              glyph: "󰍹"
+              active: root.screenChoice !== "primary"
+              tip: strings.t("displays.title")
+                + (root.islandScreenName !== "" ? " · " + root.islandScreenName : "")
+              onHit: root.toggleSettingsMenu("displays")
             }
           }
         }
@@ -9194,6 +9316,122 @@ Item {
                     anchors.fill: parent
                     cursorShape: Qt.PointingHandCursor
                     onClicked: root.toggleShutdown(modelData)
+                  }
+                }
+              }
+            }
+          }
+
+          // ---- Displays: pick the screen the pill lives on, jump focus to a
+          //      monitor, and see which display is which at a glance.
+          Column {
+            opacity: root.settingsFocus === "displays" ? 1 : 0
+            visible: opacity > 0.01
+            x: 18; y: 54; width: parent.width - 36
+            spacing: 10
+
+            T {
+              width: parent.width
+              text: strings.t("displays.pill")
+              color: root.dim
+              font.pixelSize: 11
+            }
+            Row {
+              spacing: 6
+              Repeater {
+                model: root.screenChoiceChips
+                delegate: Rectangle {
+                  required property var modelData
+                  readonly property bool chosen: root.screenChoice === modelData.value
+                  width: chipText.implicitWidth + 20; height: 26; radius: 13
+                  color: chosen ? root.chip : "transparent"
+                  border.width: 1
+                  border.color: chosen ? root.fg : Qt.rgba(root.dim.r, root.dim.g, root.dim.b, 0.55)
+                  T {
+                    id: chipText
+                    anchors.centerIn: parent
+                    text: modelData.label
+                    color: root.fg; font.pixelSize: 11; font.bold: chosen
+                  }
+                  MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.saveScreenChoice(modelData.value)
+                  }
+                }
+              }
+            }
+            Rectangle {
+              width: parent.width; height: 1
+              color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.12)
+            }
+            Column {
+              width: parent.width
+              spacing: 4
+              Repeater {
+                model: root.monitorRows
+                delegate: Rectangle {
+                  required property var modelData
+                  readonly property bool hasFocus: modelData.name === root.focusedMonitorName
+                  readonly property bool hostsPill: modelData.name === root.islandScreenName
+                  readonly property bool chosen:
+                    root.settingsFocus === "displays" && root.displaysNavIndex === index
+                  width: parent.width; height: 30; radius: 8
+                  color: chosen ? root.chip : "transparent"
+                  border.width: 1
+                  border.color: Qt.rgba(root.dim.r, root.dim.g, root.dim.b, chosen ? 0.9 : 0.3)
+                  Row {
+                    anchors { left: parent.left; leftMargin: 10; verticalCenter: parent.verticalCenter }
+                    spacing: 8
+                    T {
+                      text: modelData.name
+                      color: root.fg; font.pixelSize: 12; font.bold: hasFocus
+                      width: Math.min(implicitWidth, 96)
+                      elide: Text.ElideRight
+                    }
+                    T {
+                      text: modelData.w + "×" + modelData.h
+                      color: root.dim; font.pixelSize: 11
+                    }
+                    T {
+                      text: Math.round(modelData.scale * 100) + "%"
+                      color: root.dim; font.pixelSize: 11
+                    }
+                    T {
+                      text: "@" + modelData.x + "," + modelData.y
+                      color: root.dim; font.pixelSize: 11
+                    }
+                  }
+                  Row {
+                    anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter }
+                    spacing: 6
+                    Rectangle {
+                      visible: hostsPill
+                      width: hereText.implicitWidth + 14; height: 16; radius: 8
+                      color: root.chip
+                      border.width: 1
+                      border.color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.3)
+                      T {
+                        id: hereText
+                        anchors.centerIn: parent
+                        text: strings.t("displays.here")
+                        color: root.fg; font.pixelSize: 9; font.bold: true
+                      }
+                    }
+                    T {
+                      visible: hasFocus
+                      text: "●"
+                      color: root.fg; font.pixelSize: 10
+                      anchors.verticalCenter: parent.verticalCenter
+                    }
+                  }
+                  MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                      root.displaysNavIndex = index
+                      root.focusDisplay(modelData.name)
+                    }
                   }
                 }
               }
