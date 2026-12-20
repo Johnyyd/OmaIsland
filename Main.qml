@@ -395,7 +395,7 @@ Item {
     interval: root.mpvIpcAvailable ? 500 : 2000
     repeat: true
     triggeredOnStart: true
-    running: root.player === mpvPlayer && !!root.mpvWindow
+    running: !!root.mpvWindow && (!root.mpvIpcAvailable || root.player === mpvPlayer)
     onTriggered: root.queryMpvStatus()
   }
 
@@ -6993,14 +6993,14 @@ Item {
                   anchors.fill: parent; anchors.margins: -6
                   hoverEnabled: true
                   onEntered: root.showTip(root.player === mpvPlayer && !root.mpvIpcAvailable
-                    && modelData !== "pip" ? "Restart mpv to enable controls"
+                    && modelData !== "pip" ? "Enable mpv IPC and restart mpv"
                     : (modelData === "prev" ? "Previous"
                     : (modelData === "next" ? "Next"
                     : (modelData === "repeat" ? (root.repeatActive ? "Repeat: on" : "Repeat: off")
                     : (modelData === "pip" ? (root.pipWindowOn
                       ? "Picture-in-picture: on · " + root.mediaPlayerName
                       : (root.player === mpvPlayer && !root.mpvIpcAvailable
-                        ? "Picture-in-picture · Restart mpv to enable controls" : "Picture-in-picture"))
+                        ? "Picture-in-picture · Enable mpv IPC and restart mpv" : "Picture-in-picture"))
                     : (root.playing ? "Pause" : "Play"))))), parent)
                   onExited: root.hideTip(parent)
                   onClicked: {

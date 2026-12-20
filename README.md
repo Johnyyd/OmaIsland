@@ -442,6 +442,58 @@ The plugin ID is `io.github.tringuyen.island`. `keepLoaded` is set, so
 the plugin survives rescans; run `omarchy restart shell` once after updating to
 load new code.
 
+### Enable mpv controls (optional)
+
+The Island finds mpv windows on its own, but mpv does not let other programs
+control playback by default. To enable the Island's Previous/Next, play/pause,
+repeat and seek buttons, mpv must create a local IPC socket when it starts.
+This is a Unix socket on your computer, not a network port.
+
+1. Find the mpv config directory and create it if needed:
+
+   ```sh
+   mpv_dir="${XDG_CONFIG_HOME:-$HOME/.config}/mpv"
+   mkdir -p "$mpv_dir"
+   printf 'Socket path: %s/oma-island.sock\n' "$mpv_dir"
+   ```
+
+2. Open the config file in a text editor (this command uses `nano`; it creates
+   the file if needed):
+
+   ```sh
+   nano "${XDG_CONFIG_HOME:-$HOME/.config}/mpv/mpv.conf"
+   ```
+
+   Add one line using the full socket path printed above, prefixed with
+   `input-ipc-server=`. For example, if the printed path is
+   `/home/alex/.config/mpv/oma-island.sock`, add:
+
+   ```ini
+   input-ipc-server=/home/alex/.config/mpv/oma-island.sock
+   ```
+
+   Do not type `$XDG_CONFIG_HOME` literally in `mpv.conf`; replace it with the
+   actual path printed by the command. If the file already has an
+   `input-ipc-server` setting, edit that line instead of adding a second one.
+   In nano, save with `Ctrl+O`, press `Enter`, then exit with `Ctrl+X`.
+
+3. Save the file, then close and reopen mpv. mpv reads `mpv.conf` only when it
+   starts, so restarting the Island or rebooting before adding this setting
+   will not enable IPC.
+
+To check that IPC is available, run this while mpv is open:
+
+```sh
+test -S "${XDG_CONFIG_HOME:-$HOME/.config}/mpv/oma-island.sock" \
+  && echo "mpv IPC socket found" \
+  || echo "mpv IPC socket missing"
+```
+
+If the socket is still missing, confirm the line in `mpv.conf` matches the
+printed path and make sure mpv is not launched with `--no-config`. The Island
+retries the connection while an mpv window is open; no background script is
+needed.
+
 ### Upgrading from Island or an early OmaIsland build
 
 Early OmaIsland builds reused the original's ID, `maestro.island`. This fork
