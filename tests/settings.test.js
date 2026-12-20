@@ -71,9 +71,9 @@ test("non-records never become settings", () => {
   }
 })
 
-test("lyrics are opt-in only when the entry explicitly enables them", () => {
-  assert.equal(Settings.lyricsEnabled({}), false)
-  assert.equal(Settings.lyricsEnabled({ id: "p" }), false)
+test("lyrics are enabled by default and only an explicit false disables them", () => {
+  assert.equal(Settings.lyricsEnabled({}), true)
+  assert.equal(Settings.lyricsEnabled({ id: "p" }), true)
   assert.equal(Settings.lyricsEnabled({ lyrics: true }), true)
   assert.equal(Settings.lyricsEnabled({ lyrics: false }), false)
   assert.equal(Settings.lyricsEnabled({ lyrics: "true" }), false)
