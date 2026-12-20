@@ -4,7 +4,9 @@ A Dynamic Island style pill for the Omarchy shell. It floats just below the
 top edge, idles as a small capsule showing the clock, the playing track's
 pulse and title, and the active status glyphs, and expands on hover or click. When idle it tucks itself up into the edge (3px sliver) so it stays out
 of the way; it slides back down on its own for takeovers, an empty desktop,
-a fresh screenshot, media and a hovering cursor.
+a fresh screenshot, media and a hovering cursor. With more than one display
+attached, the pill stays on the primary screen only — the monitor at the layout
+origin (0,0), where Hyprland puts the main display.
 
 ![OmaIsland expanded, showing the playing track, clock and status glyphs](preview.png)
 

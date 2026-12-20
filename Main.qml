@@ -36,6 +36,30 @@ Item {
 
   readonly property string pluginId: manifest && manifest.id ? manifest.id : "io.github.tringuyen.island"
 
+  // The pill lives on the primary screen only when more than one display is
+  // attached. Hyprland has no explicit primary flag, so the primary is the
+  // active monitor at the origin (0,0), where the main display is laid out.
+  // With a single screen it is that screen; if nothing sits at the origin,
+  // fall back to the first screen.
+  readonly property var primaryScreen: {
+    var all = Quickshell.screens || []
+    var screens = all.filter(function(s) {
+      return s && s.name !== "FALLBACK" && s.width > 0 && s.height > 0
+    })
+    if (screens.length === 0) screens = all
+    if (screens.length <= 1) return screens.length === 1 ? screens[0] : null
+    var monitors = Hyprland.monitors && Hyprland.monitors.values ? Hyprland.monitors.values : []
+    for (var i = 0; i < monitors.length; i++) {
+      var m = monitors[i]
+      if (!m || m.disabled || m.x !== 0 || m.y !== 0) continue
+      for (var j = 0; j < screens.length; j++)
+        if (String(screens[j].name) === String(m.name)) return screens[j]
+    }
+    for (var k = 0; k < screens.length; k++)
+      if (screens[k].x === 0 && screens[k].y === 0) return screens[k]
+    return screens[0]
+  }
+
   // Remote lookups run through fetch.sh, which stops curl at the byte budget
   // and prints nothing for oversized responses, so the shell never buffers an
   // unbounded response; each caller chooses when it runs.
@@ -6230,7 +6254,7 @@ Item {
   }
   PanelWindow {
     id: win
-    screen: Quickshell.screens.length > 0 ? Quickshell.screens[0] : null
+    screen: root.primaryScreen
     anchors { top: true }
     margins.top: 0
     implicitWidth: 720
