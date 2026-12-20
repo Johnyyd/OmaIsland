@@ -1,5 +1,48 @@
 import QtQuick
-Item { id: host; property url source; property bool active: false; property var props: ({}); property var item: null; onActiveChanged: { if(active)load() }
-  Component.onCompleted: { if(active)load() }
-  function load() { if(item)return;var c=Qt.createComponent(source,Component.PreferSynchronous);if(c.status!==Component.Ready){console.log("LAZYERR",c.errorString());return}item=c.createObject(host,props);
-  c.destroy();if(item)item.anchors.fill=host } }
+Item {
+  id: host
+  property url source
+  property bool active: false
+  property var props: ({})
+  property var item: null
+  property var component: null
+  property bool failed: false
+
+  onActiveChanged: { if (active) { failed = false; load() } }
+  Component.onCompleted: { if (active) load() }
+
+  function load() {
+    if (item || failed) return
+    if (!component) {
+      component = Qt.createComponent(source, Component.PreferSynchronous)
+      if (!component) { fail("createComponent returned null"); return }
+      if (component.status === Component.Loading) {
+        component.statusChanged.connect(function() {
+          if (!component) return
+          if (component.status === Component.Ready) create()
+          else if (component.status === Component.Error) fail(component.errorString())
+        })
+        return
+      }
+      if (component.status !== Component.Ready) { fail(component.errorString()); return }
+    }
+    create()
+  }
+
+  function create() {
+    if (!component || component.status !== Component.Ready) return
+    var c = component
+    var created = c.createObject(host, props)
+    if (!created) { fail("createObject failed"); return }
+    component = null
+    item = created
+    item.anchors.fill = host
+    c.destroy()
+  }
+
+  function fail(message) {
+    console.log("LAZYERR", source, message)
+    failed = true
+    if (component) { component.destroy(); component = null }
+  }
+}

@@ -170,7 +170,7 @@ return}if(message.type==="kill"){root.killTerminal();return}if(message.type==="s
 if(root.wifiPromptOpen)root.closeWifiPrompt();if(root.menuSwitching){root.settingsMenuSwitchTimerRef.stop();root.menuSwitching=false;root.pendingLyricsPage=false}root.endTakeover();
 root.peek=false;root.peekTimerRef.stop();root.leaveTimerRef.stop();root.terminalOpen=true;root.terminalError="";root.terminalCursor=null;root.terminalConfirm=false;root.forcedOpen=true;
 root.terminalFocusPrimeTimerRef.restart();if(!root.terminalProcRef.running)root.terminalProcRef.running=true;env.Qt.callLater(function(){if(root.terminalOpen)root.terminalSend({type:"show"}
-);if(root.terminalOpen)root.terminalResize()});env.Qt.callLater(function(){if(root.terminalOpen)root.terminalFocus.forceActiveFocus()})}function closeTerminal(root,env){if(!root.terminalOpen)return;
+);if(root.terminalOpen)root.terminalResize()});env.Qt.callLater(function(){if(root.terminalOpen&&root.terminalFocus)root.terminalFocus.forceActiveFocus()})}function closeTerminal(root,env){if(!root.terminalOpen)return;
 root.terminalOpen=false;root.terminalCursor=null;root.terminalConfirm=false;root.terminalDimmed=false;root.terminalMenu=null;root.terminalBackgroundAlive=root.terminalProcRef.running;
 root.terminalStatus="hidden";root.terminalFocusPrimeTimerRef.stop();if(root.forcedOpen)root.forcedOpen=false;root.terminalSend({type:"hide"})}function toggleTerminal(root,env){if(root.terminalOpen)root.closeTerminal();
 else root.openTerminal()}function killTerminal(root,env){root.terminalSend({type:"kill"});if(root.terminalProcRef.running)root.terminalProcRef.running=false;root.terminalProcReady=false;
