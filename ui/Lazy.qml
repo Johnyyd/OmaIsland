@@ -7,6 +7,7 @@ Item {
   property var item: null
   property var component: null
   property bool failed: false
+  property int attempts: 0
 
   onActiveChanged: { if (active) { failed = false; load() } }
   Component.onCompleted: { if (active) load() }
@@ -14,7 +15,10 @@ Item {
   function load() {
     if (item || failed) return
     if (!component) {
-      component = Qt.createComponent(source, Component.PreferSynchronous)
+      attempts++
+      // Qt caches a failed compilation for a URL; a fresh query lets a retry pick up a repaired file.
+      var url = attempts > 1 ? String(source) + "?retry=" + attempts : source
+      component = Qt.createComponent(url, Component.PreferSynchronous)
       if (!component) { fail("createComponent returned null"); return }
       if (component.status === Component.Loading) {
         component.statusChanged.connect(function() {

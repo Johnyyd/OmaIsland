@@ -318,4 +318,4 @@ function(value,decimals){return env.Commons.I18n.formatNumber(value,decimals)})}
 root.activePowerProfile=profile;root.setPowerProfileProcRef.command=["omarchy-powerprofiles-set",env.UPower.onBattery?"battery":"ac",profile];root.setPowerProfileProcRef.running=true;
 root.powerProfileRecheckRef.restart()}function showTip(root,env,text,item){root.tipItem=item;root.tipPending=text;root.tipTimerRef.restart()}function hideTip(root,env,item){if(root.tipItem===item){
 root.tipItem=null;root.tipTimerRef.stop();root.tipText=""}}function peekPop(root,env,ms){root.peek=true;root.peekTimerRef.interval=Math.max(1e3,ms||3e3);root.peekTimerRef.restart()}
-function noteShot(root,env,name){if(name===""){root.lastShot="";return}var first=root.lastShot==="";var changed=name!==root.lastShot;root.lastShot=name;if(first||!changed)return;root.peekPop(4e3)}
+function noteShot(root,env,name){if(name===""){root.lastShot="";root.shotBaseline=true;return}var first=!root.shotBaseline;root.shotBaseline=true;var changed=name!==root.lastShot;root.lastShot=name;if(first||!changed)return;root.peekPop(4e3)}

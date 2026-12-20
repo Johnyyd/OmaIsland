@@ -18,7 +18,7 @@ target=
 if [[ $query == "~" ]]; then
   query=${HOME:-/}
 elif [[ $query == "~/"* ]]; then
-  query=${HOME:-/}/${query#~/}
+  query=${HOME:-/}/${query#"~/"}
 fi
 if [[ $query == */* ]]; then
   if [[ -e $query ]]; then

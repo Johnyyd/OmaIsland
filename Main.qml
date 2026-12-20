@@ -352,7 +352,7 @@ Item { id: root; property var shell: null; property var manifest: null; property
   return false }
   readonly property bool tucked: autoHide&&!menuSwitching&&!desktopEmpty&&takeover===""&&!expanded&&!panelOpen&&!terminalBackgroundRunning; onPlayingChanged: { if(playing&&hasMedia)peekPop(3e3);if(root.hasMedia){root.clockHold=true;clockHoldTimer.restart()} }
   readonly property string screenshotDir: { var env=Quickshell.env("OMARCHY_SCREENSHOT_DIR");return env!==undefined&&env!==null&&String(env)!==""?String(env):Quickshell.env("HOME")+"/Pictures/Screenshots" }
-  property string lastShot: ""; Process { id: shotProc; command: ["sh","-c",'ls -t1 "$1" 2>/dev/null | head -1',"sh",root.screenshotDir]; stdout: StdioCollector { waitForEnd: true; onStreamFinished: root.noteShot(text.trim()) } }
+  property string lastShot: ""; property bool shotBaseline: false; Process { id: shotProc; command: ["sh","-c",'ls -t1 "$1" 2>/dev/null | head -1',"sh",root.screenshotDir]; stdout: StdioCollector { waitForEnd: true; onStreamFinished: root.noteShot(text.trim()) } }
   FileView { path: root.screenshotDir+"/"; watchChanges: true; printErrors: false; onFileChanged: { if(!shotProc.running)shotProc.running=true } }
   readonly property real targetW: { if(menuSwitching)return compactW;if(terminalOpen)return terminalWidth;if(launcherOpen)return launcherWidth;if(trayMenuOpen)return maxCardW;if(takeover==="notif")return notificationActions.length>1?460:notificationActions.length>0?420:380;
   if(takeover==="volume"||takeover==="brightness")return 260;if(takeover==="charging"||takeover==="unplugged")return 284;if(takeover==="workspace")return 130;if(takeover==="caps")return 200;
