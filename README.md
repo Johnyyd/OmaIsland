@@ -57,16 +57,18 @@ in this fork are in the next section.
   dismiss only that notification instead of clearing the whole queue.
 - Auto-hide: the pill tucks into the top edge when idle and comes back for
   takeovers, the empty desktop, screenshots, media and hover. When the lyrics
-  overlay is enabled but the track has no synced lyrics (including instrumental
-  tracks), the compact playing pill stays visible instead of tucking away. A
-  focused full-screen window (movie, presentation, game) tucks it too, over
-  any takeover or running timer; moving onto the top sliver brings it back.
+  overlay is enabled but the track has no synced lyrics, or playback has not
+  reached the first synced line yet, the compact playing pill stays visible
+  instead of tucking away. A focused full-screen window (movie, presentation,
+  game) tucks it too, over any takeover or running timer; moving onto the top
+  sliver brings it back.
 - Plugging in the charger plays a green arrival: the battery fills, a bolt pops
   in and a light sweeps across it, with the current percentage and time to full.
   Unplugging gets a quieter "On battery" flash.
 - Live lyrics: a fourth card synced to supported tracks and on by default,
   looked up on LRCLIB. The overlay uses synced lyrics; instrumental tracks and
-  tracks without synced lyrics leave the compact playing pill visible.
+  tracks without synced lyrics leave the compact playing pill visible until
+  the first synced line starts.
 - System tray apps get a row of icons on the controls card: left-click runs
   the app's primary action, middle-click its secondary action, and right-click
   opens the app's own menu inside the Island.
@@ -357,10 +359,11 @@ lyrics shortcut opens the lyrics card with the card transition. Live lyrics
 are on by default; set `"lyrics": false` in the plugin settings to turn them
 off. The lyrics card's Overlay chip (or `lyricsoverlay` over IPC) keeps just the
 current and next synced lyric lines on the pill; long lines wrap and the pill
-grows to fit them. If a track has no synced lyrics, including an instrumental
-result, the compact pill remains visible while playback continues. The overlay
-resumes when synced lyrics become available. Tapping the lyric pill (or Escape
-while it is showing) turns the overlay off. The choice persists across shell
+grows to fit them. If a track has no synced lyrics (including an instrumental
+result), or the first synced line has not started yet, the compact pill remains
+visible while playback continues. The lyric takeover begins when a synced line
+becomes active. Tapping the lyric pill (or Escape while it is showing) turns
+the overlay off. The choice persists across shell
 restarts. The −/+ chips beside it shift the sync in 0.1s steps (the readout
 shows the current offset and resets it when clicked), remembered per track,
 for badly timed LRC files. Escape folds a service menu away, and
@@ -582,7 +585,7 @@ The plugin reads its own entry in `~/.config/omarchy/shell.json` and follows edi
 | Key | Default | Meaning |
 |-----|---------|---------|
 | `opacity` | `0.7` | Pill background opacity, 0.3 to 1. Also adjustable by scrolling or dragging the Opacity slider on the pill's second card (hover the pill and swipe or click the page dots); the slider saves here. |
-| `autoHide` | `true` | Tuck the pill up into the top edge when idle, leaving a 3px sliver, so it does not cover app content. It comes back on its own for a hover on the sliver, any takeover, an empty desktop (the home page has no windows to cover), a new screenshot in `~/Pictures/Screenshots` (or `OMARCHY_SCREENSHOT_DIR`), media starting and track changes. When the lyrics overlay is on but the track has no synced lyrics, the compact playing pill stays visible instead of tucking. It stays down while you are using it: a panel opened from the controls card holds it open, and a lost hover gets a 700ms grace before the tuck. Set to `false` to keep the pill always visible. |
+| `autoHide` | `true` | Tuck the pill up into the top edge when idle, leaving a 3px sliver, so it does not cover app content. It comes back on its own for a hover on the sliver, any takeover, an empty desktop (the home page has no windows to cover), a new screenshot in `~/Pictures/Screenshots` (or `OMARCHY_SCREENSHOT_DIR`), media starting and track changes. When the lyrics overlay is on but the track has no synced lyrics, or the first synced line has not started, the compact playing pill stays visible instead of tucking. It stays down while you are using it: a panel opened from the controls card holds it open, and a lost hover gets a 700ms grace before the tuck. Set to `false` to keep the pill always visible. |
 | `tuckFullscreen` | `true` | Tuck the pill away while the focused window is full-screen (movie, presentation, game), even if a takeover or focus timer is active, so content is never covered. Hovering the top sliver or opening a menu brings it back as usual; exiting fullscreen briefly reveals it before normal `autoHide` rules resume. Set to `false` to leave full-screen windows under the normal `autoHide` rules. |
 | `screen` | `primary` | Which display the pill lives on when several are attached: `primary` for the monitor at the layout origin (0,0), `focused` to follow the monitor with focus, or a monitor name such as `DP-4` to pin it. Anything else — an unknown name, a typo — falls back to `primary`, and with a single display every choice is that display. Change it from the Displays menu (monitor chip in the clock card's footer, present only with two or more displays); the menu also focuses a display on click. |
 | `lyrics` | `true` | Live lyrics on a fourth card, highlighted in time with the track; tap a line to seek. On unless set to `false`. Looks up supported MPRIS players on `https://lrclib.net` using track metadata; the local mpv IPC player is not looked up. The pill overlay requires synced lyrics. |

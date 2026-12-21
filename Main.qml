@@ -757,9 +757,10 @@ Item {
   readonly property int lyricsPage: 3
   readonly property int pageCount: lyricsEnabled ? 4 : 3
   readonly property bool hasSyncedLines: !!lyrics && lyrics.lines.length > 0
-  readonly property bool lyricsOverlayWaiting: lyricsOverlayOn && hasMedia && !hasSyncedLines
   readonly property bool hasPlainLines: !!lyrics && lyrics.plain !== ""
   readonly property int lyricIndex: hasSyncedLines ? Lyrics.activeLine(lyrics.lines, pos + 0.25 + lyricsOffset) : -1
+  readonly property bool lyricsOverlayWaiting: lyricsOverlayOn && hasMedia
+    && (!hasSyncedLines || lyricIndex < 0)
   function lyricsOffsetLabel() { return Lyrics.formatOffset(lyricsOffset) }
   function adjustLyricsOffset(delta) {
     if (trackKey === "") return
