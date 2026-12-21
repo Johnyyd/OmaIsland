@@ -950,6 +950,8 @@ Item {
   // Launcher: the pill becomes a search field for apps, files, folders and
   // the web. Opened by Super+Alt+Space through the `launcher` IPC command.
   property bool launcherOpen: false
+  readonly property bool spriteSuppressedByMenu: settingsMenuOpen || trayMenuOpen
+    || menuSwitching || wifiPromptOpen || settingsContextOpen || launcherOpen
   property string launcherQuery: ""
   property int launcherIndex: 0
   property bool launcherSearching: false
@@ -6845,7 +6847,8 @@ Item {
           Item {
             id: spriteSpacer
             visible: root.spriteOn && !root.tucked && root.takeover === ""
-            width: root.spriteOn ? root.spriteW : 0
+              && !root.spriteSuppressedByMenu
+            width: root.spriteOn && !root.spriteSuppressedByMenu ? root.spriteW : 0
             height: root.spriteH
             anchors.verticalCenter: parent.verticalCenter
           }
@@ -6859,7 +6862,7 @@ Item {
           width: root.spriteW
           height: root.spriteH
           visible: root.spriteOn && !root.tucked && root.takeover === ""
-            && !root.settingsMenuOpen && !root.trayMenuOpen && !root.launcherOpen
+            && !root.spriteSuppressedByMenu
             && (!root.expanded || (root.spriteIsGif && expandedSlot))
           clip: true
           AnimatedImage {
@@ -6875,7 +6878,7 @@ Item {
             playing: root.spriteOn && !root.tucked
               && (root.playing || root.spriteIsGif)
               && (root.takeover === "" || root.takeover === "lyrics")
-              && !root.settingsMenuOpen && !root.trayMenuOpen && !root.launcherOpen
+              && !root.spriteSuppressedByMenu
             smooth: root.spriteIsGif
             asynchronous: true
             onStatusChanged: if (status === Image.Error) root.spriteBroken = true
@@ -7104,7 +7107,7 @@ Item {
         // The sprite keeps dancing at the overlay pill's right edge.
         Item {
           visible: root.takeover === "lyrics" && root.lyricsOverlayShouldShow() && root.spriteOn
-            && !root.settingsMenuOpen && !root.trayMenuOpen && !root.launcherOpen
+            && !root.spriteSuppressedByMenu
           anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
           width: root.spriteW; height: root.spriteH
           clip: true
@@ -7119,7 +7122,7 @@ Item {
             playing: root.spriteOn && !root.tucked
               && (root.playing || root.spriteIsGif)
               && root.takeover === "lyrics"
-              && !root.settingsMenuOpen && !root.trayMenuOpen && !root.launcherOpen
+              && !root.spriteSuppressedByMenu
             smooth: root.spriteIsGif
             asynchronous: true
             onStatusChanged: if (status === Image.Error) root.spriteBroken = true
