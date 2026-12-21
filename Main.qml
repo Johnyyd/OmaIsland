@@ -757,6 +757,7 @@ Item {
   readonly property int lyricsPage: 3
   readonly property int pageCount: lyricsEnabled ? 4 : 3
   readonly property bool hasSyncedLines: !!lyrics && lyrics.lines.length > 0
+  readonly property bool lyricsOverlayWaiting: lyricsOverlayOn && hasMedia && !hasSyncedLines
   readonly property bool hasPlainLines: !!lyrics && lyrics.plain !== ""
   readonly property int lyricIndex: hasSyncedLines ? Lyrics.activeLine(lyrics.lines, pos + 0.25 + lyricsOffset) : -1
   function lyricsOffsetLabel() { return Lyrics.formatOffset(lyricsOffset) }
@@ -791,6 +792,10 @@ Item {
       && !launcherOpen && !settingsMenuOpen && !trayMenuOpen && !menuSwitching
   }
   function applyLyricsTakeover() {
+    if (lyricsOverlayWaiting) {
+      peek = false
+      peekTimer.stop()
+    }
     if (takeover === "lyrics" && !lyricsOverlayShouldShow()) takeover = ""
     else if (takeover === "" && lyricsOverlayShouldShow()) takeover = "lyrics"
   }
@@ -1085,10 +1090,17 @@ Item {
   property string lastTrack: ""
   readonly property string trackKey: hasMedia ? (player.trackTitle + "|" + player.trackArtist) : ""
   onTrackKeyChanged: {
-    if (trackKey !== "" && trackKey !== lastTrack && playing) peekPop(3000)
+    if (lyricsEnabled && trackKey !== "") {
+      lyricsSerial++
+      lyricsGetProc.running = false
+      lyricsSearchProc.running = false
+      lyricsQProc.running = false
+      lyrics = null
+      lyricsDebounce.restart()
+    }
+    if (trackKey !== "" && trackKey !== lastTrack && playing && !lyricsOverlayWaiting) peekPop(3000)
     lastTrack = trackKey
     syncPosition()
-    if (lyricsEnabled && trackKey !== "") { lyrics = null; lyricsDebounce.restart() }
   }
   // ---- Notifications: eavesdrop on the session bus. A notification with
   //      actions keeps the shell's toast alive until the card closes.
@@ -1210,12 +1222,16 @@ Item {
         }
         if (parsed.timer && typeof parsed.timer === "object" && !root.timerEndAt) {
           var t = parsed.timer
-          if (isFinite(Number(t.duration)) && Number(t.duration) > 0)
-            root.timerFocusDuration = Math.round(Number(t.duration))
+          var focusMinutes = SystemModel.durationMinutes(Math.round(Number(t.duration) / 60))
+          if (focusMinutes > 0) {
+            root.timerFocusDuration = focusMinutes * 60
+            root.timerMinutesText = String(focusMinutes)
+          }
           root.timerPomodoro = t.pomodoro === true
           root.timerSilence = t.silence !== false
           root.timerPhase = t.phase === "break" ? "break" : "focus"
           root.timerDuration = root.timerPhase === "break" ? 300 : root.timerFocusDuration
+          root.timerRemaining = root.timerDuration
           if (t.running === true && isFinite(Number(t.endAt)) && Number(t.endAt) > Date.now()) {
             root.timerEndAt = Number(t.endAt)
             root.timerRemaining = Math.max(0, Math.round((root.timerEndAt - Date.now()) / 1000))
@@ -1229,9 +1245,10 @@ Item {
         }
         if (!root.shutdownEndAt && isFinite(Number(parsed.shutdownAt))
             && Number(parsed.shutdownAt) > Date.now()) {
-          var shutdownPreset = SystemModel.shutdownMinutes(parsed.shutdownPreset)
+          var shutdownPreset = SystemModel.durationMinutes(parsed.shutdownPreset)
           root.shutdownEndAt = Number(parsed.shutdownAt)
           root.shutdownPreset = shutdownPreset > 0 ? shutdownPreset : 30
+          root.shutdownMinutesText = String(root.shutdownPreset)
           root.shutdownRemaining = SystemModel.secondsUntil(root.shutdownEndAt, Date.now())
         }
       }
@@ -5385,14 +5402,15 @@ Item {
   // expands the pill as usual.
   readonly property bool tucked: !menuSwitching && !expanded && !panelOpen
     && ((fullscreenActive && fullscreenTuck)
-        || (autoHide && !desktopEmpty && takeover === "" && !timerActive && !fullscreenExitReveal))
+        || (autoHide && !desktopEmpty && takeover === "" && !timerActive
+          && !fullscreenExitReveal && !lyricsOverlayWaiting))
   function peekPop(ms) {
     peek = true
     peekTimer.interval = Math.max(1000, ms || 3000)
     peekTimer.restart()
   }
   onPlayingChanged: {
-    if (playing && hasMedia) peekPop(3000)
+    if (playing && hasMedia && !lyricsOverlayWaiting) peekPop(3000)
     spriteFrame = (playing && spriteEffFrames >= 2) ? 1 : 0
     // A GIF keeps its own animation running with or without music, so it is
     // never snapped back to its first frame; a PNG strip's rest pose is the
@@ -5442,6 +5460,7 @@ Item {
   property int timerDuration: 25 * 60
   property int timerFocusDuration: 25 * 60
   property int timerRemaining: 25 * 60
+  property string timerMinutesText: "25"
   property bool timerRunning: false
   property double timerEndAt: 0
   property string timerPhase: "focus"
@@ -5451,12 +5470,13 @@ Item {
   // when no run has captured it (nothing to restore).
   property var timerResumeDnd: null
   // Scheduled shutdown: a transient systemd user timer runs
-  // `omarchy-system shutdown` after the chosen 30/60-minute span. Island keeps
+  // `omarchy-system shutdown` after the chosen span. Island keeps
   // the deadline for its countdown chip and cancels the same unit on tap.
   // Unlike the focus timer this may fire while the pill is tucked, since the
   // point is to walk away from the machine.
   property double shutdownEndAt: 0
   property int shutdownPreset: 0
+  property string shutdownMinutesText: "30"
   property int shutdownRemaining: 0
   readonly property bool timerActive: timerRunning
     || (timerRemaining > 0 && timerRemaining < timerDuration)
@@ -5521,12 +5541,26 @@ Item {
   }
   function timerSetDuration(sec) {
     if (timerRunning) return
-    timerFocusDuration = sec
+    var minutes = SystemModel.durationMinutes(Math.round(Number(sec) / 60))
+    if (minutes <= 0) return false
+    timerFocusDuration = minutes * 60
+    timerMinutesText = String(minutes)
     if (timerPhase === "focus") {
-      timerDuration = sec
-      timerRemaining = sec
+      timerDuration = timerFocusDuration
+      timerRemaining = timerFocusDuration
     }
     saveIslandState()
+    return true
+  }
+  function timerCommitMinutes(value) {
+    var minutes = SystemModel.durationMinutes(value)
+    if (minutes <= 0) {
+      timerMinutesText = String(Math.round(timerFocusDuration / 60))
+      return false
+    }
+    timerMinutesText = String(minutes)
+    if (minutes * 60 !== timerFocusDuration) timerSetDuration(minutes * 60)
+    return true
   }
   function finishTimer() {
     timerRunning = false
@@ -5556,9 +5590,9 @@ Item {
     if (takeover !== "timer") peekPop(3000)
   }
   function shutdownScheduleScript(minutes) {
-    var mins = SystemModel.shutdownMinutes(minutes)
+    var mins = SystemModel.durationMinutes(minutes)
     if (mins <= 0) return ""
-    // Stop any stale unit first so a new preset replaces an armed one.
+    // Stop any stale unit first so a new schedule replaces an armed one.
     return "systemctl --user stop oma-island-shutdown.timer oma-island-shutdown.service 2>/dev/null; "
       + "systemd-run --user --quiet --collect --unit=oma-island-shutdown "
       + "--description='OmaIsland scheduled shutdown' "
@@ -5570,7 +5604,7 @@ Item {
       + "systemctl --user reset-failed oma-island-shutdown.timer oma-island-shutdown.service 2>/dev/null; exit 0"
   }
   function toggleShutdown(minutes) {
-    var mins = SystemModel.shutdownMinutes(minutes)
+    var mins = SystemModel.durationMinutes(minutes)
     if (mins <= 0 || shutdownProc.running) return
     if (root.shutdownEndAt > 0 && root.shutdownPreset === mins) {
       shutdownProc.cancelling = true
@@ -5582,6 +5616,16 @@ Item {
     shutdownProc.minutes = mins
     shutdownProc.command = ["sh", "-c", root.shutdownScheduleScript(mins)]
     shutdownProc.running = true
+  }
+  function applyShutdownMinutes(value) {
+    var minutes = SystemModel.durationMinutes(value)
+    if (minutes <= 0) {
+      shutdownMinutesText = String(shutdownPreset || 30)
+      return false
+    }
+    shutdownMinutesText = String(minutes)
+    toggleShutdown(minutes)
+    return true
   }
   Process {
     id: shutdownProc
@@ -5606,6 +5650,7 @@ Item {
       } else {
         root.shutdownEndAt = Date.now() + shutdownProc.minutes * 60000
         root.shutdownPreset = shutdownProc.minutes
+        root.shutdownMinutesText = String(shutdownProc.minutes)
         root.shutdownRemaining = shutdownProc.minutes * 60
       }
       root.saveIslandState()
@@ -9356,7 +9401,7 @@ Item {
             }
           }
 
-          // ---- Focus timer: presets, the countdown, start/pause/reset.
+          // ---- Focus timer: custom duration, countdown, start/pause/reset.
           Column {
             opacity: root.settingsFocus === "timer" ? 1 : 0
             visible: opacity > 0.01
@@ -9374,27 +9419,43 @@ Item {
             Row {
               anchors.horizontalCenter: parent.horizontalCenter
               spacing: 8
-              Repeater {
-                model: [900, 1500, 3000]
-                delegate: Rectangle {
-                  required property int modelData
-                  readonly property bool chosen: root.timerFocusDuration === modelData
-                  width: 56; height: 28; radius: 14
-                  color: chosen ? root.chip : "transparent"
-                  border.width: 1
-                  border.color: chosen ? root.fg : Qt.rgba(root.dim.r, root.dim.g, root.dim.b, 0.55)
-                  opacity: root.timerRunning ? 0.45 : 1
-                  T {
-                    anchors.centerIn: parent
-                    text: Math.round(modelData / 60) + "m"
-                    color: root.fg; font.pixelSize: 12; font.bold: chosen
-                  }
-                  MouseArea {
-                    anchors.fill: parent
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: root.timerSetDuration(modelData)
+              T {
+                anchors.verticalCenter: parent.verticalCenter
+                text: strings.t("timer.focusFor")
+                color: root.dim; font.pixelSize: 11
+              }
+              Rectangle {
+                width: 68; height: 30; radius: 8
+                color: root.chip
+                border.width: 1
+                border.color: focusMinutesInput.activeFocus
+                  ? root.fg : Qt.rgba(root.dim.r, root.dim.g, root.dim.b, 0.55)
+                opacity: root.timerRunning ? 0.45 : 1
+                TextInput {
+                  id: focusMinutesInput
+                  anchors.fill: parent
+                  anchors.leftMargin: 6; anchors.rightMargin: 6
+                  verticalAlignment: TextInput.AlignVCenter
+                  horizontalAlignment: TextInput.AlignHCenter
+                  color: root.fg; font.family: Style.font.family; font.pixelSize: 13
+                  selectByMouse: true
+                  enabled: !root.timerRunning
+                  inputMethodHints: Qt.ImhDigitsOnly
+                  validator: IntValidator { bottom: 1; top: SystemModel.maxDurationMinutes }
+                  text: root.timerMinutesText
+                  onTextChanged: root.timerMinutesText = text
+                  onEditingFinished: if (acceptableInput) root.timerCommitMinutes(text)
+                  onAccepted: root.timerCommitMinutes(text)
+                  Keys.onEscapePressed: {
+                    text = String(Math.round(root.timerFocusDuration / 60))
+                    focus = false
                   }
                 }
+              }
+              T {
+                anchors.verticalCenter: parent.verticalCenter
+                text: strings.t("timer.minutes")
+                color: root.dim; font.pixelSize: 11
               }
             }
             Row {
@@ -9454,7 +9515,10 @@ Item {
                 MouseArea {
                   anchors.fill: parent
                   cursorShape: Qt.PointingHandCursor
-                  onClicked: root.timerToggle()
+                  onClicked: {
+                    if (root.timerRunning || root.timerCommitMinutes(focusMinutesInput.text))
+                      root.timerToggle()
+                  }
                 }
               }
               Rectangle {
@@ -9486,28 +9550,61 @@ Item {
                 text: strings.t("timer.shutdown")
                 font.pixelSize: 11
               }
-              Repeater {
-                model: [30, 60]
-                delegate: Rectangle {
-                  required property int modelData
-                  readonly property bool active: root.shutdownEndAt > 0 && root.shutdownPreset === modelData
-                  width: shutdownLabel.implicitWidth + 24; height: 28; radius: 14
-                  color: active ? root.chip : "transparent"
-                  border.width: 1
-                  border.color: active ? root.fg : Qt.rgba(root.dim.r, root.dim.g, root.dim.b, 0.55)
-                  T {
-                    id: shutdownLabel
-                    anchors.centerIn: parent
-                    text: active
-                      ? strings.t("timer.shutdownChip").arg(modelData) + " · " + root.timerFormat(root.shutdownRemaining)
-                      : strings.t("timer.shutdownChip").arg(modelData)
-                    color: root.fg; font.pixelSize: 11; font.bold: active
+              Rectangle {
+                width: 58; height: 28; radius: 8
+                color: root.chip
+                border.width: 1
+                border.color: shutdownMinutesInput.activeFocus
+                  ? root.fg : Qt.rgba(root.dim.r, root.dim.g, root.dim.b, 0.55)
+                opacity: shutdownProc.running ? 0.45 : 1
+                TextInput {
+                  id: shutdownMinutesInput
+                  anchors.fill: parent
+                  anchors.leftMargin: 5; anchors.rightMargin: 5
+                  verticalAlignment: TextInput.AlignVCenter
+                  horizontalAlignment: TextInput.AlignHCenter
+                  color: root.fg; font.family: Style.font.family; font.pixelSize: 12
+                  selectByMouse: true
+                  enabled: !shutdownProc.running
+                  inputMethodHints: Qt.ImhDigitsOnly
+                  validator: IntValidator { bottom: 1; top: SystemModel.maxDurationMinutes }
+                  text: root.shutdownMinutesText
+                  onTextChanged: root.shutdownMinutesText = text
+                  onAccepted: root.applyShutdownMinutes(text)
+                  Keys.onEscapePressed: {
+                    text = String(root.shutdownPreset || 30)
+                    focus = false
                   }
-                  MouseArea {
-                    anchors.fill: parent
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: root.toggleShutdown(modelData)
-                  }
+                }
+              }
+              T {
+                anchors.verticalCenter: parent.verticalCenter
+                text: strings.t("timer.minutes")
+                color: root.dim; font.pixelSize: 10
+              }
+              Rectangle {
+                width: shutdownActionLabel.implicitWidth + 22; height: 28; radius: 14
+                color: root.shutdownEndAt > 0
+                  && SystemModel.durationMinutes(root.shutdownMinutesText) === root.shutdownPreset
+                  ? root.chip : "transparent"
+                border.width: 1
+                border.color: root.shutdownEndAt > 0
+                  ? root.fg : Qt.rgba(root.dim.r, root.dim.g, root.dim.b, 0.55)
+                opacity: shutdownProc.running ? 0.45 : 1
+                T {
+                  id: shutdownActionLabel
+                  anchors.centerIn: parent
+                  text: root.shutdownEndAt <= 0 ? strings.t("timer.schedule")
+                    : SystemModel.durationMinutes(root.shutdownMinutesText) === root.shutdownPreset
+                      ? strings.t("timer.cancelShutdown").arg(root.timerFormat(root.shutdownRemaining))
+                      : strings.t("timer.reschedule")
+                  color: root.fg; font.pixelSize: 10
+                }
+                MouseArea {
+                  anchors.fill: parent
+                  enabled: !shutdownProc.running
+                  cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                  onClicked: root.applyShutdownMinutes(shutdownMinutesInput.text)
                 }
               }
             }

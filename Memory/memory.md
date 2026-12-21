@@ -1,2 +1,0 @@
-- [ponytail-review](ponytail-review.md) — Review of uncommitted changes for OmaIsland
-- [ponytail-review-summary](ponytail-review-summary.md) — Quality review of the OmaIsland display/screen selection changes

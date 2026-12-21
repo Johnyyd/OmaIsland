@@ -105,11 +105,11 @@ describe each one in full.
 - **Clipboard history** inside the Island: searchable list of everything
   copied, image thumbnails, pin and delete by content, copies through the
   clipboard plugin's own helpers.
-- **Focus mode**: the 15/25/50-minute timer can silence notifications for the
-  run (auto-DND, restored afterwards), roll into a 5-minute Pomodoro break, and
-  survive a shell restart; the countdown rides on the compact pill. The same
-  menu schedules a shutdown in 30 or 60 minutes through a transient systemd
-  user timer, tap the armed chip again to cancel it.
+- **Focus mode**: a custom 1–1440-minute timer can silence notifications for
+  the run (auto-DND, restored afterwards), roll into a 5-minute Pomodoro break,
+  and survive a shell restart; the countdown rides on the compact pill. The
+  same menu schedules a shutdown for any whole-minute duration from 1 to 1440
+  through a transient systemd user timer, which can be canceled or rescheduled.
 - **Screenshot takeovers**: a new screenshot takes over the pill with its
   thumbnail and file name; tap it to open the image.
 - **Peek Desktop**: one chip sweeps every non-pinned window of the active
@@ -387,21 +387,22 @@ week (the archive carries no timestamps, so first-seen times are stamped
 into the state file; pinned entries are always kept). The chip arms on
 first click and clears on the second.
 
-The focus timer section (footer chip, or `menu timer`) sets 15, 25 or 50
-minutes and starts, pauses and resets from there; Space toggles start/pause
-while it is open. While a timer is active the compact pill stays up showing
-the remaining time and does not tuck away, and finishing flashes a takeover.
-Two chips under the presets toggle automatic notification silencing for focus
+The focus timer section (footer chip, or `menu timer`) accepts any whole
+duration from 1 to 1440 minutes and starts, pauses and resets from there;
+Space toggles start/pause while it is open. While a timer is active the compact
+pill stays up showing the remaining time and does not tuck away, and finishing
+flashes a takeover.
+Two chips under the duration toggle automatic notification silencing for focus
 runs (restored afterwards, or immediately when switched off mid-run) and
 Pomodoro mode, which rolls straight into a 5-minute break and stops there
-for the next round. The timer's end time persists in Island's state file, so
-a restart resumes the countdown instead of losing it. Under the action row,
-the **Shut down** chips arm a shutdown in 30 or 60 minutes: a transient
-systemd user timer (`oma-island-shutdown`) runs `omarchy-system shutdown`
-when it fires, the chip counts down the remaining time, and tapping the armed
-chip again stops the unit and clears the deadline. The deadline persists in
-Island's state file too, so a shell restart keeps the countdown; the shutdown
-itself stays with the systemd user manager. New screenshots take over the pill with their
+for the next round. The chosen duration and timer's end time persist in
+Island's state file, so a restart resumes the countdown instead of losing it.
+Under the action row, enter any whole number of minutes from 1 to 1440 to arm
+a shutdown: a transient systemd user timer (`oma-island-shutdown`) runs
+`omarchy-system shutdown` when it fires. The action shows the remaining time;
+tap it again to cancel, or enter a different duration to reschedule. The
+deadline persists in Island's state file too, so a shell restart keeps the
+countdown; the shutdown itself stays with the systemd user manager. New screenshots take over the pill with their
 thumbnail and file name instead of a plain peek; tapping it opens the image.
 
 Peek Desktop (the monitor chip on the system page, or `peekdesktop` over IPC)
