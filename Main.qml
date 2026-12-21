@@ -1410,16 +1410,34 @@ Item {
   // the final URL per app/icon/theme revision. The holder is mutated in
   // place, never reassigned, so calling this from bindings cannot loop
   // them (see desktopEntryForAppId).
-  property var notifIconCache: ({})
+  property var notifIconCache: ({
+    appLibrary: null, applications: null, themeRevision: "", values: ({}), count: 0
+  })
   function notificationRowIcon(entry) {
     if (!entry) return ""
     var lib = root.shell ? root.shell.appLibrary : null
-    var key = String(lib && lib.themeRevision !== undefined ? lib.themeRevision : 0)
-      + "|" + String(entry.appIcon || "") + "|" + String(entry.app || "")
+    var applications = DesktopEntries.applications ? DesktopEntries.applications.values : []
+    var themeRevision = String(lib && lib.themeRevision !== undefined ? lib.themeRevision : 0)
     var cache = root.notifIconCache
-    if (key in cache) return cache[key]
+    if (cache.appLibrary !== lib || cache.applications !== applications
+        || cache.themeRevision !== themeRevision) {
+      cache.appLibrary = lib
+      cache.applications = applications
+      cache.themeRevision = themeRevision
+      cache.values = ({})
+      cache.count = 0
+    }
+    var key = JSON.stringify([
+      String(entry.appIcon || ""), String(entry.app || ""), String(entry.source || "")
+    ])
+    if (key in cache.values) return cache.values[key]
     var url = notificationRowIconUncached(entry)
-    cache[key] = url
+    if (cache.count >= 512) {
+      cache.values = ({})
+      cache.count = 0
+    }
+    cache.values[key] = url
+    cache.count++
     return url
   }
   function notificationRowIconUncached(entry) {
@@ -3814,19 +3832,46 @@ Item {
     }
     return null
   }
+  property var runningIconCache: ({
+    appLibrary: null, applications: null, themeRevision: "", values: ({}), count: 0
+  })
   function runningAppIcon(entry, appId) {
     var names = []
     if (entry && entry.icon) names.push(String(entry.icon))
     if (appId) names.push(String(appId))
     if (entry && entry.id) names.push(String(entry.id))
     var appLibrary = root.shell ? root.shell.appLibrary : null
-    if (appLibrary && typeof appLibrary.iconSource === "function")
-      return appLibrary.iconSource(names.length > 0 ? names : "application-x-executable")
-    for (var i = 0; i < names.length; i++) {
-      var path = Quickshell.iconPath(names[i], true)
-      if (path) return path
+    var applications = DesktopEntries.applications ? DesktopEntries.applications.values : []
+    var themeRevision = String(appLibrary && appLibrary.themeRevision !== undefined
+      ? appLibrary.themeRevision : 0)
+    var cache = root.runningIconCache
+    if (cache.appLibrary !== appLibrary || cache.applications !== applications
+        || cache.themeRevision !== themeRevision) {
+      cache.appLibrary = appLibrary
+      cache.applications = applications
+      cache.themeRevision = themeRevision
+      cache.values = ({})
+      cache.count = 0
     }
-    return Quickshell.iconPath("application-x-executable", true)
+    var key = JSON.stringify(names)
+    if (key in cache.values) return cache.values[key]
+    var source = ""
+    if (appLibrary && typeof appLibrary.iconSource === "function")
+      source = appLibrary.iconSource(names.length > 0 ? names : "application-x-executable")
+    else {
+      for (var i = 0; i < names.length; i++) {
+        source = Quickshell.iconPath(names[i], true)
+        if (source) break
+      }
+      if (!source) source = Quickshell.iconPath("application-x-executable", true)
+    }
+    if (cache.count >= 512) {
+      cache.values = ({})
+      cache.count = 0
+    }
+    cache.values[key] = source
+    cache.count++
+    return source
   }
   readonly property var runningApps: {
     var values = Hyprland.toplevels ? Hyprland.toplevels.values : []
