@@ -66,6 +66,12 @@ function spriteFrameCount(value) {
   return Math.max(1, Math.min(32, n))
 }
 
+// The album-art backdrop is on unless the entry explicitly turns it off,
+// like lyrics and the sprite.
+function artBackgroundEnabled(value) {
+  return !(isRecord(value) && value.artBackground === false)
+}
+
 // Vertical breathing room the sprite keeps above and below itself inside the
 // capsule: the sheet shrinks by twice this many pixels so a little of the
 // pill's height stays empty over and under it. Clamped to 0..10 so a stray
@@ -109,5 +115,5 @@ function fill(entry, saved) {
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { isRecord: isRecord, copy: copy, equal: equal, fill: fill, lyricsEnabled: lyricsEnabled, spriteEnabled: spriteEnabled, spriteSheetPath: spriteSheetPath, spriteFrameCount: spriteFrameCount, spriteGap: spriteGap, screenChoice: screenChoice }
+  module.exports = { isRecord: isRecord, copy: copy, equal: equal, fill: fill, lyricsEnabled: lyricsEnabled, spriteEnabled: spriteEnabled, spriteSheetPath: spriteSheetPath, spriteFrameCount: spriteFrameCount, spriteGap: spriteGap, artBackgroundEnabled: artBackgroundEnabled, screenChoice: screenChoice }
 }

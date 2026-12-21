@@ -108,6 +108,16 @@ Item {
     if (shell && typeof shell.updateEntryInline === "function") shell.updateEntryInline(entry.id, entry)
     return v
   }
+  // Toggle the album-art backdrop the same way, so `artbg` over IPC flips
+  // the setting in shell.json instead of leaving it to be edited by hand.
+  function toggleArtBackground() {
+    var entry = { id: pluginId }
+    for (var k in settings) if (k !== "id") entry[k] = settings[k]
+    entry.artBackground = !Settings.artBackgroundEnabled(settings)
+    settings = entry
+    if (shell && typeof shell.updateEntryInline === "function") shell.updateEntryInline(entry.id, entry)
+    return entry.artBackground
+  }
   // Focus a display through the same dispatcher the workspaces widget uses
   // to jump to a monitor. The name comes from Hyprland, but it is still
   // matched against the connector grammar before it reaches the expression.
@@ -322,7 +332,7 @@ Item {
   readonly property color bodyColor: Qt.rgba(0, 0, 0, bodyOpacity)
   // The launcher is a working surface, so it keeps a readable backdrop even
   // when the pill itself is set fairly transparent.
-  readonly property color surfaceColor: launcherOpen ? Qt.rgba(0, 0, 0, Math.max(0.93, bodyOpacity)) : bodyColor
+  readonly property real surfaceOpacity: launcherOpen ? Math.max(0.93, bodyOpacity) : bodyOpacity
   readonly property color chip: Qt.rgba(fg.r, fg.g, fg.b, 0.12)
 
   // ---- Media
@@ -332,6 +342,26 @@ Item {
   readonly property bool playing: player !== null && player.isPlaying
   readonly property string mediaPlayerName: player
     ? String(player.identity || player.desktopEntry || "").trim() : ""
+
+  // ---- Album-art backdrop: the playing record's artwork, blurred and
+  //      dimmed, fills the capsule behind the cards. It only shows on the
+  //      media surfaces — the compact pill, the now-playing card and the
+  //      lyrics card — while the dense controls and system pages, the
+  //      launcher and the service menus keep the flat surface so their
+  //      rows stay readable. "artBackground": false in the settings turns
+  //      it off; the two values below are paint, tuned by hand.
+  readonly property string artBackdropSource: (Settings.artBackgroundEnabled(settings)
+    && root.hasMedia && root.player && root.player.trackArtUrl)
+    ? String(root.player.trackArtUrl) : ""
+  readonly property bool artBackdropOn: root.artBackdropSource !== "" && root.hasMedia
+    && !root.tucked && !root.launcherOpen && !root.settingsMenuOpen && !root.trayMenuOpen
+    && (!root.expanded || root.page === 0 || root.page === 3)
+  // How much of the artwork shows through, and how hard it is dimmed under
+  // the cards. The dim keeps the lifted, near-white text readable
+  // over a pale cover: fg is forced to a lightness of at least 0.88, so the
+  // backdrop has to stay well under that.
+  readonly property real artBackdropStrength: 0.85
+  readonly property color artBackdropDim: Qt.rgba(0, 0, 0, 0.55)
   property bool mpvPlaying: true
   property string mpvTitle: ""
   property real mpvPosition: 0
@@ -2231,6 +2261,9 @@ Item {
       root.setLyricsOverlay(!root.lyricsOverlayOn)
       return root.lyricsOverlayOn ? "on" : "off"
     }
+    function artbg(): string {
+      return root.toggleArtBackground() ? "on" : "off"
+    }
     function preferwired(): string {
       root.togglePreferWired()
       return root.preferWired ? "on" : "off"
@@ -2307,7 +2340,10 @@ Item {
         cpu: root.cpuNow, mem: root.memNow, rx: root.rxRate, tx: root.txRate, drives: root.driveRows,
         tip: root.tipText, tipPending: root.tipPending, tipCx: root.tipCx, clocks: root.clocks, takeover: root.takeover, expanded: root.expanded, w: root.targetW, h: root.targetH,
         lyrics: root.lyricsEnabled, lyricIdx: root.lyricIndex, lyricOffset: root.lyricsOffset, lyricLines: root.hasSyncedLines ? root.lyrics.lines.length : 0,
-        spriteOn: root.spriteOn, spriteFrame: root.spriteFrame, spriteFrames: root.spriteFrames, spriteW: Math.round(root.spriteW), spriteSource: root.spriteSource, spriteGif: root.spriteIsGif, spriteGifFrame: spriteImage ? spriteImage.currentFrame : 0,
+        spriteOn: root.spriteOn, spriteFrame: root.spriteFrame, spriteFrames: root.spriteFrames, spriteW: Math.round(root.spriteW), spriteSource: root.spriteSource, spriteGif: root.spriteIsGif,
+        spriteGifFrame: spriteOverlayImage.visible ? spriteOverlayImage.currentFrame
+          : (spriteImage ? spriteImage.currentFrame : 0),
+        artBg: root.artBackdropOn,
         clipPurge: root.clipPurgeCandidates().length, clipSeen: Object.keys(root.clipSeenAt).length, clipPreview: root.clipPreviewSrc,
         pillW: Math.round(pill.width), pillY: Math.round(pill.y),
         wifi: root.wifiLabel, networkStatus: root.networkStatus, ethernet: root.wiredRows,
@@ -6481,8 +6517,8 @@ Item {
       }
     }
 
-    // Glow: a blurred copy of the pill's footprint, behind it. The blur layer
-    // is disabled whenever there is nothing to glow with.
+    // Glow sits behind the pill. The inverted mask cuts its color out of the
+    // pill interior, so it remains an edge halo at low surface opacity.
     Rectangle {
       id: glow
       x: pill.x - 8
@@ -6499,19 +6535,142 @@ Item {
       // Persistent glows (playing, recording, privacy indicators) only
       // need a soft halo; reserve the full blur for transient takeovers,
       // since the blurred layer re-renders whenever the pill changes.
-      layer.effect: MultiEffect { blurEnabled: true; blur: 1.0; blurMax: root.takeover !== "" ? 28 : 14 }
+      layer.effect: MultiEffect {
+        blurEnabled: true
+        blur: 1.0
+        blurMax: root.takeover !== "" ? 28 : 14
+        maskEnabled: true
+        maskSource: glowMask
+        maskInverted: true
+      }
+    }
+    Item {
+      id: glowMask
+      x: glow.x
+      y: glow.y
+      width: glow.width
+      height: glow.height
+      visible: false
+      layer.enabled: true
+      Rectangle {
+        x: pill.x - glow.x
+        y: pill.y - glow.y
+        width: pill.width
+        height: pill.height
+        radius: pill.radius
+        color: "white"
+        antialiasing: true
+      }
     }
 
     Rectangle {
       id: pill
       anchors.horizontalCenter: parent.horizontalCenter
       y: root.tucked ? root.tuckedPeek - root.targetH : root.topGap
-      color: root.surfaceColor
+      color: "transparent"
       clip: true
       width: root.targetW
       height: root.targetH
       radius: Math.min(root.targetH / 2, 28)
 
+      // ---- Album-art backdrop: the playing record's artwork, blurred and
+      //      dimmed, sits under every card so the capsule carries the
+      //      record's colours instead of flat black. It is the pill's first
+      //      child, so the cards, menus and takeovers all draw over it. An
+      //      alpha mask rounds the overscanned image to the capsule. The item
+      //      extends past it by more than blurMax, so the blur's soft edge
+      //      falls outside the mask instead of showing inside it. Two
+      //      layers crossfade: the incoming artwork loads into the hidden
+      //      one and only takes over once it is ready, so a track change
+      //      never shows a blank beat.
+      Item {
+        id: artBackdrop
+        x: -40; y: -40
+        width: parent.width + 80; height: parent.height + 80
+        opacity: root.surfaceOpacity
+        visible: opacity > 0.001
+        layer.enabled: true
+        layer.effect: MultiEffect {
+          maskEnabled: true
+          maskSource: artBackdropMask
+        }
+        readonly property string src: root.artBackdropSource
+        property int live: 0
+        function present(s) {
+          if (s === "") return
+          var next = live === 0 ? artLayerB : artLayerA
+          // The first src change can arrive while this item is still being
+          // built, before the layers exist; Component.onCompleted retries.
+          if (!next) return
+          if (String(next.source) === s) {
+            // Already loading or showing s: Ready flips it live, and an
+            // already-decoded layer can take over straight away.
+            if (next.status === Image.Ready) live = (next === artLayerA) ? 0 : 1
+            return
+          }
+          // Clear first: the layer has to drop its old texture and report
+          // Ready again, so going back to a track it once showed still
+          // swaps instead of sticking on the record now playing.
+          next.source = ""
+          next.source = s
+        }
+        onSrcChanged: present(src)
+        Component.onCompleted: present(src)
+
+        Rectangle {
+          anchors.fill: parent
+          color: "black"
+        }
+        Image {
+          id: artLayerA
+          anchors.fill: parent
+          fillMode: Image.PreserveAspectCrop
+          asynchronous: true
+          sourceSize.width: 560
+          opacity: (root.artBackdropOn && artBackdrop.live === 0 ? 1 : 0) * root.artBackdropStrength
+          Behavior on opacity { NumberAnimation { duration: Style.duration(300); easing.type: Easing.OutCubic } }
+          // Blurred past recognition on purpose: this is a colour field,
+          // not a picture — the dim under it is what keeps the cards
+          // readable over a pale cover.
+          layer.enabled: true
+          layer.effect: MultiEffect { blurEnabled: true; blur: 1.0; blurMax: 32 }
+          onStatusChanged: if (status === Image.Ready) artBackdrop.live = 0
+        }
+        Image {
+          id: artLayerB
+          anchors.fill: parent
+          fillMode: Image.PreserveAspectCrop
+          asynchronous: true
+          sourceSize.width: 560
+          opacity: (root.artBackdropOn && artBackdrop.live === 1 ? 1 : 0) * root.artBackdropStrength
+          Behavior on opacity { NumberAnimation { duration: Style.duration(300); easing.type: Easing.OutCubic } }
+          layer.enabled: true
+          layer.effect: MultiEffect { blurEnabled: true; blur: 1.0; blurMax: 32 }
+          onStatusChanged: if (status === Image.Ready) artBackdrop.live = 1
+        }
+        Rectangle {
+          anchors.fill: parent
+          color: root.artBackdropDim
+        }
+      }
+      Item {
+        id: artBackdropMask
+        x: artBackdrop.x
+        y: artBackdrop.y
+        width: artBackdrop.width
+        height: artBackdrop.height
+        visible: false
+        layer.enabled: true
+        Rectangle {
+          x: -artBackdrop.x
+          y: -artBackdrop.y
+          width: pill.width
+          height: pill.height
+          radius: pill.radius
+          color: "white"
+          antialiasing: true
+        }
+      }
       Behavior on y      { NumberAnimation { duration: Style.duration(root.tucked ? 140 : 180); easing.type: Easing.OutCubic } }
       Behavior on width  { NumberAnimation { duration: Style.duration(220); easing.type: Easing.OutCubic } }
       Behavior on height { NumberAnimation { duration: Style.duration(220); easing.type: Easing.OutCubic } }
@@ -6615,6 +6774,7 @@ Item {
 
         // ---- Compact: clock, media and the always-on status glyphs.
         Row {
+          id: compactRow
           anchors.centerIn: parent
           spacing: 10
           opacity: view.idle ? 1 : 0
@@ -6683,29 +6843,42 @@ Item {
             }
           }
           Item {
+            id: spriteSpacer
             visible: root.spriteOn && !root.tucked && root.takeover === ""
             width: root.spriteOn ? root.spriteW : 0
             height: root.spriteH
             anchors.verticalCenter: parent.verticalCenter
-            clip: true
-            AnimatedImage {
-              id: spriteImage
-              height: parent.height
-              width: parent.width * root.spriteEffFrames
-              x: -root.spriteFrame * parent.width
-              y: 0
-              source: root.spriteSource
-              // A GIF keeps dancing on its own while the pill shows it,
-              // music or not; a PNG strip only leaves its rest frame while
-              // music plays (the timer above steps it).
-              playing: root.spriteOn && !root.tucked
-                && (root.playing || root.spriteIsGif)
-                && (root.takeover === "" || root.takeover === "lyrics")
-                && !root.expanded && !root.settingsMenuOpen && !root.trayMenuOpen && !root.launcherOpen
-              smooth: root.spriteIsGif
-              asynchronous: true
-              onStatusChanged: if (status === Image.Error) root.spriteBroken = true
-            }
+          }
+        }
+        Item {
+          id: spriteSlot
+          readonly property bool expandedSlot:
+            root.expanded && root.page === 0 && root.hasMedia
+          x: expandedSlot ? parent.width - width - 16 : compactRow.x + spriteSpacer.x
+          y: expandedSlot ? 14 : compactRow.y + spriteSpacer.y
+          width: root.spriteW
+          height: root.spriteH
+          visible: root.spriteOn && !root.tucked && root.takeover === ""
+            && !root.settingsMenuOpen && !root.trayMenuOpen && !root.launcherOpen
+            && (!root.expanded || (root.spriteIsGif && expandedSlot))
+          clip: true
+          AnimatedImage {
+            id: spriteImage
+            height: parent.height
+            width: parent.width * root.spriteEffFrames
+            x: -root.spriteFrame * parent.width
+            y: 0
+            source: root.spriteSource
+            // A GIF keeps dancing on its own while the pill shows it,
+            // music or not; a PNG strip only leaves its rest frame while
+            // music plays (the timer above steps it).
+            playing: root.spriteOn && !root.tucked
+              && (root.playing || root.spriteIsGif)
+              && (root.takeover === "" || root.takeover === "lyrics")
+              && !root.settingsMenuOpen && !root.trayMenuOpen && !root.launcherOpen
+            smooth: root.spriteIsGif
+            asynchronous: true
+            onStatusChanged: if (status === Image.Error) root.spriteBroken = true
           }
         }
 
@@ -6931,6 +7104,7 @@ Item {
         // The sprite keeps dancing at the overlay pill's right edge.
         Item {
           visible: root.takeover === "lyrics" && root.lyricsOverlayShouldShow() && root.spriteOn
+            && !root.settingsMenuOpen && !root.trayMenuOpen && !root.launcherOpen
           anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
           width: root.spriteW; height: root.spriteH
           clip: true
@@ -6945,7 +7119,7 @@ Item {
             playing: root.spriteOn && !root.tucked
               && (root.playing || root.spriteIsGif)
               && root.takeover === "lyrics"
-              && !root.expanded && !root.settingsMenuOpen && !root.trayMenuOpen && !root.launcherOpen
+              && !root.settingsMenuOpen && !root.trayMenuOpen && !root.launcherOpen
             smooth: root.spriteIsGif
             asynchronous: true
             onStatusChanged: if (status === Image.Error) root.spriteBroken = true

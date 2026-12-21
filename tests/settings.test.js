@@ -124,6 +124,15 @@ test("sprite gap defaults to 4 and clamps to 0..10", () => {
   assert.equal(Settings.spriteGap(null), 4)
 })
 
+test("album-art backdrop is on unless explicitly disabled", () => {
+  assert.equal(Settings.artBackgroundEnabled({}), true)
+  assert.equal(Settings.artBackgroundEnabled({ artBackground: true }), true)
+  assert.equal(Settings.artBackgroundEnabled({ artBackground: false }), false)
+  for (const value of [undefined, null, "x", 3, [], true]) {
+    assert.equal(Settings.artBackgroundEnabled(value), true)
+  }
+})
+
 test("screen choice defaults to primary and accepts the known modes", () => {
   assert.equal(Settings.screenChoice({}), "primary")
   assert.equal(Settings.screenChoice(null), "primary")

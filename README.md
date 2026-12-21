@@ -173,6 +173,13 @@ describe each one in full.
   Bring your own character with `spriteSheet` — see
   [Custom sprite sheet](#custom-sprite-sheet) — or turn it off with
   `"sprite": false`.
+- **Album-art backdrop**: the playing record's artwork, blurred and dimmed,
+  fills the capsule behind the cards, so the pill carries the record's
+  colours instead of flat black — on the compact pill, the now-playing
+  card and the lyrics card alike, crossfading when the track changes. The
+  dense controls and system pages, the launcher and the service menus
+  keep the flat surface so their rows stay readable. Toggle it with
+  `artbg` over IPC or `"artBackground": false` in the settings.
 - **Multi-display controls**: with two or more displays attached the pill
   lives on one screen — the monitor at the layout origin by default — and a
   **Displays** menu (monitor chip in the clock card's footer) lists every
@@ -575,6 +582,7 @@ The plugin reads its own entry in `~/.config/omarchy/shell.json` and follows edi
 | `spriteSheet` | bundled Zero Two GIF | Custom sprite sheet image; see [Custom sprite sheet](#custom-sprite-sheet). A path that fails to load falls back to the bundled GIF. |
 | `spriteFrames` | `4` | Number of frames in a PNG sheet (frame 1 idle, 2–N the animation loop), clamped to 1–32. Ignored for GIFs, whose frame count and timing come from the file. |
 | `spriteGap` | `4` | Vertical gap, in pixels, the sprite leaves between itself and the pill's top and bottom edge (0–10). The sheet is drawn `32 − 2 × spriteGap` tall and its width follows, so the capsule shows a small empty band above and below it. `0` puts the sprite back edge to edge. |
+| `artBackground` | `true` | Album-art backdrop: while media plays, the track's artwork fills the capsule blurred and dimmed under the cards, on the compact pill, the now-playing card and the lyrics card. Set to `false` for the flat surface everywhere. Also toggled by `artbg` over IPC. |
 | `weather` | `false` | Show the current temperature in the pill. The Weather menu is always available and fetches `https://wttr.in/<place>?format=j1` on open; `<place>` is empty for IP lookup. With this on it also refreshes every 30 minutes. Your IP is visible to that service. |
 | `clocks` | `[]` | Up to 3 world clocks. `tz` is an IANA timezone name. With none configured, the World clock menu follows the Elsewhen widget on the bar. |
 
@@ -630,7 +638,10 @@ packages, binaries or services are installed.
 
 Live lyrics are on by default, so while a track plays its metadata (title and
 artist) is sent to `https://lrclib.net` for the first lookup; set
-`"lyrics": false` to keep it local. Weather hits `https://wttr.in` when its
+`"lyrics": false` to keep it local. The album-art backdrop loads the artwork
+URL the player publishes — for most streaming players a remote image — once
+whenever a track's artwork changes; set `"artBackground": false` to keep the
+pill off the network for it. Weather hits `https://wttr.in` when its
 menu is opened, and every 30 minutes only while `weather` is `true`; its
 temperature stays out of the pill otherwise. AI usage reads local records from
 `${XDG_STATE_HOME:-~/.local/state}/omarchy/agents/usage/` and never contacts a
