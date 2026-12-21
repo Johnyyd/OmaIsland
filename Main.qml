@@ -6855,15 +6855,13 @@ Item {
         }
         Item {
           id: spriteSlot
-          readonly property bool expandedSlot:
-            root.expanded && root.page === 0 && root.hasMedia
-          x: expandedSlot ? parent.width - width - 16 : compactRow.x + spriteSpacer.x
-          y: expandedSlot ? 14 : compactRow.y + spriteSpacer.y
+          x: compactRow.x + spriteSpacer.x
+          y: compactRow.y + spriteSpacer.y
           width: root.spriteW
           height: root.spriteH
           visible: root.spriteOn && !root.tucked && root.takeover === ""
             && !root.spriteSuppressedByMenu
-            && (!root.expanded || (root.spriteIsGif && expandedSlot))
+            && !root.expanded
           clip: true
           AnimatedImage {
             id: spriteImage
