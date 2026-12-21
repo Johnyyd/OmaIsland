@@ -2,13 +2,13 @@
 
 A Dynamic Island style pill for the Omarchy shell. It floats just below the
 top edge, idles as a small capsule showing the clock, the playing track's
-pulse and title, and the active status glyphs, and expands on hover or click. When idle it tucks itself up into the edge (3px sliver) so it stays out
-of the way; it slides back down on its own for takeovers, an empty desktop,
-a fresh screenshot, media and a hovering cursor. With more than one display
-attached, the pill stays on the primary screen only — the monitor at the layout
-origin (0,0), where Hyprland puts the main display. Which screen that is is
-yours to pick with the `screen` setting (`primary`, `focused`, or a monitor
-name), also reachable from the pill's own Displays menu.
+pulse and title, and the active status glyphs, and expands on hover or click.
+When idle it tucks itself up into the edge (3px sliver) so it stays out of the
+way; it slides back down for takeovers, an empty desktop, a fresh screenshot,
+media and a hovering cursor. With multiple displays, it defaults to the
+primary screen — the monitor at the layout origin (0,0) — and can be moved to
+the focused display or pinned to a monitor name using the `screen` setting or
+the pill's Displays menu.
 
 ![OmaIsland expanded, showing the playing track, clock and status glyphs](preview.png)
 
@@ -56,13 +56,17 @@ in this fork are in the next section.
   sender actions, open the default action from the notification text, and
   dismiss only that notification instead of clearing the whole queue.
 - Auto-hide: the pill tucks into the top edge when idle and comes back for
-  takeovers, the empty desktop, screenshots, media and hover. A focused
-  full-screen window (movie, presentation, game) tucks it too, over any
-  takeover or running timer; moving onto the top sliver brings it back.
+  takeovers, the empty desktop, screenshots, media and hover. When the lyrics
+  overlay is enabled but the track has no synced lyrics (including instrumental
+  tracks), the compact playing pill stays visible instead of tucking away. A
+  focused full-screen window (movie, presentation, game) tucks it too, over
+  any takeover or running timer; moving onto the top sliver brings it back.
 - Plugging in the charger plays a green arrival: the battery fills, a bolt pops
   in and a light sweeps across it, with the current percentage and time to full.
   Unplugging gets a quieter "On battery" flash.
-- Live lyrics: a fourth card synced to the track and on by default, looked up on LRCLIB.
+- Live lyrics: a fourth card synced to supported tracks and on by default,
+  looked up on LRCLIB. The overlay uses synced lyrics; instrumental tracks and
+  tracks without synced lyrics leave the compact playing pill visible.
 - System tray apps get a row of icons on the controls card: left-click runs
   the app's primary action, middle-click its secondary action, and right-click
   opens the app's own menu inside the Island.
@@ -72,8 +76,9 @@ in this fork are in the next section.
   world-clock and Shure MV7+ widgets get one too. Weather, the world clock and
   AI usage are also drawn natively inside the Island, so their chips and footer
   buttons open in-island menus instead of another window.
-- A full launcher in the pill: Super+Space turns the Island into a search
-  field for applications, Omarchy commands, files and folders, and the web.
+- A full launcher in the pill: the upstream Island uses Super+Space to open a
+  search field for applications, Omarchy commands, files and folders, and the
+  web. This fork uses Super+Alt+Space so Super+Space remains Omarchy's menu.
   Results are keyboard-navigable (arrows, Tab, Enter, Escape) and launch apps,
   open paths in the default app, or open addresses and searches in the default
   browser.
@@ -350,10 +355,12 @@ The service-menu shortcuts open without moving the mouse. Switching between
 them briefly returns to the compact pill before opening the new menu. The live
 lyrics shortcut opens the lyrics card with the card transition. Live lyrics
 are on by default; set `"lyrics": false` in the plugin settings to turn them
-off. The lyrics card's Overlay chip (or `lyricsoverlay` over IPC) keeps just
-the current and next lyric lines on the pill itself whenever the track has
-synced lyrics; long lines wrap and the pill grows to fit them, and tapping
-the pill (or Escape) turns the overlay off. The choice persists across shell
+off. The lyrics card's Overlay chip (or `lyricsoverlay` over IPC) keeps just the
+current and next synced lyric lines on the pill; long lines wrap and the pill
+grows to fit them. If a track has no synced lyrics, including an instrumental
+result, the compact pill remains visible while playback continues. The overlay
+resumes when synced lyrics become available. Tapping the lyric pill (or Escape
+while it is showing) turns the overlay off. The choice persists across shell
 restarts. The −/+ chips beside it shift the sync in 0.1s steps (the readout
 shows the current offset and resets it when clicked), remembered per track,
 for badly timed LRC files. Escape folds a service menu away, and
@@ -524,8 +531,8 @@ Early OmaIsland builds reused the original's ID, `maestro.island`. This fork
 uses its own ID, so remove the old copy before installing:
 
 ```sh
-omarchy plugin disable io.github.tringuyen.island
-omarchy plugin remove io.github.tringuyen.island
+omarchy plugin disable maestro.island
+omarchy plugin remove maestro.island
 ```
 
 Then install OmaIsland as above. If you kept settings under the old
@@ -575,13 +582,13 @@ The plugin reads its own entry in `~/.config/omarchy/shell.json` and follows edi
 | Key | Default | Meaning |
 |-----|---------|---------|
 | `opacity` | `0.7` | Pill background opacity, 0.3 to 1. Also adjustable by scrolling or dragging the Opacity slider on the pill's second card (hover the pill and swipe or click the page dots); the slider saves here. |
-| `autoHide` | `true` | Tuck the pill up into the top edge when idle, leaving a 3px sliver, so it does not cover app content. It comes back on its own for a hover on the sliver, any takeover, an empty desktop (the home page has no windows to cover), a new screenshot in `~/Pictures/Screenshots` (or `OMARCHY_SCREENSHOT_DIR`), media starting and track changes. It stays down while you are using it: a panel opened from the controls card holds it open, and a lost hover gets a 700ms grace before the tuck. Set to `false` to keep the pill always visible. |
+| `autoHide` | `true` | Tuck the pill up into the top edge when idle, leaving a 3px sliver, so it does not cover app content. It comes back on its own for a hover on the sliver, any takeover, an empty desktop (the home page has no windows to cover), a new screenshot in `~/Pictures/Screenshots` (or `OMARCHY_SCREENSHOT_DIR`), media starting and track changes. When the lyrics overlay is on but the track has no synced lyrics, the compact playing pill stays visible instead of tucking. It stays down while you are using it: a panel opened from the controls card holds it open, and a lost hover gets a 700ms grace before the tuck. Set to `false` to keep the pill always visible. |
 | `tuckFullscreen` | `true` | Tuck the pill away while the focused window is full-screen (movie, presentation, game), even if a takeover or focus timer is active, so content is never covered. Hovering the top sliver or opening a menu brings it back as usual; exiting fullscreen briefly reveals it before normal `autoHide` rules resume. Set to `false` to leave full-screen windows under the normal `autoHide` rules. |
 | `screen` | `primary` | Which display the pill lives on when several are attached: `primary` for the monitor at the layout origin (0,0), `focused` to follow the monitor with focus, or a monitor name such as `DP-4` to pin it. Anything else — an unknown name, a typo — falls back to `primary`, and with a single display every choice is that display. Change it from the Displays menu (monitor chip in the clock card's footer, present only with two or more displays); the menu also focuses a display on click. |
-| `lyrics` | `true` | Live lyrics on a fourth card, highlighted in time with the track; tap a line to seek. On unless set to `false`. Looks each track up on `https://lrclib.net` once while it plays, using the player's track metadata. |
+| `lyrics` | `true` | Live lyrics on a fourth card, highlighted in time with the track; tap a line to seek. On unless set to `false`. Looks up supported MPRIS players on `https://lrclib.net` using track metadata; the local mpv IPC player is not looked up. The pill overlay requires synced lyrics. |
 | `sprite` | `true` | The 8-bit sprite at the right edge of the compact pill: it dances whether or not music is playing, for as long as the pill shows it. Set to `false` to hide it (and shrink the pill back). |
 | `spriteSheet` | bundled Zero Two GIF | Custom sprite sheet image; see [Custom sprite sheet](#custom-sprite-sheet). A path that fails to load falls back to the bundled GIF. |
-| `spriteFrames` | `4` | Number of frames in a PNG sheet (frame 1 idle, 2–N the animation loop), clamped to 1–32. Ignored for GIFs, whose frame count and timing come from the file. |
+| `spriteFrames` | `5` | Number of frames in a PNG sheet (frame 1 idle, 2–N the animation loop), clamped to 1–32. Ignored for GIFs, whose frame count and timing come from the file. |
 | `spriteGap` | `4` | Vertical gap, in pixels, the sprite leaves between itself and the pill's top and bottom edge (0–10). The sheet is drawn `32 − 2 × spriteGap` tall and its width follows, so the capsule shows a small empty band above and below it. `0` puts the sprite back edge to edge. |
 | `artBackground` | `true` | Album-art backdrop: while media plays, the track's artwork fills the capsule blurred and dimmed under the cards, on the compact pill, the now-playing card and the lyrics card. Set to `false` for the flat surface everywhere. Also toggled by `artbg` over IPC. |
 | `weather` | `false` | Show the current temperature in the pill. The Weather menu is always available and fetches `https://wttr.in/<place>?format=j1` on open; `<place>` is empty for IP lookup. With this on it also refreshes every 30 minutes. Your IP is visible to that service. |
@@ -637,14 +644,16 @@ packages, binaries or services are installed.
 
 ## Privacy and network
 
-Live lyrics are on by default, so while a track plays its metadata (title and
-artist) is sent to `https://lrclib.net` for the first lookup; set
-`"lyrics": false` to keep it local. The album-art backdrop loads the artwork
-URL the player publishes — for most streaming players a remote image — once
-whenever a track's artwork changes; set `"artBackground": false` to keep the
-pill off the network for it. Weather hits `https://wttr.in` when its
-menu is opened, and every 30 minutes only while `weather` is `true`; its
-temperature stays out of the pill otherwise. AI usage reads local records from
+Live lyrics are on by default. For supported MPRIS players, the track title
+and artist are sent to `https://lrclib.net` for lookup; if the exact match
+misses, the plugin makes search requests. The local mpv IPC player is not
+looked up. Set `"lyrics": false` to keep track metadata local. The album-art
+backdrop loads the artwork URL the player publishes — for most streaming
+players a remote image — once whenever a track's artwork changes; set
+`"artBackground": false` to keep the pill off the network for it. Weather hits
+`https://wttr.in` when its menu is opened, and every 30 minutes only while
+`weather` is `true`; its temperature stays out of the pill otherwise. AI usage
+reads local records from
 `${XDG_STATE_HOME:-~/.local/state}/omarchy/agents/usage/` and never contacts a
 provider itself. The status script runs local commands only (`pactl`, `fuser`,
 `omarchy ...`) to read mic, camera, recording, reminder and toggle state. Battery history is read from Omarchy's local
@@ -658,14 +667,16 @@ typed). Omarchy command suggestions come from the local
 
 ```sh
 omarchy plugin validate .
-/usr/lib/qt6/bin/qmllint -I /usr/share/omarchy/shell Main.qml BatteryModel.js IslandMenus.js LauncherModel.js ScreenModel.js Settings.js
+/usr/lib/qt6/bin/qmllint -I /usr/share/omarchy/shell \
+  Main.qml BatteryModel.js ClipboardModel.js IslandMenus.js LauncherModel.js \
+  Lyrics.js NetworkModel.js NotificationModel.js ScreenModel.js Settings.js SystemModel.js
 node --test tests/
 ```
 
-`tests/` runs the pure JavaScript the QML leans on — battery estimates, menu
-and launcher filtering, settings restoration across a disable/re-enable, and
-[ScreenModel.js](ScreenModel.js) picking the pill's screen — so
-`ScreenModel.js` and `Settings.js` are linted alongside the QML.
+`tests/` runs the pure JavaScript helpers the QML leans on, including lyrics,
+network and launcher parsing, timer duration bounds, settings restoration
+across a disable/re-enable, and [ScreenModel.js](ScreenModel.js) picking the
+pill's screen.
 
 ## Credits
 
