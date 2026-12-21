@@ -5207,10 +5207,12 @@ Item {
 
   // ---- Geometry. A floating capsule that grows downward when it has news.
   // ---- Idle sprite at the compact pill's right edge. A GIF animates on
-  //      its own while music plays and rests on its first frame otherwise;
+  //      its own the whole time it is visible — music playing or not — and
   //      a PNG strip follows frame 1 = rest, 2..N = the loop, stepped by
-  //      the timer below. An unloadable custom sheet falls back to the
-  //      bundled GIF.
+  //      the timer below while music plays. The sheet sits inset from the
+  //      capsule's top and bottom edge (spriteGap) so a little of the
+  //      pill's height stays empty over and under it. An unloadable custom
+  //      sheet falls back to the bundled GIF.
   readonly property bool spriteOn: Settings.spriteEnabled(settings)
   readonly property int spriteFrames: Settings.spriteFrameCount(settings)
   readonly property string spriteDefaultSource: Qt.resolvedUrl("assets/zerotwo.gif").toString()
@@ -5228,13 +5230,19 @@ Item {
     ? spriteRequestedSource : spriteDefaultSource
   readonly property bool spriteIsGif: /\.gif(\?.*)?$/i.test(spriteSource)
   readonly property int spriteEffFrames: spriteIsGif ? 1 : spriteFrames
+  // The capsule is compactH tall; the sprite leaves spriteGap empty over
+  // and under itself, so the sheet is drawn spriteH tall and its width
+  // follows from that to keep the sheet's aspect (32 is compactH, declared
+  // with the geometry below).
+  readonly property real spriteGap: Settings.spriteGap(settings)
+  readonly property real spriteH: Math.max(8, 32 - 2 * spriteGap)
   readonly property real spriteAspect: {
     var w = spriteIsGif ? spriteImage.sourceSize.width
       : spriteImage.sourceSize.width / Math.max(1, spriteFrames)
     var h = spriteImage.sourceSize.height
     return h > 0 ? w / h : 1
   }
-  readonly property real spriteW: Math.max(16, Math.min(64, 32 * spriteAspect))
+  readonly property real spriteW: Math.max(16, Math.min(64, spriteH * spriteAspect))
   // The lyrics overlay gains a thumbnail slot on its left edge whenever the
   // player publishes artwork; the pill widens by the slot so the centred
   // text keeps its width and the sprite keeps the right edge.
@@ -5348,7 +5356,10 @@ Item {
   onPlayingChanged: {
     if (playing && hasMedia) peekPop(3000)
     spriteFrame = (playing && spriteEffFrames >= 2) ? 1 : 0
-    if (!playing) { spriteImage.currentFrame = 0; spriteOverlayImage.currentFrame = 0 }
+    // A GIF keeps its own animation running with or without music, so it is
+    // never snapped back to its first frame; a PNG strip's rest pose is the
+    // spriteFrame reset above.
+    if (!playing && !spriteIsGif) { spriteImage.currentFrame = 0; spriteOverlayImage.currentFrame = 0 }
   }
 
   // New screenshots: watch the directory instead of polling `ls` every 3s.
@@ -6674,17 +6685,21 @@ Item {
           Item {
             visible: root.spriteOn && !root.tucked && root.takeover === ""
             width: root.spriteOn ? root.spriteW : 0
-            height: 32
+            height: root.spriteH
             anchors.verticalCenter: parent.verticalCenter
             clip: true
             AnimatedImage {
               id: spriteImage
-              height: 32
+              height: parent.height
               width: parent.width * root.spriteEffFrames
               x: -root.spriteFrame * parent.width
               y: 0
               source: root.spriteSource
-              playing: root.spriteOn && root.playing && !root.tucked
+              // A GIF keeps dancing on its own while the pill shows it,
+              // music or not; a PNG strip only leaves its rest frame while
+              // music plays (the timer above steps it).
+              playing: root.spriteOn && !root.tucked
+                && (root.playing || root.spriteIsGif)
                 && (root.takeover === "" || root.takeover === "lyrics")
                 && !root.expanded && !root.settingsMenuOpen && !root.trayMenuOpen && !root.launcherOpen
               smooth: root.spriteIsGif
@@ -6917,17 +6932,18 @@ Item {
         Item {
           visible: root.takeover === "lyrics" && root.lyricsOverlayShouldShow() && root.spriteOn
           anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
-          width: root.spriteW; height: 32
+          width: root.spriteW; height: root.spriteH
           clip: true
           TapHandler { onTapped: root.setLyricsOverlay(false) }
           AnimatedImage {
             id: spriteOverlayImage
-            height: 32
+            height: parent.height
             width: parent.width * root.spriteEffFrames
             x: -root.spriteFrame * parent.width
             y: 0
             source: root.spriteSource
-            playing: root.spriteOn && root.playing && !root.tucked
+            playing: root.spriteOn && !root.tucked
+              && (root.playing || root.spriteIsGif)
               && root.takeover === "lyrics"
               && !root.expanded && !root.settingsMenuOpen && !root.trayMenuOpen && !root.launcherOpen
             smooth: root.spriteIsGif

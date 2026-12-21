@@ -66,6 +66,17 @@ function spriteFrameCount(value) {
   return Math.max(1, Math.min(32, n))
 }
 
+// Vertical breathing room the sprite keeps above and below itself inside the
+// capsule: the sheet shrinks by twice this many pixels so a little of the
+// pill's height stays empty over and under it. Clamped to 0..10 so a stray
+// value cannot swallow the slot (0 restores the old edge-to-edge sprite).
+function spriteGap(value) {
+  if (!isRecord(value)) return 4
+  var n = Number(value.spriteGap)
+  if (!isFinite(n)) return 4
+  return Math.max(0, Math.min(10, Math.round(n)))
+}
+
 // fill(entry, saved) returns:
 //   settings: what the island should use now. The entry's own keys win, so an
 //             explicit "lyrics": false still turns lyrics off; keys the entry
@@ -98,5 +109,5 @@ function fill(entry, saved) {
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { isRecord: isRecord, copy: copy, equal: equal, fill: fill, lyricsEnabled: lyricsEnabled, spriteEnabled: spriteEnabled, spriteSheetPath: spriteSheetPath, spriteFrameCount: spriteFrameCount, screenChoice: screenChoice }
+  module.exports = { isRecord: isRecord, copy: copy, equal: equal, fill: fill, lyricsEnabled: lyricsEnabled, spriteEnabled: spriteEnabled, spriteSheetPath: spriteSheetPath, spriteFrameCount: spriteFrameCount, spriteGap: spriteGap, screenChoice: screenChoice }
 }

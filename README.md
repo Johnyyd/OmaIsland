@@ -164,9 +164,11 @@ describe each one in full.
   used/total, a usage bar and the disk model; swap, loop images and LUKS
   containers are folded into their filesystems. Clicking a mounted volume
   opens it in the file manager.
-- **A sprite at the pill's right edge** (the bundled Zero Two GIF): while
-  the pill idles compact it rests on the first frame when nothing is
-  playing and animates while music plays; it keeps animating at the right
+- **A sprite at the pill's right edge** (the bundled Zero Two GIF): it
+  animates the whole time the pill shows it, music playing or not, instead
+  of resting on its first frame while idle, and it sits inset from the
+  capsule's top and bottom edge (`spriteGap`) so a small gap of the pill's
+  height stays empty above and below it. It keeps animating at the right
   edge of the lyrics overlay pill too, with the lines giving it room.
   Bring your own character with `spriteSheet` — see
   [Custom sprite sheet](#custom-sprite-sheet) — or turn it off with
@@ -569,19 +571,21 @@ The plugin reads its own entry in `~/.config/omarchy/shell.json` and follows edi
 | `tuckFullscreen` | `true` | Tuck the pill away while the focused window is full-screen (movie, presentation, game), even if a takeover or focus timer is active, so content is never covered. Hovering the top sliver or opening a menu brings it back as usual; exiting fullscreen briefly reveals it before normal `autoHide` rules resume. Set to `false` to leave full-screen windows under the normal `autoHide` rules. |
 | `screen` | `primary` | Which display the pill lives on when several are attached: `primary` for the monitor at the layout origin (0,0), `focused` to follow the monitor with focus, or a monitor name such as `DP-4` to pin it. Anything else — an unknown name, a typo — falls back to `primary`, and with a single display every choice is that display. Change it from the Displays menu (monitor chip in the clock card's footer, present only with two or more displays); the menu also focuses a display on click. |
 | `lyrics` | `true` | Live lyrics on a fourth card, highlighted in time with the track; tap a line to seek. On unless set to `false`. Looks each track up on `https://lrclib.net` once while it plays, using the player's track metadata. |
-| `sprite` | `true` | The 8-bit sprite at the right edge of the compact pill: lying still while nothing plays, dancing while music does. Set to `false` to hide it (and shrink the pill back). |
+| `sprite` | `true` | The 8-bit sprite at the right edge of the compact pill: it dances whether or not music is playing, for as long as the pill shows it. Set to `false` to hide it (and shrink the pill back). |
 | `spriteSheet` | bundled Zero Two GIF | Custom sprite sheet image; see [Custom sprite sheet](#custom-sprite-sheet). A path that fails to load falls back to the bundled GIF. |
 | `spriteFrames` | `4` | Number of frames in a PNG sheet (frame 1 idle, 2–N the animation loop), clamped to 1–32. Ignored for GIFs, whose frame count and timing come from the file. |
+| `spriteGap` | `4` | Vertical gap, in pixels, the sprite leaves between itself and the pill's top and bottom edge (0–10). The sheet is drawn `32 − 2 × spriteGap` tall and its width follows, so the capsule shows a small empty band above and below it. `0` puts the sprite back edge to edge. |
 | `weather` | `false` | Show the current temperature in the pill. The Weather menu is always available and fetches `https://wttr.in/<place>?format=j1` on open; `<place>` is empty for IP lookup. With this on it also refreshes every 30 minutes. Your IP is visible to that service. |
 | `clocks` | `[]` | Up to 3 world clocks. `tz` is an IANA timezone name. With none configured, the World clock menu follows the Elsewhen widget on the bar. |
 
 ### Custom sprite sheet
 
-Two formats are supported, both shown 32px tall at the pill's right edge:
+Two formats are supported, both drawn at the pill's right edge, inset
+`spriteGap` pixels from its top and bottom edge:
 
 - **GIF** (the bundled Zero Two GIF is one, with its corners rounded in the
-  asset). It animates on its own while music plays and rests on its first
-  frame otherwise; its frame count and timing come from the file, so
+  asset). It animates on its own the whole time the pill shows it, music
+  playing or not; its frame count and timing come from the file, so
   `spriteFrames` does not apply. Keep it small — the bundled one is
   171×96, 60 frames, about 185KB.
 - **PNG strip** — one horizontal strip of equal frames on a transparent

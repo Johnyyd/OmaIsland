@@ -112,6 +112,18 @@ test("sprite frame count defaults to 4 and clamps to 1..32", () => {
   assert.equal(Settings.spriteFrameCount(null), 5)
 })
 
+test("sprite gap defaults to 4 and clamps to 0..10", () => {
+  assert.equal(Settings.spriteGap({}), 4)
+  assert.equal(Settings.spriteGap({ spriteGap: 0 }), 0)
+  assert.equal(Settings.spriteGap({ spriteGap: 3 }), 3)
+  assert.equal(Settings.spriteGap({ spriteGap: 10 }), 10)
+  assert.equal(Settings.spriteGap({ spriteGap: 99 }), 10)
+  assert.equal(Settings.spriteGap({ spriteGap: -5 }), 0)
+  assert.equal(Settings.spriteGap({ spriteGap: "6" }), 6)
+  assert.equal(Settings.spriteGap({ spriteGap: "junk" }), 4)
+  assert.equal(Settings.spriteGap(null), 4)
+})
+
 test("screen choice defaults to primary and accepts the known modes", () => {
   assert.equal(Settings.screenChoice({}), "primary")
   assert.equal(Settings.screenChoice(null), "primary")
