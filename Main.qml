@@ -618,6 +618,7 @@ Item {
     repeatLastPos = pos
   }
   onPlayerChanged: {
+    resolvePipToplevel()
     if (!player) {
       repeatOn = false
       resetRepeatWatch()
@@ -672,8 +673,82 @@ Item {
     if (bare === "") return
     appPipAddresses = appPipAddresses.filter(function(a) { return a !== bare })
   }
-  readonly property var pipToplevel: root.pipOn ? root.pickPipToplevel() : null
-  readonly property bool pipWindowOn: root.pipOn && root.hasMedia && root.pipToplevel !== null
+  // The chosen window is sticky. Switching tracks or videos makes the
+  // MPRIS title and the window title disagree for a moment, and a browser
+  // with several windows then matches no title at all — a strict re-pick
+  // dropped the box exactly when the user changed songs. The last matched
+  // window is therefore held while media is still present in the same app,
+  // and released only when its window closes, PiP is switched off, or
+  // metadata stays gone past a short grace period.
+  readonly property var pipCandidate: root.pipOn ? root.pickPipToplevel() : null
+  property var pipToplevel: null
+  readonly property bool pipWindowOn: root.pipOn && root.pipToplevel !== null
+  function pipToplevelAlive(t) {
+    if (!t) return false
+    var list = ToplevelManager.toplevels ? ToplevelManager.toplevels.values : []
+    for (var i = 0; i < list.length; i++)
+      if (list[i] === t) return true
+    return false
+  }
+  function pipHeldSourceMatchesPlayer() {
+    var kept = pipToplevel
+    if (!kept || !player) return false
+    return IslandMenus.mediaAppMatches(String(kept.appId || ""),
+      String(player.desktopEntry || ""), String(player.identity || ""))
+  }
+  function resolvePipToplevel() {
+    var fresh = pipCandidate
+    if (fresh) {
+      pipReleaseTimer.stop()
+      pipToplevel = fresh
+      return
+    }
+    var kept = pipToplevel
+    if (!kept || !pipOn || !pipToplevelAlive(kept)) {
+      pipReleaseTimer.stop()
+      pipToplevel = null
+      return
+    }
+    if (hasMedia && pipHeldSourceMatchesPlayer()) {
+      pipReleaseTimer.stop() // hold again: cancel a grace started earlier
+      return                   // titles are mid-transition
+    }
+    // Media vanished or the player changed apps without a match: hold the
+    // last source briefly so a momentary MPRIS gap during a track change
+    // does not blink the box away, then let it go.
+    if (!pipReleaseTimer.running) pipReleaseTimer.start()
+  }
+  Timer {
+    id: pipReleaseTimer
+    interval: 3000
+    onTriggered: {
+      // Re-check before letting go: metadata may have come back while the
+      // grace was running, in which case the source is held after all.
+      if (root.pipOn && root.hasMedia && root.pipToplevel
+          && root.pipToplevelAlive(root.pipToplevel)
+          && root.pipHeldSourceMatchesPlayer()) return
+      root.pipToplevel = null
+    }
+  }
+  onPipCandidateChanged: resolvePipToplevel()
+  onPipOnChanged: resolvePipToplevel()
+  onHasMediaChanged: resolvePipToplevel()
+  Connections {
+    target: ToplevelManager.toplevels
+    function onValuesChanged() { root.resolvePipToplevel() }
+  }
+  // The browser decorates its window title with the tab count and
+  // " - YouTube - Chromium", and it can wrap @mentions in invisible BiDi
+  // marks (U+202A–U+202E) that the MPRIS title does not carry, so a plain
+  // substring compare fails for whole songs. Matching runs on a normalized
+  // form instead: invisible characters dropped, whitespace collapsed.
+  function normalizeMediaTitle(s) {
+    return String(s || "")
+      .replace(/[\u00AD\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/g, "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .toLowerCase()
+  }
   function pickPipToplevel() {
     if (!hasMedia || !player) return null
     if (player === mpvPlayer && mpvWindow) {
@@ -683,7 +758,7 @@ Item {
       if (mpvSource) return mpvSource
     }
     var list = ToplevelManager.toplevels ? ToplevelManager.toplevels.values : []
-    var title = String(player.trackTitle || "").toLowerCase()
+    var title = normalizeMediaTitle(player.trackTitle)
     var entry = String(player.desktopEntry || "").toLowerCase()
     var ident = String(player.identity || "").toLowerCase()
     var best = null
@@ -693,7 +768,7 @@ Item {
     for (var i = 0; i < list.length; i++) {
       var t = list[i]
       if (!t) continue
-      var tt = String(t.title || "").toLowerCase()
+      var tt = normalizeMediaTitle(t.title)
       var app = String(t.appId || "").toLowerCase()
       var appMatch = IslandMenus.mediaAppMatches(app, entry, ident)
       var score = 0
@@ -701,7 +776,9 @@ Item {
       if (appMatch) { score += 1; appCount += 1; appHit = t }
       if (score > bestScore) { bestScore = score; best = t }
     }
-    if (bestScore >= (title ? 3 : 1)) return best
+    // With no track title only a single window of the player's app may be
+    // taken, so a browser's other windows are never mirrored by accident.
+    if (bestScore >= (title ? 3 : 1) && (title || appCount === 1)) return best
     // No title match: fall back to the app only when a single window
     // belongs to it, so a browser's other windows are never mirrored.
     return appCount === 1 ? appHit : null
@@ -6093,6 +6170,12 @@ Item {
       repeat: false
       onTriggered: {
         pipShell.pipRestartPending = false
+        if (!pipShell.sourceToplevel) {
+          // The box hid while this restart was queued; capturing now would
+          // only warn about a missing source. A new source re-arms the
+          // capture through onSourceToplevelChanged.
+          return
+        }
         pipShell.pipCapturing = true
         try { pipView.captureFrame() } catch (e) {}
       }
