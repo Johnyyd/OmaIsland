@@ -24,6 +24,7 @@ import "Lyrics.js" as Lyrics
 import "Settings.js" as Settings
 import "ScreenModel.js" as ScreenModel
 import "SystemModel.js" as SystemModel
+import "OverlayModel.js" as OverlayModel
 import "/usr/share/omarchy/shell/plugins/menu/MenuModel.js" as OmarchyMenuModel
 
 // OmaIsland: a Dynamic Island style pill. It idles as a clock, opens into
@@ -36,6 +37,136 @@ Item {
   property var settings: ({})
 
   readonly property string pluginId: manifest && manifest.id ? manifest.id : "io.github.tringuyen.island"
+  readonly property var overlayConfig: OverlayModel.readConfig(settings)
+  readonly property bool overlayEnabled: overlayConfig.enabled
+  readonly property bool overlayAuto: overlayConfig.auto
+  readonly property int overlayCount: overlaySliderDraft.count !== undefined
+    ? Math.round(overlaySliderDraft.count) : overlayConfig.count
+  readonly property real overlaySpeed: overlaySliderDraft.speed !== undefined
+    ? overlaySliderDraft.speed : overlayConfig.speed
+  readonly property int overlaySize: overlaySliderDraft.size !== undefined
+    ? Math.round(overlaySliderDraft.size) : overlayConfig.size
+  readonly property color overlayColor: OverlayModel.presets[
+    overlayConfig.preset === "custom" ? "snow" : overlayConfig.preset
+  ].color
+  readonly property var overlayPresetOptions: [
+    { id: "snow", label: strings.t("overlay.presets.snow") },
+    { id: "sakura", label: strings.t("overlay.presets.sakura") },
+    { id: "halloween", label: strings.t("overlay.presets.halloween") },
+    { id: "leaves", label: strings.t("overlay.presets.leaves") },
+    { id: "hearts", label: strings.t("overlay.presets.hearts") },
+    { id: "stars", label: strings.t("overlay.presets.stars") }
+  ]
+  property var overlaySliderDraft: ({})
+  property bool overlayItemInputInvalid: false
+
+  function saveOverlaySettings(changes) {
+    var entry = { id: pluginId }
+    for (var key in settings) if (key !== "id") entry[key] = settings[key]
+    for (var changed in changes) entry[changed] = changes[changed]
+    settings = entry
+    if (!shell || typeof shell.updateEntryInline !== "function") {
+      console.warn("OmaIsland: cannot save seasonal overlay settings")
+      return false
+    }
+    if (shell.updateEntryInline(entry.id, entry) === false) {
+      console.warn("OmaIsland: shell rejected seasonal overlay settings")
+      return false
+    }
+    return true
+  }
+  function syncOverlaySeason() {
+    if (!overlayAuto) return
+    var name = OverlayModel.presetForMonth(new Date().getMonth() + 1)
+    var patch = OverlayModel.presetSettings(name)
+    patch.overlayAuto = true
+    if (settings.overlayAuto === true && settings.overlayPreset === name
+        && JSON.stringify(settings.overlayItems) === JSON.stringify(patch.overlayItems)
+        && Number(settings.overlayCount) === patch.overlayCount
+        && Number(settings.overlaySpeed) === patch.overlaySpeed
+        && Number(settings.overlaySize) === patch.overlaySize) return
+    saveOverlaySettings(patch)
+  }
+  function setOverlayAuto(enabled) {
+    if (!enabled) return saveOverlaySettings({ overlayAuto: false })
+    var name = OverlayModel.presetForMonth(new Date().getMonth() + 1)
+    var patch = OverlayModel.presetSettings(name)
+    patch.overlayAuto = true
+    return saveOverlaySettings(patch)
+  }
+  function selectOverlayPreset(name) {
+    var patch = OverlayModel.presetSettings(String(name || ""))
+    if (!patch) return false
+    patch.overlayAuto = false
+    return saveOverlaySettings(patch)
+  }
+  function selectOverlayCustom() {
+    return saveOverlaySettings({ overlayAuto: false, overlayPreset: "custom" })
+  }
+  function toggleSeasonalOverlay() {
+    return saveOverlaySettings({ overlay: !overlayEnabled })
+  }
+  function resolveOverlaySource(item) {
+    var path = String(item || "")
+    if (path.indexOf("file://") === 0) return path
+    if (path.indexOf("~/") === 0) path = homeDir + path.slice(1)
+    return Qt.resolvedUrl(path).toString()
+  }
+  function saveOverlayItems(items) {
+    if (!Array.isArray(items) || items.length > 12) return false
+    var parsed = OverlayModel.parseItems(items)
+    if (parsed.length !== items.length) return false
+    return saveOverlaySettings({ overlayAuto: false, overlayPreset: "custom", overlayItems: parsed })
+  }
+  function addOverlayItem(value) {
+    var item = OverlayModel.parseItems([String(value || "")])
+    if (item.length !== 1) {
+      overlayItemInputInvalid = true
+      console.warn("OmaIsland: seasonal overlay items must be up to 8 characters or a local image path up to 260 characters")
+      return false
+    }
+    if (overlayConfig.items.length >= 12) {
+      overlayItemInputInvalid = true
+      console.warn("OmaIsland: seasonal overlay supports at most 12 items")
+      return false
+    }
+    overlayItemInputInvalid = false
+    return saveOverlayItems(overlayConfig.items.concat(item))
+  }
+  function removeOverlayItem(index) {
+    if (index < 0 || index >= overlayConfig.items.length) return false
+    var next = overlayConfig.items.slice()
+    next.splice(index, 1)
+    return saveOverlayItems(next)
+  }
+  function previewOverlaySetting(key, value) {
+    var next = {}
+    for (var k in overlaySliderDraft) next[k] = overlaySliderDraft[k]
+    next[key] = Number(value)
+    overlaySliderDraft = next
+    overlaySliderSave.restart()
+  }
+  function commitOverlaySliders() {
+    var changes = {}
+    if (overlaySliderDraft.count !== undefined) changes.overlayCount = Math.round(overlaySliderDraft.count)
+    if (overlaySliderDraft.speed !== undefined) changes.overlaySpeed = Math.round(overlaySliderDraft.speed * 10) / 10
+    if (overlaySliderDraft.size !== undefined) changes.overlaySize = Math.round(overlaySliderDraft.size)
+    overlaySliderDraft = ({})
+    if (Object.keys(changes).length > 0) saveOverlaySettings(changes)
+  }
+  Timer {
+    id: overlaySliderSave
+    interval: 180
+    repeat: false
+    onTriggered: root.commitOverlaySliders()
+  }
+  Timer {
+    interval: 3600000
+    running: root.overlayAuto
+    repeat: true
+    triggeredOnStart: true
+    onTriggered: root.syncOverlaySeason()
+  }
 
   // The pill lives on one screen. `screen` in the plugin settings picks it:
   // "primary" (the monitor at the layout origin) by default, "focused" to
@@ -1009,7 +1140,7 @@ Item {
   property string pendingSettingsFocus: batteryPresent ? "battery" : "wifi"
   property bool menuSwitching: false
   readonly property var menuSections: {
-    var sections = ["wifi", "bluetooth", "weather", "clocks", "agents", "notifications", "clipboard", "timer"]
+    var sections = ["wifi", "bluetooth", "weather", "clocks", "agents", "notifications", "clipboard", "timer", "overlay"]
     // The Displays section only exists while several displays are attached;
     // with one screen there is nothing to choose between.
     if (monitorCount > 1) sections.push("displays")
@@ -2379,6 +2510,14 @@ Item {
     function artbg(): string {
       return root.toggleArtBackground() ? "on" : "off"
     }
+    function overlay(): string {
+      return root.toggleSeasonalOverlay() ? (root.overlayEnabled ? "on" : "off") : "error"
+    }
+    function overlaypreset(id: string): string {
+      var name = String(id || "")
+      if (!Object.prototype.hasOwnProperty.call(OverlayModel.presets, name)) return "invalid"
+      return root.selectOverlayPreset(name) ? name : "error"
+    }
     function preferwired(): string {
       root.togglePreferWired()
       return root.preferWired ? "on" : "off"
@@ -2459,6 +2598,9 @@ Item {
         spriteGifFrame: spriteOverlayImage.visible ? spriteOverlayImage.currentFrame
           : (spriteImage ? spriteImage.currentFrame : 0),
         artBg: root.artBackdropOn,
+        overlay: root.overlayEnabled, overlayAuto: root.overlayAuto,
+        overlayPreset: root.overlayConfig.preset, overlayItems: root.overlayConfig.items,
+        overlayCount: root.overlayCount, overlaySpeed: root.overlaySpeed, overlaySize: root.overlaySize,
         clipPurge: root.clipPurgeCandidates().length, clipSeen: Object.keys(root.clipSeenAt).length, clipPreview: root.clipPreviewSrc,
         pillW: Math.round(pill.width), pillY: Math.round(pill.y),
         wifi: root.wifiLabel, networkStatus: root.networkStatus, ethernet: root.wiredRows,
@@ -5076,6 +5218,7 @@ Item {
     : settingsFocus === "notifications" ? strings.t("notifications.title")
     : settingsFocus === "clipboard" ? strings.t("clipboard.title")
     : settingsFocus === "timer" ? strings.t("timer.title")
+    : settingsFocus === "overlay" ? strings.t("overlay.title")
     : settingsFocus === "displays" ? strings.t("displays.title")
     : strings.t("battery.title")
   readonly property string settingsGlyph: settingsFocus === "wifi"
@@ -5090,6 +5233,7 @@ Item {
     : settingsFocus === "notifications" ? "󰂚"
     : settingsFocus === "clipboard" ? "󰅌"
     : settingsFocus === "timer" ? "󰅐"
+    : settingsFocus === "overlay" ? "󰖟"
     : settingsFocus === "displays" ? "󰍹"
     : root.batteryGlyph
   readonly property string settingsStatus: settingsFocus === "wifi" ? root.networkStatus
@@ -5107,6 +5251,8 @@ Item {
          : strings.t("clipboard.empty"))
     : settingsFocus === "timer"
       ? (root.timerActive ? root.timerFormat(root.timerRemaining) : strings.t("timer.ready"))
+    : settingsFocus === "overlay"
+      ? (root.overlayEnabled ? strings.t("overlay.enabled") : strings.t("overlay.disabled"))
     : settingsFocus === "displays"
       ? strings.tn("displays.count", root.monitorCount).arg(root.monitorCount)
     : root.batteryStateLabel + (root.batteryInfo.rate ? " · " + root.batteryReading("rate") : "")
@@ -5862,6 +6008,7 @@ Item {
     if (settingsMenuOpen) {
       if (settingsFocus === "battery" && root.accessoryCount > 0) return maxCardH + 20
       if (settingsFocus === "timer") return maxCardH + 48
+      if (settingsFocus === "overlay") return maxCardH + 60
       if (settingsFocus === "displays") {
         // Header + pill-screen chips + one row per monitor, each 30 tall.
         var displayRows = Math.max(1, monitorCount)
@@ -5982,6 +6129,9 @@ Item {
     property string panelId: ""
     property bool live: true
     property real stepSize: 0.05
+    property real minimum: 0
+    property real maximum: 1
+    property bool integer: false
     signal moved(real v)
     signal released(real v)
     signal mute()
@@ -6011,7 +6161,10 @@ Item {
       x: 152; width: sliderRow.width - 220
       anchors.verticalCenter: parent.verticalCenter
       value: Math.max(0, sliderRow.value)
+      minimum: sliderRow.minimum
+      maximum: sliderRow.maximum
       step: sliderRow.stepSize
+      integer: sliderRow.integer
       fillColor: root.fg; knobColor: root.fg; trackColor: root.chip
       onMoved: function(v) { if (sliderRow.live) sliderRow.moved(v) }
       onReleased: function(v) { if (!sliderRow.live) sliderRow.released(v) }
@@ -6579,6 +6732,202 @@ Item {
         WlrLayershell.namespace: "maestro-island-app-pip-" + winAddr
         onActivateRequested: if (targetToplevel) targetToplevel.activate()
         onCloseRequested: root.closeAppPip(winAddr)
+      }
+    }
+  }
+  component SeasonalOverlayWindow: PanelWindow {
+    id: seasonalWindow
+    property var overlayScreen: null
+    readonly property var imageSources: OverlayModel.uniqueImages(root.overlayConfig.items)
+      .map(function(item) { return root.resolveOverlaySource(item) })
+    readonly property var staticSources: imageSources.filter(function(source) {
+      return !/\.gif(?:[?#].*)?$/i.test(source)
+    })
+    readonly property var gifSources: imageSources.filter(function(source) {
+      return /\.gif(?:[?#].*)?$/i.test(source)
+    })
+    property var particles: []
+    property var unsupportedGifs: ({})
+
+    screen: overlayScreen
+    anchors { top: true; right: true; bottom: true; left: true }
+    color: "transparent"
+    exclusionMode: ExclusionMode.Ignore
+    visible: root.overlayEnabled
+    WlrLayershell.layer: WlrLayer.Overlay
+    WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+    WlrLayershell.namespace: "omaisland-seasonal-overlay"
+    mask: Region {}
+
+    function reloadCanvasImages() {
+      if (!overlayCanvas) return
+      for (var i = 0; i < staticSources.length; i++) overlayCanvas.loadImage(staticSources[i])
+    }
+    function resetParticles() {
+      particles = OverlayModel.spawn(width, height, root.overlayCount, root.overlayConfig.items)
+      if (overlayCanvas) overlayCanvas.requestPaint()
+    }
+    function imageLoader(source) {
+      var index = imageSources.indexOf(source)
+      if (index < 0) return null
+      var gifIndex = gifSources.indexOf(source)
+      return gifIndex >= 0 ? gifLoaders.itemAt(gifIndex) : staticLoaders.itemAt(staticSources.indexOf(source))
+    }
+    function particleExtent(particle) {
+      var item = root.overlayConfig.items[particle.itemIndex]
+      if (!OverlayModel.isImageItem(item)) return root.overlaySize * 0.75 + 5
+      var source = root.resolveOverlaySource(item)
+      var loader = imageLoader(source)
+      var box = OverlayModel.imageBox(root.overlaySize,
+        loader && loader.sourceSize ? loader.sourceSize.width : 0,
+        loader && loader.sourceSize ? loader.sourceSize.height : 0)
+      return Math.max(box.width, box.height) * 0.75 + 5
+    }
+    function markParticle(particle) {
+      if (!particle || !overlayCanvas) return
+      var extent = particleExtent(particle)
+      overlayCanvas.markDirty(Qt.rect(particle.x - extent, particle.y - extent, extent * 2, extent * 2))
+    }
+    function advanceParticles(delta) {
+      var previous = particles
+      var next = OverlayModel.step(previous, width, height, delta, root.overlaySpeed,
+        root.overlayConfig.items.length)
+      for (var i = 0; i < previous.length; i++) markParticle(previous[i])
+      for (var j = 0; j < next.length; j++) markParticle(next[j])
+      particles = next
+    }
+    function noteGifFailure(source) {
+      if (unsupportedGifs[source]) return
+      var failed = {}, key
+      for (key in unsupportedGifs) failed[key] = unsupportedGifs[key]
+      failed[source] = true
+      unsupportedGifs = failed
+      overlayCanvas.loadImage(source)
+      console.warn("OmaIsland: GIF canvas drawing failed; using its first frame")
+    }
+    onImageSourcesChanged: {
+      reloadCanvasImages()
+      resetParticles()
+    }
+    onWidthChanged: resetParticles()
+    onHeightChanged: resetParticles()
+    Component.onCompleted: {
+      reloadCanvasImages()
+      resetParticles()
+    }
+    Connections {
+      target: root
+      function onOverlayConfigChanged() {
+        seasonalWindow.reloadCanvasImages()
+        seasonalWindow.resetParticles()
+      }
+      function onOverlayCountChanged() { seasonalWindow.resetParticles() }
+      function onOverlaySizeChanged() { overlayCanvas.requestPaint() }
+    }
+    FrameAnimation {
+      running: root.overlayEnabled && root.overlayCount > 0
+          && root.overlayConfig.items.length > 0
+          && seasonalWindow.width > 0 && seasonalWindow.height > 0
+      onTriggered: seasonalWindow.advanceParticles(frameTime)
+    }
+    Canvas {
+      id: overlayCanvas
+      anchors.fill: parent
+      antialiasing: true
+      renderTarget: Canvas.FramebufferObject
+      renderStrategy: Canvas.Cooperative
+      onImageLoaded: requestPaint()
+      onPaint: function(region) {
+        var ctx = getContext("2d")
+        if (!ctx) return
+        var dirty = region || Qt.rect(0, 0, width, height)
+        ctx.clearRect(dirty.x, dirty.y, dirty.width, dirty.height)
+        var items = root.overlayConfig.items
+        ctx.globalAlpha = root.overlayConfig.opacity
+        var i, particle, item, source, loader, sourceWidth, sourceHeight, box
+        for (i = 0; i < seasonalWindow.particles.length; i++) {
+          particle = seasonalWindow.particles[i]
+          item = items[particle.itemIndex]
+          if (item === undefined || !OverlayModel.isImageItem(item)) continue
+          source = root.resolveOverlaySource(item)
+          loader = seasonalWindow.imageLoader(source)
+          if (/\.gif(?:[?#].*)?$/i.test(source) && (!loader || loader.status !== Image.Ready))
+            continue
+          ctx.save()
+          ctx.translate(particle.x, particle.y)
+          ctx.rotate(particle.angle)
+          sourceWidth = loader && loader.sourceSize ? loader.sourceSize.width : 0
+          sourceHeight = loader && loader.sourceSize ? loader.sourceSize.height : 0
+          box = OverlayModel.imageBox(root.overlaySize, sourceWidth, sourceHeight)
+          if (/\.gif(?:[?#].*)?$/i.test(source) && !seasonalWindow.unsupportedGifs[source]) {
+            try {
+              ctx.drawImage(loader, -box.width / 2, -box.height / 2, box.width, box.height)
+            } catch (error) {
+              seasonalWindow.noteGifFailure(source)
+              if (overlayCanvas.isImageLoaded(source))
+                ctx.drawImage(source, -box.width / 2, -box.height / 2, box.width, box.height)
+            }
+          } else if (overlayCanvas.isImageLoaded(source)) {
+            ctx.drawImage(source, -box.width / 2, -box.height / 2, box.width, box.height)
+          }
+          ctx.restore()
+        }
+      }
+    }
+    Repeater {
+      model: seasonalWindow.particles.length
+      delegate: Text {
+        required property int index
+        readonly property var particle: seasonalWindow.particles[index]
+        readonly property var glyph: particle && particle.itemIndex < root.overlayConfig.items.length
+          ? root.overlayConfig.items[particle.itemIndex] : ""
+        x: particle ? particle.x - implicitWidth / 2 : -1000
+        y: particle ? particle.y - implicitHeight / 2 : -1000
+        text: visible ? String(glyph) : ""
+        textFormat: Text.PlainText
+        visible: glyph !== "" && !OverlayModel.isImageItem(glyph)
+        color: root.overlayColor
+        opacity: root.overlayConfig.opacity
+        font.family: Style.font.family
+        font.pixelSize: root.overlaySize
+        rotation: particle ? particle.angle * 180 / Math.PI : 0
+      }
+    }
+    Repeater {
+      id: staticLoaders
+      model: seasonalWindow.staticSources
+      delegate: Image {
+        required property var modelData
+        source: modelData
+        asynchronous: true
+        visible: false
+        onStatusChanged: if (status === Image.Error)
+          console.warn("OmaIsland: seasonal image failed to load")
+      }
+    }
+    Repeater {
+      id: gifLoaders
+      model: seasonalWindow.gifSources
+      delegate: AnimatedImage {
+        required property var modelData
+        width: 1
+        height: 1
+        opacity: 0
+        source: modelData
+        asynchronous: true
+        playing: true
+        smooth: true
+        onStatusChanged: if (status === Image.Error)
+          console.warn("OmaIsland: seasonal GIF failed to load")
+      }
+    }
+  }
+  Variants {
+    model: root.overlayEnabled ? Quickshell.screens : []
+    delegate: Component {
+      SeasonalOverlayWindow {
+        required property var modelData
+        overlayScreen: modelData
       }
     }
   }
@@ -7700,6 +8049,16 @@ Item {
               anchors.verticalCenter: parent.verticalCenter
             }
             RoundChip {
+              box: 24
+              glyph: "❄"
+              ink: root.overlayEnabled ? root.fg : root.dim
+              active: root.overlayEnabled
+              activeFill: root.chip
+              tip: strings.t("overlay.title")
+                + " · " + (root.overlayEnabled ? strings.t("overlay.enabled") : strings.t("overlay.disabled"))
+              onHit: root.toggleSettingsMenu("overlay")
+            }
+            RoundChip {
               visible: root.monitorCount > 1
               box: 24
               glyph: "󰍹"
@@ -8363,14 +8722,18 @@ Item {
               }
               Ui.ToggleSwitch {
                 visible: root.settingsFocus === "wifi" ? root.wifiTogglable
-                  : (root.settingsFocus === "bluetooth" && root.btAdapter !== null)
+                  : (root.settingsFocus === "bluetooth" ? root.btAdapter !== null
+                    : root.settingsFocus === "overlay")
                 anchors.verticalCenter: parent.verticalCenter
                 checked: root.settingsFocus === "wifi"
                   ? (root.wifiTogglable && Networking.wifiEnabled)
-                  : (root.btAdapter !== null && root.btAdapter.enabled)
+                  : (root.settingsFocus === "bluetooth"
+                    ? (root.btAdapter !== null && root.btAdapter.enabled)
+                    : root.overlayEnabled)
                 onToggled: {
                   if (root.settingsFocus === "wifi") root.toggleWifiRadio()
                   else if (root.settingsFocus === "bluetooth") root.toggleBluetoothRadio()
+                  else if (root.settingsFocus === "overlay") root.toggleSeasonalOverlay()
                 }
                 foreground: root.fg; accent: root.accent
                 trackHeight: 20
@@ -9739,6 +10102,219 @@ Item {
             }
           }
 
+          // ---- Seasonal overlay: choose a preset or build a custom item list.
+          Column {
+            opacity: root.settingsFocus === "overlay" ? 1 : 0
+            visible: opacity > 0.01
+            x: 18; y: 54; width: parent.width - 36
+            spacing: 5
+
+            Row {
+              width: parent.width
+              height: 26
+              spacing: 4
+              Repeater {
+                model: root.overlayPresetOptions
+                delegate: Rectangle {
+                  required property var modelData
+                  readonly property bool chosen: root.overlayConfig.preset === modelData.id
+                  width: presetLabel.implicitWidth + 14
+                  height: 24
+                  radius: 12
+                  color: chosen ? root.chip : "transparent"
+                  border.width: 1
+                  border.color: chosen ? root.fg : Qt.rgba(root.dim.r, root.dim.g, root.dim.b, 0.55)
+                  T {
+                    id: presetLabel
+                    anchors.centerIn: parent
+                    text: modelData.label
+                    color: root.fg; font.pixelSize: 10; font.bold: chosen
+                  }
+                  MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.selectOverlayPreset(modelData.id)
+                  }
+                }
+              }
+            }
+            Row {
+              width: parent.width
+              height: 24
+              spacing: 6
+              Rectangle {
+                width: autoLabel.implicitWidth + 20; height: 24; radius: 12
+                color: root.overlayAuto ? root.chip : "transparent"
+                border.width: 1
+                border.color: root.overlayAuto ? root.fg : Qt.rgba(root.dim.r, root.dim.g, root.dim.b, 0.55)
+                T {
+                  id: autoLabel
+                  anchors.centerIn: parent
+                  text: strings.t("overlay.auto")
+                  color: root.fg; font.pixelSize: 10; font.bold: root.overlayAuto
+                }
+                MouseArea {
+                  anchors.fill: parent
+                  cursorShape: Qt.PointingHandCursor
+                  onClicked: root.setOverlayAuto(!root.overlayAuto)
+                }
+              }
+              Rectangle {
+                width: customLabel.implicitWidth + 20; height: 24; radius: 12
+                color: root.overlayConfig.preset === "custom" && !root.overlayAuto ? root.chip : "transparent"
+                border.width: 1
+                border.color: root.overlayConfig.preset === "custom" && !root.overlayAuto
+                  ? root.fg : Qt.rgba(root.dim.r, root.dim.g, root.dim.b, 0.55)
+                T {
+                  id: customLabel
+                  anchors.centerIn: parent
+                  text: strings.t("overlay.custom")
+                  color: root.fg; font.pixelSize: 10
+                  font.bold: root.overlayConfig.preset === "custom" && !root.overlayAuto
+                }
+                MouseArea {
+                  anchors.fill: parent
+                  cursorShape: Qt.PointingHandCursor
+                  onClicked: root.selectOverlayCustom()
+                }
+              }
+              Item {
+                width: parent.width - autoLabel.parent.width - customLabel.parent.width - 6
+                height: 24
+                T {
+                  anchors.right: parent.right
+                  anchors.verticalCenter: parent.verticalCenter
+                  text: root.overlayEnabled ? strings.t("overlay.enabled") : strings.t("overlay.disabled")
+                  font.pixelSize: 9
+                }
+              }
+            }
+            T {
+              width: parent.width
+              text: strings.t("overlay.items")
+              color: root.dim
+              font.pixelSize: 10
+            }
+            Flickable {
+              width: parent.width
+              height: 30
+              clip: true
+              contentWidth: overlayItemRow.implicitWidth
+              contentHeight: height
+              interactive: contentWidth > width
+              Row {
+                id: overlayItemRow
+                height: parent.height
+                spacing: 5
+                Repeater {
+                  model: root.overlayConfig.items
+                  delegate: Rectangle {
+                    required property var modelData
+                    required property int index
+                    readonly property bool imageItem: OverlayModel.isImageItem(modelData)
+                    width: imageItem ? 66 : itemLabel.implicitWidth + 30
+                    height: 26
+                    radius: 13
+                    color: root.chip
+                    border.width: 1
+                    border.color: Qt.rgba(root.dim.r, root.dim.g, root.dim.b, 0.3)
+                    Image {
+                      visible: parent.imageItem && status === Image.Ready
+                      x: 5; width: 20; height: 20
+                      anchors.verticalCenter: parent.verticalCenter
+                      source: parent.imageItem ? root.resolveOverlaySource(modelData) : ""
+                      fillMode: Image.PreserveAspectFit
+                      asynchronous: true
+                    }
+                    T {
+                      id: itemLabel
+                      anchors {
+                        left: parent.left; leftMargin: parent.imageItem ? 28 : 8
+                        right: removeItem.left; rightMargin: 2
+                        verticalCenter: parent.verticalCenter
+                      }
+                      text: modelData
+                      visible: !parent.imageItem
+                      color: root.fg; font.pixelSize: 11
+                    }
+                    T {
+                      id: removeItem
+                      anchors { right: parent.right; rightMargin: 5; verticalCenter: parent.verticalCenter }
+                      text: "×"
+                      color: root.dim; font.pixelSize: 13
+                    }
+                    MouseArea {
+                      anchors { right: parent.right; top: parent.top; bottom: parent.bottom }
+                      width: 24
+                      cursorShape: Qt.PointingHandCursor
+                      onClicked: root.removeOverlayItem(index)
+                    }
+                  }
+                }
+              }
+            }
+            Row {
+              width: parent.width
+              height: 28
+              spacing: 6
+              Rectangle {
+                width: parent.width - 34; height: 28; radius: 8
+                color: "transparent"
+                border.width: 1
+                border.color: root.overlayItemInputInvalid
+                  ? root.urgent : Qt.rgba(root.dim.r, root.dim.g, root.dim.b, 0.45)
+                TextInput {
+                  id: overlayItemInput
+                  anchors { fill: parent; leftMargin: 8; rightMargin: 8 }
+                  verticalAlignment: TextInput.AlignVCenter
+                  color: root.fg
+                  font.family: Style.font.family
+                  font.pixelSize: 10
+                  selectByMouse: true
+                  clip: true
+                  onTextChanged: root.overlayItemInputInvalid = false
+                  onAccepted: if (root.addOverlayItem(text)) text = ""
+                }
+                T {
+                  anchors { left: parent.left; leftMargin: 8; verticalCenter: parent.verticalCenter }
+                  text: strings.t("overlay.itemPlaceholder")
+                  font.pixelSize: 10
+                  visible: overlayItemInput.text === "" && !overlayItemInput.activeFocus
+                }
+              }
+              RoundChip {
+                box: 28
+                glyph: "＋"
+                tip: strings.t("overlay.add")
+                onHit: if (root.addOverlayItem(overlayItemInput.text)) overlayItemInput.text = ""
+              }
+            }
+            SliderRow {
+              glyph: "󰏰"
+              label: strings.t("overlay.count")
+              value: root.overlayCount
+              minimum: 0; maximum: 200; stepSize: 1; integer: true
+              readout: Commons.I18n.formatNumber(root.overlayCount)
+              onMoved: function(value) { root.previewOverlaySetting("count", value) }
+            }
+            SliderRow {
+              glyph: "󰔚"
+              label: strings.t("overlay.speed")
+              value: root.overlaySpeed
+              minimum: 0.2; maximum: 3; stepSize: 0.1
+              readout: Commons.I18n.formatNumber(root.overlaySpeed, 1) + "×"
+              onMoved: function(value) { root.previewOverlaySetting("speed", value) }
+            }
+            SliderRow {
+              glyph: "󰏰"
+              label: strings.t("overlay.size")
+              value: root.overlaySize
+              minimum: 6; maximum: 96; stepSize: 1; integer: true
+              readout: Commons.I18n.formatNumber(root.overlaySize) + "px"
+              onMoved: function(value) { root.previewOverlaySetting("size", value) }
+            }
+          }
+
           // ---- Displays: pick the screen the pill lives on, jump focus to a
           //      monitor, and see which display is which at a glance.
           Column {
@@ -10288,7 +10864,7 @@ Item {
             text: !root.hasMedia ? "Nothing playing"
               : (root.lyrics && root.lyrics.instrumental ? "Instrumental"
               : (root.lyrics ? "No lyrics found" : "Looking up lyrics…"))
-            font.pixelSize: 13
+            font.pixelSize: 131
           }
         }
 

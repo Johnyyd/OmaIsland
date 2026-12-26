@@ -119,6 +119,11 @@ describe each one in full.
   through a transient systemd user timer, which can be canceled or rescheduled.
 - **Screenshot takeovers**: a new screenshot takes over the pill with its
   thumbnail and file name; tap it to open the image.
+- **Seasonal fullscreen overlay**: snow, sakura, leaves and other particles
+  drift over every attached display, including fullscreen apps, without
+  intercepting clicks or keyboard input. Choose a preset, let it change by
+  month, or add up to 12 emoji/text items or local image files from the
+  Seasonal effects menu inside the Island.
 - **Peek Desktop**: one chip sweeps every non-pinned window of the active
   workspace onto a scratch workspace so the desktop shows through, and puts
   them back afterwards.
@@ -214,7 +219,8 @@ position, focuses one on click, and sets which screen the pill lives on —
 Primary, Focused or a pinned monitor name. The controls card keeps only
 the output, microphone and display sliders, so those controls are not repeated
 there. The wheel moves between menus (battery → Wi-Fi → Bluetooth → weather →
-clocks → agents → notifications → clipboard → timer → displays), wheel up going
+clocks → agents → notifications → clipboard → timer → seasonal effects →
+displays), wheel up going
 to the menu on the right and wheel down back to the left; a sideways wheel or
 two-finger swipe does the same. While the pointer is over a menu or tray list that
 overflows, the wheel scrolls the list instead and stops at its ends; hovering a
@@ -270,6 +276,11 @@ o.bind("SUPER + SHIFT + W", "Weather", "omarchy-shell io.github.tringuyen.island
 o.bind("SUPER + SHIFT + T", "World clock", "omarchy-shell io.github.tringuyen.island menu clocks")
 o.bind("SUPER + SHIFT + A", "AI usage", "omarchy-shell io.github.tringuyen.island menu agents")
 ```
+
+The seasonal overlay can be toggled with `omarchy-shell
+io.github.tringuyen.island overlay`; choose a manual preset with
+`omarchy-shell io.github.tringuyen.island overlaypreset snow` (also `sakura`,
+`halloween`, `leaves`, `hearts` or `stars`).
 
 ## Running apps and the system tray
 
@@ -588,6 +599,14 @@ The plugin reads its own entry in `~/.config/omarchy/shell.json` and follows edi
 | `autoHide` | `true` | Tuck the pill up into the top edge when idle, leaving a 3px sliver, so it does not cover app content. It comes back on its own for a hover on the sliver, any takeover, an empty desktop (the home page has no windows to cover), a new screenshot in `~/Pictures/Screenshots` (or `OMARCHY_SCREENSHOT_DIR`), media starting and track changes. When the lyrics overlay is on but the track has no synced lyrics, or the first synced line has not started, the compact playing pill stays visible instead of tucking. It stays down while you are using it: a panel opened from the controls card holds it open, and a lost hover gets a 700ms grace before the tuck. Set to `false` to keep the pill always visible. |
 | `tuckFullscreen` | `true` | Tuck the pill away while the focused window is full-screen (movie, presentation, game), even if a takeover or focus timer is active, so content is never covered. Hovering the top sliver or opening a menu brings it back as usual; exiting fullscreen briefly reveals it before normal `autoHide` rules resume. Set to `false` to leave full-screen windows under the normal `autoHide` rules. |
 | `screen` | `primary` | Which display the pill lives on when several are attached: `primary` for the monitor at the layout origin (0,0), `focused` to follow the monitor with focus, or a monitor name such as `DP-4` to pin it. Anything else — an unknown name, a typo — falls back to `primary`, and with a single display every choice is that display. Change it from the Displays menu (monitor chip in the clock card's footer, present only with two or more displays); the menu also focuses a display on click. |
+| `overlay` | `false` | Show falling seasonal particles on every attached display. The fullscreen overlay is click-through, takes no keyboard focus and stays visible over fullscreen apps. Toggle it in the Island's Seasonal effects menu or with `overlay` over IPC. |
+| `overlayAuto` | `false` | Choose the seasonal preset by month: snow in December/January, hearts in February, sakura in March/April, stars in May–August, leaves in September/November and Halloween in October. Selecting a preset or editing items switches to manual mode. |
+| `overlayPreset` | `snow` | Active particle preset (`snow`, `sakura`, `halloween`, `leaves`, `hearts`, `stars` or `custom`). Presets are also selectable with `overlaypreset <id>` over IPC. |
+| `overlayItems` | preset-specific | Up to 12 particle entries: text/emoji up to 8 characters, or local image paths (PNG, GIF, WebP, SVG, JPG/JPEG) up to 260 characters. Paths may be `~/...`, absolute or relative to this plugin. |
+| `overlayCount` | preset-specific (`40` for snow) | Number of particles, clamped to 0–200. |
+| `overlaySpeed` | preset-specific (`1` for snow) | Falling speed multiplier, clamped to 0.2–3. |
+| `overlaySize` | preset-specific (`18` for snow) | Shared glyph and image size in pixels; image height uses this size and width follows its aspect ratio. Clamped to 6–96. |
+| `overlayOpacity` | `0.8` | Particle opacity, clamped to 0.1–1. |
 | `lyrics` | `true` | Live lyrics on a fourth card, highlighted in time with the track; tap a line to seek. On unless set to `false`. Looks up supported MPRIS players on `https://lrclib.net` using track metadata; the local mpv IPC player is not looked up. The pill overlay requires synced lyrics. |
 | `sprite` | `true` | The 8-bit sprite at the right edge of the compact pill: it dances whether or not music is playing, for as long as the pill shows it. Set to `false` to hide it (and shrink the pill back). |
 | `spriteSheet` | bundled Zero Two GIF | Custom sprite sheet image; see [Custom sprite sheet](#custom-sprite-sheet). A path that fails to load falls back to the bundled GIF. |

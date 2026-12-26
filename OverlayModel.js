@@ -1,0 +1,192 @@
+var presets = {
+  snow: { items: ["❄️", "⛄"], count: 40, speed: 1, size: 18, color: "#e8f4ff" },
+  sakura: { items: ["🌸"], count: 36, speed: 0.8, size: 20, color: "#ffc0d6" },
+  halloween: { items: ["🎃"], count: 28, speed: 0.7, size: 22, color: "#ff9f43" },
+  leaves: { items: ["🍂"], count: 32, speed: 0.9, size: 20, color: "#e89b54" },
+  hearts: { items: ["💖"], count: 32, speed: 0.8, size: 20, color: "#ff7eb6" },
+  stars: { items: ["✨"], count: 40, speed: 0.65, size: 18, color: "#ffe89a" }
+}
+
+var imageExtension = /\.(?:png|gif|webp|svg|jpe?g)(?:[?#].*)?$/i
+
+function isRecord(value) {
+  return !!value && typeof value === "object" && !Array.isArray(value)
+}
+
+function isImageItem(value) {
+  var item = String(value || "").trim()
+  return item.indexOf("file://") === 0 || imageExtension.test(item)
+}
+
+function normalizeItem(value) {
+  if (typeof value !== "string") return null
+  var item = value.trim()
+  if (item === "") return null
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(item) && item.indexOf("file://") !== 0) return null
+  if (isImageItem(item)) return item.length <= 260 ? item : null
+  return item.length <= 8 ? item : null
+}
+
+function parseItems(value) {
+  if (!Array.isArray(value)) return []
+  var items = []
+  for (var i = 0; i < value.length && items.length < 12; i++) {
+    var item = normalizeItem(value[i])
+    if (item !== null) items.push(item)
+  }
+  return items
+}
+
+function clamp(value, min, max, fallback) {
+  var number = Number(value)
+  if (!isFinite(number)) return fallback
+  return Math.max(min, Math.min(max, number))
+}
+
+function presetForMonth(month) {
+  var m = Math.floor(Number(month))
+  if (m === 12 || m === 1) return "snow"
+  if (m === 2) return "hearts"
+  if (m === 3 || m === 4) return "sakura"
+  if (m >= 5 && m <= 8) return "stars"
+  if (m === 9 || m === 11) return "leaves"
+  if (m === 10) return "halloween"
+  return "snow"
+}
+
+function readConfig(value) {
+  var record = isRecord(value) ? value : {}
+  var presetName = typeof record.overlayPreset === "string" ? record.overlayPreset : "snow"
+  if (presetName !== "custom" && !Object.prototype.hasOwnProperty.call(presets, presetName))
+    presetName = "snow"
+  var base = presets[presetName === "custom" ? "snow" : presetName]
+  var items = Object.prototype.hasOwnProperty.call(record, "overlayItems")
+    ? parseItems(record.overlayItems) : base.items.slice()
+  if (presetName !== "custom" && !sameItems(items, base.items)) presetName = "custom"
+  return {
+    enabled: record.overlay === true,
+    auto: record.overlayAuto === true,
+    preset: presetName,
+    items: items,
+    count: Math.round(clamp(record.overlayCount, 0, 200, base.count)),
+    speed: clamp(record.overlaySpeed, 0.2, 3, base.speed),
+    size: Math.round(clamp(record.overlaySize, 6, 96, base.size)),
+    opacity: clamp(record.overlayOpacity, 0.1, 1, 0.8)
+  }
+}
+
+function sameItems(left, right) {
+  if (left.length !== right.length) return false
+  for (var i = 0; i < left.length; i++) if (left[i] !== right[i]) return false
+  return true
+}
+
+function presetSettings(name) {
+  if (!Object.prototype.hasOwnProperty.call(presets, name)) return null
+  var preset = presets[name]
+  return {
+    overlayPreset: name,
+    overlayItems: preset.items.slice(),
+    overlayCount: preset.count,
+    overlaySpeed: preset.speed,
+    overlaySize: preset.size
+  }
+}
+
+function uniqueImages(items) {
+  var out = []
+  var seen = Object.create(null)
+  var parsed = parseItems(items)
+  for (var i = 0; i < parsed.length; i++) {
+    if (!isImageItem(parsed[i]) || seen[parsed[i]]) continue
+    seen[parsed[i]] = true
+    out.push(parsed[i])
+  }
+  return out
+}
+
+function imageBox(size, sourceWidth, sourceHeight) {
+  var height = Math.max(0, Number(size) || 0)
+  var width = Number(sourceWidth)
+  var sourceH = Number(sourceHeight)
+  var aspect = width > 0 && sourceH > 0 ? width / sourceH : 1
+  return { width: height * aspect, height: height }
+}
+
+function randomValue(random) {
+  var value = typeof random === "function" ? Number(random()) : Math.random()
+  if (!isFinite(value)) return 0.5
+  return Math.max(0, Math.min(0.999999999, value))
+}
+
+function spawn(width, height, count, items, random) {
+  var w = Math.max(0, Number(width) || 0)
+  var h = Math.max(0, Number(height) || 0)
+  var total = Math.round(clamp(count, 0, 200, 0))
+  var itemList = parseItems(items)
+  var particles = []
+  if (itemList.length === 0) return particles
+  for (var i = 0; i < total; i++) {
+    particles.push({
+      x: randomValue(random) * w,
+      y: randomValue(random) * h,
+      vx: (randomValue(random) - 0.5) * 18,
+      vy: 22 + randomValue(random) * 58,
+      phase: randomValue(random) * Math.PI * 2,
+      angle: randomValue(random) * Math.PI * 2,
+      spin: (randomValue(random) - 0.5) * 1.8,
+      itemIndex: Math.floor(randomValue(random) * itemList.length)
+    })
+  }
+  return particles
+}
+
+function step(particles, width, height, deltaSeconds, speed, itemCount, random) {
+  var w = Math.max(0, Number(width) || 0)
+  var h = Math.max(0, Number(height) || 0)
+  var dt = clamp(deltaSeconds, 0, 0.1, 0)
+  var rate = clamp(speed, 0.2, 3, 1)
+  var items = Math.max(0, Math.floor(Number(itemCount) || 0))
+  var current = Array.isArray(particles) ? particles : []
+  if (items === 0) return []
+  var next = []
+  for (var i = 0; i < current.length; i++) {
+    var particle = current[i]
+    if (!particle || typeof particle !== "object") continue
+    var x = Number(particle.x) + Number(particle.vx || 0) * dt
+      + Math.sin(Number(particle.phase || 0)) * 7 * dt
+    var y = Number(particle.y) + Number(particle.vy || 0) * dt * rate
+    var phase = Number(particle.phase || 0) + dt * rate
+    var angle = Number(particle.angle || 0) + Number(particle.spin || 0) * dt * rate
+    var itemIndex = Math.max(0, Math.min(items - 1, Math.floor(Number(particle.itemIndex) || 0)))
+    if (y > h + 96) {
+      x = randomValue(random) * w
+      y = -96
+      itemIndex = Math.floor(randomValue(random) * items)
+    } else if (x < -96) {
+      x = w + 96
+    } else if (x > w + 96) {
+      x = -96
+    }
+    next.push({
+      x: x, y: y, vx: Number(particle.vx || 0), vy: Number(particle.vy || 0),
+      phase: phase, angle: angle, spin: Number(particle.spin || 0), itemIndex: itemIndex
+    })
+  }
+  return next
+}
+
+if (typeof module !== "undefined") {
+  module.exports = {
+    presets: presets,
+    isImageItem: isImageItem,
+    parseItems: parseItems,
+    presetForMonth: presetForMonth,
+    readConfig: readConfig,
+    presetSettings: presetSettings,
+    uniqueImages: uniqueImages,
+    imageBox: imageBox,
+    spawn: spawn,
+    step: step
+  }
+}

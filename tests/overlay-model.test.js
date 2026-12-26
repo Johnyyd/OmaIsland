@@ -1,0 +1,108 @@
+const test = require("node:test")
+const assert = require("node:assert/strict")
+const Overlay = require("../OverlayModel.js")
+
+test("reads defaults and clamps flat shell settings", () => {
+  assert.deepEqual(Overlay.readConfig({}), {
+    enabled: false,
+    auto: false,
+    preset: "snow",
+    items: ["❄️", "⛄"],
+    count: 40,
+    speed: 1,
+    size: 18,
+    opacity: 0.8
+  })
+  assert.deepEqual(
+    (({ count, speed, size, opacity }) => ({ count, speed, size, opacity }))(
+      Overlay.readConfig({
+        overlayCount: 999,
+        overlaySpeed: 0,
+        overlaySize: -5,
+        overlayOpacity: 2
+      })
+    ),
+    { count: 200, speed: 0.2, size: 6, opacity: 1 }
+  )
+  assert.equal(Overlay.readConfig({ overlay: true, overlayAuto: true }).enabled, true)
+  assert.equal(Overlay.readConfig({ overlayAuto: true }).auto, true)
+})
+
+test("maps each month to its seasonal preset", () => {
+  assert.deepEqual(
+    Array.from({ length: 12 }, (_, i) => Overlay.presetForMonth(i + 1)),
+    ["snow", "hearts", "sakura", "sakura", "stars", "stars",
+      "stars", "stars", "leaves", "halloween", "leaves", "snow"]
+  )
+  assert.equal(Overlay.presetForMonth(0), "snow")
+  assert.equal(Overlay.presetForMonth(13), "snow")
+})
+
+test("recognizes image paths and bounds custom items", () => {
+  for (const extension of ["png", "gif", "webp", "svg", "jpg", "jpeg"]) {
+    assert.equal(Overlay.isImageItem(`/tmp/particle.${extension}`), true)
+  }
+  assert.equal(Overlay.isImageItem("file:///tmp/particle"), true)
+  assert.equal(Overlay.isImageItem("❄️"), false)
+  assert.deepEqual(
+    Overlay.parseItems([" snow ", "❄️", "/a.gif", "", "123456789", "x".repeat(261), "https://example.org/x.gif"]),
+    ["snow", "❄️", "/a.gif"]
+  )
+  assert.equal(Overlay.parseItems(Array.from({ length: 15 }, (_, i) => String(i))).length, 12)
+  assert.deepEqual(Overlay.parseItems("not-an-array"), [])
+})
+
+test("marks hand-edited items as custom and deduplicates image sources", () => {
+  assert.equal(Overlay.readConfig({ overlayItems: ["🍁"] }).preset, "custom")
+  assert.deepEqual(
+    Overlay.uniqueImages(["/a.gif", "❄️", "/a.gif", "file:///b.png"]),
+    ["/a.gif", "file:///b.png"]
+  )
+  assert.deepEqual(Overlay.presetSettings("sakura"), {
+    overlayPreset: "sakura",
+    overlayItems: ["🌸"],
+    overlayCount: 36,
+    overlaySpeed: 0.8,
+    overlaySize: 20
+  })
+  assert.equal(Overlay.presetSettings("unknown"), null)
+})
+
+test("keeps image height shared and preserves its aspect ratio", () => {
+  assert.deepEqual(Overlay.imageBox(18, 320, 160), { width: 36, height: 18 })
+  assert.deepEqual(Overlay.imageBox(24, 0, 0), { width: 24, height: 24 })
+})
+
+test("spawns deterministic particles and steps their motion", () => {
+  const values = [0.25, 0.5, 0.1, 0.5, 0.75, 0.5, 0.2, 0.9]
+  let i = 0
+  const random = () => values[i++ % values.length]
+  const particles = Overlay.spawn(200, 100, 1, ["❄️", "🌸"], random)
+  assert.deepEqual(particles, [{
+    x: 50,
+    y: 50,
+    vx: -7.2,
+    vy: 51,
+    phase: Math.PI * 1.5,
+    angle: Math.PI,
+    spin: -0.54,
+    itemIndex: 1
+  }])
+  const moved = Overlay.step(particles, 200, 100, 0.1, 1, 2, () => 0.5)
+  assert.equal(moved.length, 1)
+  assert.ok(moved[0].y > particles[0].y)
+  assert.ok(moved[0].x < particles[0].x)
+  assert.notEqual(moved[0].angle, particles[0].angle)
+})
+
+test("respawns particles below the screen and handles empty inputs", () => {
+  const fallen = [{
+    x: 10, y: 200, vx: 0, vy: 100, phase: 0, angle: 0, spin: 0, itemIndex: 0
+  }]
+  const respawned = Overlay.step(fallen, 100, 100, 0.1, 1, 2, () => 0.75)
+  assert.equal(respawned[0].x, 75)
+  assert.equal(respawned[0].y, -96)
+  assert.equal(respawned[0].itemIndex, 1)
+  assert.deepEqual(Overlay.spawn(100, 100, 10, [], () => 0), [])
+  assert.deepEqual(Overlay.step(fallen, 100, 100, 0.1, 1, 0, () => 0), [])
+})
