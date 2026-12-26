@@ -54,6 +54,24 @@ test("ids are never settings and inputs are not mutated", () => {
   assert.equal(result.cache.id, undefined)
 })
 
+test("merging one setting preserves custom overlay values and ignores ids", () => {
+  const current = {
+    id: "io.github.tringuyen.island",
+    overlayPreset: "custom",
+    overlayItems: ["/home/user/seasonal.gif", "✦"],
+    overlayCount: 40,
+    opacity: 0.8
+  }
+  const next = Settings.merge(current, { overlayCount: 65, id: "other.plugin" })
+  assert.deepEqual(next, {
+    overlayPreset: "custom",
+    overlayItems: ["/home/user/seasonal.gif", "✦"],
+    overlayCount: 65,
+    opacity: 0.8
+  })
+  assert.equal(current.overlayCount, 40)
+})
+
 test("nested values survive the round trip", () => {
   const clocks = [{ label: "NYC", tz: "America/New_York" }]
   const first = Settings.fill({ id: "p", clocks }, {})

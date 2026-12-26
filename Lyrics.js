@@ -154,8 +154,12 @@ function build(record, key) {
   var plain = String(record.plainLyrics || "")
   if (synced.length > 100000) synced = synced.slice(0, 100000)
   if (plain.length > 20000) plain = plain.slice(0, 20000)
+  if (synced.trim() === "♪") synced = ""
+  if (plain.trim() === "♪") plain = ""
   var lines = synced ? parseSynced(synced) : []
   if (lines.length > 300) lines = lines.slice(0, 300)
+  if (lines.length && lines.every(function(line) { return line.text.trim() === "♪" }))
+    lines = []
   var instrumental = record.instrumental === true
   return {
     lines: lines,
