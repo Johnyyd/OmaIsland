@@ -20,7 +20,7 @@ Item {
       id: trayHeaderRow
       anchors { left: parent.left; right: trayClose.left; rightMargin: 10; verticalCenter: parent.verticalCenter }
       spacing: 8
-      IconBtn { host: root;
+      IconBtn { host: trayMenuRoot.host;
         id: trayBack
         visible: host.trayMenuDepth > 0
         box: 24
@@ -28,14 +28,14 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
         onHit: host.leaveTraySubmenu()
       }
-      T { host: root;
+      T { host: trayMenuRoot.host;
         width: trayHeaderRow.width - (host.trayMenuDepth > 0 ? 32 : 0)
         text: host.trayMenuTitle
         elide: Text.ElideRight
         color: host.fg; font.pixelSize: 13; font.bold: true
       }
     }
-    IconBtn { host: root;
+    IconBtn { host: trayMenuRoot.host;
       id: trayClose
       box: 24
       glyph: "󰅖"
@@ -45,7 +45,7 @@ Item {
     }
   }
 
-  ListFlickable { host: root;
+  ListFlickable { host: trayMenuRoot.host;
     id: trayMenuList
     x: 14; y: 50; width: parent.width - 28
     height: Math.max(0, parent.height - 62)
@@ -72,7 +72,7 @@ Item {
           border.width: current ? 0 : 1
           border.color: selected && !current ? host.fg
             : Qt.rgba(host.dim.r, host.dim.g, host.dim.b, 0.35)
-          T { host: root;
+          T { host: trayMenuRoot.host;
             anchors.centerIn: parent
             text: modelData.text
             color: current ? "#000000" : host.fg
@@ -118,7 +118,7 @@ Item {
             radius: 6
             color: (trayEntryMouse.containsMouse || host.trayNavIndex === index) && modelData.enabled ? host.chip : "transparent"
           }
-          G { host: root;
+          G { host: trayMenuRoot.host;
             visible: !modelData.isSeparator && modelData.buttonType !== QsMenuButtonType.None
             width: 18
             anchors { left: parent.left; leftMargin: 4; verticalCenter: parent.verticalCenter }
@@ -126,7 +126,7 @@ Item {
             text: modelData.checkState === Qt.Checked ? "󰄬" : ""
             font.pixelSize: 11
           }
-          G { host: root;
+          G { host: trayMenuRoot.host;
             id: trayRowGlyph
             visible: !modelData.isSeparator && String(modelData.glyph || "") !== ""
             width: 18
@@ -145,7 +145,7 @@ Item {
             sourceSize.height: 30
             source: String(modelData.icon || "")
           }
-          T { host: root;
+          T { host: trayMenuRoot.host;
             visible: !modelData.isSeparator
             anchors {
               left: parent.left
@@ -161,7 +161,7 @@ Item {
             elide: Text.ElideRight
             color: host.fg; font.pixelSize: 11
           }
-          G { host: root;
+          G { host: trayMenuRoot.host;
             id: traySubmenuGlyph
             visible: !modelData.isSeparator && modelData.hasChildren
             anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
@@ -184,7 +184,7 @@ Item {
             visible: !modelData.isSeparator && !!modelData.isWindowRow
             width: 24; height: parent.height
             anchors { right: parent.right; rightMargin: 2; verticalCenter: parent.verticalCenter }
-            G { host: root;
+            G { host: trayMenuRoot.host;
               anchors.centerIn: parent
               text: "󰅖"
               color: trayRowCloseMouse.containsMouse ? host.urgent : host.dim
@@ -207,7 +207,7 @@ Item {
             visible: !modelData.isSeparator && !!modelData.isWindowRow
             width: 24; height: parent.height
             anchors { right: parent.right; rightMargin: 28; verticalCenter: parent.verticalCenter }
-            G { host: root;
+            G { host: trayMenuRoot.host;
               anchors.centerIn: parent
               text: "󰅂"
               color: trayRowActionsMouse.containsMouse ? host.fg : host.dim
@@ -236,7 +236,7 @@ Item {
   visible: opacity > 0
   Behavior on opacity { NumberAnimation { duration: Style.duration(160) } }
 
-  T { host: root;
+  T { host: trayMenuRoot.host;
     x: 18; y: 12
     width: parent.width - 36 - overlayChip.width - (host.hasSyncedLines ? offsetGroup.width + 18 : 10)
     text: host.hasMedia ? (host.player.trackArtist !== "" ? host.player.trackArtist + " — " + host.player.trackTitle : host.player.trackTitle) : ""
@@ -251,7 +251,7 @@ Item {
     Rectangle {
       width: 24; height: 24; radius: 12
       color: host.chip
-      T { host: root; anchors.centerIn: parent; text: "−"; color: host.fg; font.pixelSize: 13 }
+      T { host: trayMenuRoot.host; anchors.centerIn: parent; text: "−"; color: host.fg; font.pixelSize: 13 }
       MouseArea {
         anchors.fill: parent
         cursorShape: Qt.PointingHandCursor
@@ -266,7 +266,7 @@ Item {
       color: "transparent"
       border.width: 1
       border.color: Qt.rgba(host.dim.r, host.dim.g, host.dim.b, 0.55)
-      T { host: root;
+      T { host: trayMenuRoot.host;
         anchors.centerIn: parent
         text: host.lyricsOffsetLabel()
         color: host.lyricsOffset !== 0 ? host.fg : host.dim
@@ -284,7 +284,7 @@ Item {
     Rectangle {
       width: 24; height: 24; radius: 12
       color: host.chip
-      T { host: root; anchors.centerIn: parent; text: "+"; color: host.fg; font.pixelSize: 13 }
+      T { host: trayMenuRoot.host; anchors.centerIn: parent; text: "+"; color: host.fg; font.pixelSize: 13 }
       MouseArea {
         anchors.fill: parent
         cursorShape: Qt.PointingHandCursor
@@ -302,7 +302,7 @@ Item {
     color: host.lyricsOverlayOn ? host.chip : "transparent"
     border.width: 1
     border.color: host.lyricsOverlayOn ? host.fg : Qt.rgba(host.dim.r, host.dim.g, host.dim.b, 0.55)
-    T { host: root;
+    T { host: trayMenuRoot.host;
       id: overlayChipLabel
       anchors.centerIn: parent
       text: (host.lyricsOverlayOn ? "✓ " : "") + strings.t("lyrics.overlay")
@@ -330,7 +330,7 @@ Item {
       Behavior on y { NumberAnimation { duration: Style.duration(160); easing.type: Easing.OutCubic } }
       Repeater {
         model: host.hasSyncedLines && host.page === host.lyricsPage ? host.lyrics.lines : []
-        delegate: T { host: root;
+        delegate: T { host: trayMenuRoot.host;
           required property int index
           required property var modelData
           readonly property int dist: Math.abs(index - host.lyricIndex)
@@ -358,14 +358,14 @@ Item {
 
   // Plain lyrics when the track has no timestamps, then placeholders
   // for instrumental tracks, misses and idle.
-  T { host: root;
+  T { host: trayMenuRoot.host;
     x: 18; y: 30; width: parent.width - 36; height: parent.height - 56
     visible: !host.hasSyncedLines && host.hasPlainLines
     text: host.lyrics ? host.lyrics.plain : ""
     wrapMode: Text.Wrap
     color: host.fg
   }
-  T { host: root;
+  T { host: trayMenuRoot.host;
     anchors.centerIn: parent
     visible: !host.hasSyncedLines && !host.hasPlainLines
     text: !host.hasMedia ? "Nothing playing"
@@ -415,13 +415,13 @@ Row {
     Row {
       anchors.centerIn: parent
       spacing: 3
-      G { host: root;
+      G { host: trayMenuRoot.host;
         text: host.batteryGlyph
         color: host.batteryFraction <= 0.15 ? host.urgent : host.fg
         font.pixelSize: 14
         anchors.verticalCenter: parent.verticalCenter
       }
-      T { host: root;
+      T { host: trayMenuRoot.host;
         visible: host.batteryPresent
         text: Commons.I18n.formatNumber(Math.round(host.batteryFraction * 100)) + "%"
         color: host.fg; font.pixelSize: 10
@@ -435,7 +435,7 @@ Row {
       onClicked: host.toggleSettingsMenu("battery")
     }
   }
-  RoundChip { host: root;
+  RoundChip { host: trayMenuRoot.host;
     box: 24
     glyph: host.ethernetConnected ? "󰈀"
       : (host.connectedWifi ? "󰤨" : (Networking.wifiEnabled ? "󰤭" : "󰤮"))
@@ -445,7 +445,7 @@ Row {
       : "Wi-Fi settings"
     onHit: host.toggleSettingsMenu("wifi")
   }
-  RoundChip { host: root;
+  RoundChip { host: trayMenuRoot.host;
     box: 24
     glyph: host.btConnectedName !== "" ? "󰂱" : (host.btAdapter && host.btAdapter.enabled ? "󰂯" : "󰂲")
     ink: host.btAdapter && host.btAdapter.enabled ? host.fg : host.dim

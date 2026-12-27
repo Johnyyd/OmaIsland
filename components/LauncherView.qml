@@ -20,7 +20,7 @@ Item {
     id: launcherHeader
     x: 0; y: 0; width: parent.width; height: 58
 
-    IconBtn { host: root;
+    IconBtn { host: launcherViewRoot.host;
       id: launcherMenuBack
       anchors { left: parent.left; leftMargin: 14; verticalCenter: parent.verticalCenter }
       visible: host.launcherMenuCanGoBack()
@@ -34,7 +34,7 @@ Item {
       }
     }
 
-    G { host: root;
+    G { host: launcherViewRoot.host;
       id: launcherSearchGlyph
       anchors {
         left: parent.left
@@ -52,7 +52,7 @@ Item {
       anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }
       spacing: 4
 
-      IconBtn { host: root;
+      IconBtn { host: launcherViewRoot.host;
         visible: host.launcherQuery !== ""
         box: 26
         glyph: "󰅖"
@@ -66,7 +66,7 @@ Item {
       Rectangle {
         width: 36; height: 20; radius: 10
         color: launcherEsc.containsMouse ? host.chip : Qt.rgba(host.fg.r, host.fg.g, host.fg.b, 0.06)
-        T { host: root;
+        T { host: launcherViewRoot.host;
           anchors.centerIn: parent
           text: "esc"
           font.pixelSize: 9
@@ -130,7 +130,7 @@ Item {
       }
     }
 
-    T { host: root;
+    T { host: launcherViewRoot.host;
       anchors.fill: launcherInput
       verticalAlignment: Text.AlignVCenter
       visible: !launcherInput.text && !launcherInput.preeditText
@@ -224,13 +224,13 @@ Item {
           verticalCenter: parent.verticalCenter
         }
         spacing: 1
-        T { host: root;
+        T { host: launcherViewRoot.host;
           width: parent.width
           text: launcherRow.modelData.title || ""
           elide: Text.ElideRight
           color: host.fg; font.pixelSize: 13; font.bold: true
         }
-        T { host: root;
+        T { host: launcherViewRoot.host;
           width: parent.width
           text: launcherRow.modelData.subtitle || ""
           elide: Text.ElideRight
@@ -238,7 +238,7 @@ Item {
         }
       }
 
-      T { host: root;
+      T { host: launcherViewRoot.host;
         id: launcherKind
         anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }
         visible: !host.launcherMenuView
@@ -256,7 +256,7 @@ Item {
         font.pixelSize: 9
       }
 
-      G { host: root;
+      G { host: launcherViewRoot.host;
         id: launcherChevron
         anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }
         visible: host.launcherMenuView && Number(launcherRow.modelData.childCount || 0) > 0
@@ -277,7 +277,7 @@ Item {
     }
   }
 
-  T { host: root;
+  T { host: launcherViewRoot.host;
     anchors.centerIn: launcherList
     visible: host.launcherResults.length === 0
     text: strings.t("launcher.noResults")
@@ -287,14 +287,14 @@ Item {
   Item {
     anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: 18; rightMargin: 18; bottomMargin: 8 }
     height: 20
-    T { host: root;
+    T { host: launcherViewRoot.host;
       anchors.verticalCenter: parent.verticalCenter
       text: host.launcherMenuView
         ? strings.t("launcher.menuHint")
         : strings.t("launcher.hint")
       font.pixelSize: 10
     }
-    T { host: root;
+    T { host: launcherViewRoot.host;
       anchors { right: parent.right; verticalCenter: parent.verticalCenter }
       text: host.launcherSearching ? strings.t("launcher.searching")
         : strings.t("launcher.results").arg(host.launcherResults.length)

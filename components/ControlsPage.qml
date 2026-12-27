@@ -15,7 +15,7 @@ Column {
   visible: opacity > 0
   Behavior on opacity { NumberAnimation { duration: Style.duration(160) } }
 
-  SliderRow { host: root;
+  SliderRow { host: controlsPageRoot.host;
     glyph: host.volGlyph()
     label: "Output"
     value: Math.max(0, host.vol)
@@ -44,14 +44,14 @@ Column {
           radius: 6
           color: sinkRowMouse.containsMouse ? host.chip : "transparent"
         }
-        G { host: root;
+        G { host: controlsPageRoot.host;
           x: 2; width: 18
           anchors.verticalCenter: parent.verticalCenter
           horizontalAlignment: Text.AlignHCenter
           text: isDefault ? "󰄬" : ""
           color: host.fg; font.pixelSize: 11
         }
-        G { host: root;
+        G { host: controlsPageRoot.host;
           x: 22; width: 18
           anchors.verticalCenter: parent.verticalCenter
           horizontalAlignment: Text.AlignHCenter
@@ -59,14 +59,14 @@ Column {
           color: isDefault ? host.fg : host.dim
           font.pixelSize: 13
         }
-        T { host: root;
+        T { host: controlsPageRoot.host;
           x: 44; width: parent.width - 44 - 52
           anchors.verticalCenter: parent.verticalCenter
           text: String(modelData.description || modelData.nickname || modelData.name || "")
           elide: Text.ElideRight
           color: isDefault ? host.fg : host.dim
         }
-        T { host: root;
+        T { host: controlsPageRoot.host;
           anchors { right: parent.right; verticalCenter: parent.verticalCenter }
           text: modelData.audio && modelData.audio.muted ? "Muted"
             : (modelData.audio ? Math.round(modelData.audio.volume * 100) + "%" : "")
@@ -92,7 +92,7 @@ Column {
     spacing: 2
     Item {
       width: parent.width; height: 16
-      T { host: root;
+      T { host: controlsPageRoot.host;
         anchors.verticalCenter: parent.verticalCenter
         text: "Applications"
         color: host.dim
@@ -107,7 +107,7 @@ Column {
         readonly property var audio: modelData.node ? modelData.node.audio : null
         readonly property bool muted: audio ? audio.muted : false
         width: parent.width; height: 30
-        G { host: root;
+        G { host: controlsPageRoot.host;
           x: 0; width: 22
           anchors.verticalCenter: parent.verticalCenter
           text: modelData.isInput ? (streamRow.muted ? "󰍭" : "󰍬")
@@ -132,7 +132,7 @@ Column {
             asynchronous: true
             visible: status === Image.Ready && String(source || "").length > 0
           }
-          G { host: root;
+          G { host: controlsPageRoot.host;
             anchors.centerIn: parent
             visible: !streamIconImg.visible
             text: "󰀻"
@@ -148,7 +148,7 @@ Column {
             onClicked: host.activateAudioStream(streamRow.modelData)
           }
         }
-        T { host: root;
+        T { host: controlsPageRoot.host;
           x: 46; width: 100
           anchors.verticalCenter: parent.verticalCenter
           text: modelData.app
@@ -164,7 +164,7 @@ Column {
           onMoved: function(v) { if (streamRow.audio) streamRow.audio.volume = v }
           onRightClicked: if (streamRow.audio) streamRow.audio.muted = !streamRow.audio.muted
         }
-        T { host: root;
+        T { host: controlsPageRoot.host;
           width: 42; horizontalAlignment: Text.AlignRight
           anchors { right: parent.right; verticalCenter: parent.verticalCenter }
           text: streamRow.muted ? "Muted"
@@ -177,7 +177,7 @@ Column {
     Item {
       visible: host.audioStreamExtra > 0
       width: parent.width; height: 20
-      T { host: root;
+      T { host: controlsPageRoot.host;
         anchors.verticalCenter: parent.verticalCenter
         text: "+" + host.audioStreamExtra + " more applications"
         color: host.dim
@@ -191,7 +191,7 @@ Column {
     }
   }
 
-  SliderRow { host: root;
+  SliderRow { host: controlsPageRoot.host;
     visible: host.source !== null
     height: visible ? 30 : 0
     glyph: host.micMuted ? "󰍭" : "󰍬"
@@ -222,14 +222,14 @@ Column {
           radius: 6
           color: srcRowMouse.containsMouse ? host.chip : "transparent"
         }
-        G { host: root;
+        G { host: controlsPageRoot.host;
           x: 2; width: 18
           anchors.verticalCenter: parent.verticalCenter
           horizontalAlignment: Text.AlignHCenter
           text: isDefault ? "󰄬" : ""
           color: host.fg; font.pixelSize: 11
         }
-        G { host: root;
+        G { host: controlsPageRoot.host;
           x: 22; width: 18
           anchors.verticalCenter: parent.verticalCenter
           horizontalAlignment: Text.AlignHCenter
@@ -237,14 +237,14 @@ Column {
           color: isDefault ? host.fg : host.dim
           font.pixelSize: 13
         }
-        T { host: root;
+        T { host: controlsPageRoot.host;
           x: 44; width: parent.width - 44 - 52
           anchors.verticalCenter: parent.verticalCenter
           text: String(modelData.description || modelData.nickname || modelData.name || "")
           elide: Text.ElideRight
           color: isDefault ? host.fg : host.dim
         }
-        T { host: root;
+        T { host: controlsPageRoot.host;
           anchors { right: parent.right; verticalCenter: parent.verticalCenter }
           text: modelData.audio && modelData.audio.muted ? "Muted"
             : (modelData.audio ? Math.round(modelData.audio.volume * 100) + "%" : "")
@@ -261,7 +261,7 @@ Column {
     }
   }
 
-  SliderRow { host: root;
+  SliderRow { host: controlsPageRoot.host;
     visible: host.brightnessAvailable
     height: visible ? 30 : 0
     glyph: "󰃠"
@@ -286,14 +286,14 @@ Column {
         readonly property bool isPower: modelData.id === "omarchy.power"
         width: isPower && host.batteryPresent ? 26 + 8 + powerText.implicitWidth : 26
         height: 26
-        RoundChip { host: root;
+        RoundChip { host: controlsPageRoot.host;
           id: powerChip
           box: 26
           glyph: isPower && host.batteryPresent ? host.batteryGlyph : modelData.glyph
           tip: modelData.label + " panel"
           onHit: host.openPanel(modelData.id)
         }
-        T { host: root;
+        T { host: controlsPageRoot.host;
           id: powerText
           visible: isPower && host.batteryPresent
           anchors { left: powerChip.right; leftMargin: 8; verticalCenter: parent.verticalCenter }
@@ -312,7 +312,7 @@ Column {
     visible: host.barWidgets.length > 0
     width: parent.width
     height: visible ? pluginsFlow.implicitHeight : 0
-    T { host: root;
+    T { host: controlsPageRoot.host;
       id: pluginsCaption
       anchors.verticalCenter: parent.verticalCenter
       text: "Plugins"
@@ -324,7 +324,7 @@ Column {
       spacing: 8
       Repeater {
         model: host.barWidgets
-        delegate: RoundChip { host: root;
+        delegate: RoundChip { host: controlsPageRoot.host;
           required property var modelData
           box: 26
           glyph: modelData.glyph
@@ -341,7 +341,7 @@ Column {
   Item {
     visible: host.trayRowVisible
     width: parent.width; height: visible ? 28 : 0
-    T { host: root; id: trayCaption; anchors.verticalCenter: parent.verticalCenter; text: "Apps"; font.pixelSize: 10 }
+    T { host: controlsPageRoot.host; id: trayCaption; anchors.verticalCenter: parent.verticalCenter; text: "Apps"; font.pixelSize: 10 }
     Row {
       anchors { left: trayCaption.right; leftMargin: 12; right: parent.right; verticalCenter: parent.verticalCenter }
       spacing: 6
@@ -352,12 +352,12 @@ Column {
           width: 28; height: 28; radius: 8
           color: trayChip.containsMouse ? host.chip : "transparent"
           Behavior on color { ColorAnimation { duration: Style.duration(80) } }
-          TrayGlyph { host: root;
+          TrayGlyph { host: controlsPageRoot.host;
             id: appRowGlyph
             visible: String(modelData.icon || "").length > 0
             anchors.centerIn: parent; width: 17; height: 17; icon: modelData.icon
           }
-          G { host: root;
+          G { host: controlsPageRoot.host;
             visible: !appRowGlyph.visible
             anchors.centerIn: parent
             text: modelData.glyph || "󰀻"
@@ -394,7 +394,7 @@ Column {
         visible: host.trayOverflow > 0
         width: 28; height: 28; radius: 8
         color: overflowMouse.containsMouse ? host.chip : "transparent"
-        T { host: root; anchors.centerIn: parent; text: "+" + host.trayOverflow; font.pixelSize: 10 }
+        T { host: controlsPageRoot.host; anchors.centerIn: parent; text: "+" + host.trayOverflow; font.pixelSize: 10 }
         MouseArea {
           id: overflowMouse
           anchors.fill: parent; hoverEnabled: true
