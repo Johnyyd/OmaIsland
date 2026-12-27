@@ -28,6 +28,7 @@ Item {
         { g: "󰍔", n: "Peek desktop", peek: true }
       ]
       delegate: RoundChip {
+        host: systemPageRoot.host
         required property var modelData
         box: 40
         glyphSize: 18
@@ -49,8 +50,8 @@ Item {
 
     Item {
       width: (parent.width - 28) / 3; height: parent.height
-      T { text: "CPU"; font.pixelSize: 10 }
-      T { anchors.right: parent.right; text: Math.round(host.cpuNow * 100) + "%"; color: host.fg; font.pixelSize: 11; font.bold: true }
+      T { host: systemPageRoot.host; text: "CPU"; font.pixelSize: 10 }
+      T { host: systemPageRoot.host; anchors.right: parent.right; text: Math.round(host.cpuNow * 100) + "%"; color: host.fg; font.pixelSize: 11; font.bold: true }
       Row {
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
         height: 32
@@ -76,8 +77,8 @@ Item {
 
     Item {
       width: (parent.width - 28) / 3; height: parent.height
-      T { text: "RAM"; font.pixelSize: 10 }
-      T { anchors.right: parent.right; text: host.memNow + "%"; color: host.fg; font.pixelSize: 11; font.bold: true }
+      T { host: systemPageRoot.host; text: "RAM"; font.pixelSize: 10 }
+      T { host: systemPageRoot.host; anchors.right: parent.right; text: host.memNow + "%"; color: host.fg; font.pixelSize: 11; font.bold: true }
       Rectangle {
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom; bottomMargin: 12 }
         height: 8; radius: 4; color: host.chip
@@ -92,12 +93,12 @@ Item {
 
     Item {
       width: (parent.width - 28) / 3; height: parent.height
-      T { text: "NET"; font.pixelSize: 10 }
+      T { host: systemPageRoot.host; text: "NET"; font.pixelSize: 10 }
       Column {
         anchors { right: parent.right; bottom: parent.bottom }
         spacing: 3
-        T { anchors.right: parent.right; text: "↓ " + host.rate(host.rxRate); color: host.fg; font.pixelSize: 11 }
-        T { anchors.right: parent.right; text: "↑ " + host.rate(host.txRate); font.pixelSize: 11 }
+        T { host: systemPageRoot.host; anchors.right: parent.right; text: "↓ " + host.rate(host.rxRate); color: host.fg; font.pixelSize: 11 }
+        T { host: systemPageRoot.host; anchors.right: parent.right; text: "↑ " + host.rate(host.txRate); font.pixelSize: 11 }
       }
     }
   }
@@ -108,12 +109,12 @@ Item {
     visible: opacity > 0 && host.driveRows.length > 0
     x: 18; y: 128; width: parent.width - 36; height: visible ? 14 : 0
     Behavior on opacity { NumberAnimation { duration: Style.duration(160) } }
-    T {
+    T { host: systemPageRoot.host;
       anchors.verticalCenter: parent.verticalCenter
       text: strings.t("storage.title").toUpperCase()
       font.pixelSize: 9
     }
-    T {
+    T { host: systemPageRoot.host;
       visible: host.driveRows.length > host.drivesShown
       anchors { right: parent.right; verticalCenter: parent.verticalCenter }
       text: strings.t("storage.more").arg(host.driveRows.length - host.drivesShown)
@@ -132,20 +133,20 @@ Item {
       delegate: Item {
         required property var modelData
         width: parent.width; height: 36
-        G {
+        G { host: systemPageRoot.host;
           anchors { left: parent.left; top: parent.top }
           text: host.storageGlyph(modelData)
           color: modelData.mounted ? host.fg : host.dim
           font.pixelSize: 13
         }
-        T {
+        T { host: systemPageRoot.host;
           x: 22; y: 0; width: parent.width - 22 - 130
           text: modelData.mounted ? modelData.mount : modelData.name
           elide: Text.ElideRight
           color: modelData.mounted ? host.fg : host.dim
           font.pixelSize: 10; font.bold: modelData.mounted
         }
-        T {
+        T { host: systemPageRoot.host;
           anchors { right: parent.right; top: parent.top }
           text: host.storageRight(modelData)
           color: host.fg; font.pixelSize: 10
@@ -160,7 +161,7 @@ Item {
             Behavior on width { NumberAnimation { duration: Style.duration(220); easing.type: Easing.OutCubic } }
           }
         }
-        T {
+        T { host: systemPageRoot.host;
           x: 22; y: 25; width: parent.width - 22
           text: host.storageDetail(modelData)
           elide: Text.ElideRight
@@ -187,7 +188,7 @@ Item {
     opacity: view.card2 ? 1 : 0
     visible: opacity > 0
     Behavior on opacity { NumberAnimation { duration: Style.duration(160) } }
-    T { id: opLabel; anchors.verticalCenter: parent.verticalCenter; text: "Opacity"; font.pixelSize: 10 }
+    T { host: systemPageRoot.host; id: opLabel; anchors.verticalCenter: parent.verticalCenter; text: "Opacity"; font.pixelSize: 10 }
     Item {
       id: opTrack
       anchors.verticalCenter: parent.verticalCenter
@@ -222,7 +223,7 @@ Item {
         onCanceled: if (host.dragOpacity >= 0) host.saveOpacity(host.dragOpacity)
       }
     }
-    T { id: opValue; anchors.verticalCenter: parent.verticalCenter; width: 30; horizontalAlignment: Text.AlignRight; text: Math.round(host.bodyOpacity * 100) + "%"; color: host.fg; font.pixelSize: 11 }
+    T { host: systemPageRoot.host; id: opValue; anchors.verticalCenter: parent.verticalCenter; width: 30; horizontalAlignment: Text.AlignRight; text: Math.round(host.bodyOpacity * 100) + "%"; color: host.fg; font.pixelSize: 11 }
     WheelHandler {
       acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
       orientation: Qt.Vertical

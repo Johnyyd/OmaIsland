@@ -7379,6 +7379,86 @@ Item {
         // ---- Hidden settings menu, outside the page carousel.
         SettingsMenu { id: settingsMenu; host: root; strings: strings; pill: pill }
         TrayMenu { id: trayMenu; host: root; strings: strings }
+        LyricsPage { id: lyricsPage; host: root; strings: strings }
+        // Page dots, shared by both cards; click to switch.
+        Row {
+          anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 7 }
+          spacing: 6
+          opacity: root.takeover === "" && root.expanded && !root.settingsMenuOpen && !root.trayMenuOpen && !root.launcherOpen ? 1 : 0
+          visible: opacity > 0
+          Behavior on opacity { NumberAnimation { duration: Style.duration(160) } }
+          Repeater {
+            model: root.pageCount
+            delegate: Rectangle {
+              required property int index
+              width: root.page === index ? 14 : 5; height: 5; radius: 2.5
+              color: root.page === index ? root.fg : root.dim
+              Behavior on width { NumberAnimation { duration: Style.duration(130); easing.type: Easing.OutCubic } }
+              MouseArea {
+                anchors.fill: parent; anchors.margins: -6
+                hoverEnabled: true
+                onEntered: root.showTip(["Now playing", "Controls", "System info", "Lyrics"][index] || "", parent)
+                onExited: root.hideTip(parent)
+                onClicked: root.page = index
+              }
+            }
+          }
+        }
+
+        // Shortcuts are part of the island surface, not the bar.
+        Row {
+          id: settingsShortcutButtons
+          x: parent.width - width - 16
+          y: 14
+          width: root.batteryPresent ? 110 : 52; height: 24
+          spacing: 4
+          z: 10
+          visible: root.takeover === "" && root.expanded && !root.settingsMenuOpen && !root.trayMenuOpen && !root.launcherOpen && root.page === 0
+          Rectangle {
+            width: 54; height: 24; radius: 12; color: root.chip
+            visible: root.batteryPresent
+            Row {
+              anchors.centerIn: parent
+              spacing: 3
+              G { host: root;
+                text: root.batteryGlyph
+                color: root.batteryFraction <= 0.15 ? root.urgent : root.fg
+                font.pixelSize: 14
+                anchors.verticalCenter: parent.verticalCenter
+              }
+              T { host: root;
+                visible: root.batteryPresent
+                text: Commons.I18n.formatNumber(Math.round(root.batteryFraction * 100)) + "%"
+                color: root.fg; font.pixelSize: 10
+                anchors.verticalCenter: parent.verticalCenter
+              }
+            }
+            MouseArea {
+              anchors.fill: parent; hoverEnabled: true
+              onEntered: root.showTip(strings.t("battery.title") + " settings", parent)
+              onExited: root.hideTip(parent)
+              onClicked: root.toggleSettingsMenu("battery")
+            }
+          }
+          RoundChip { host: root;
+            box: 24
+            glyph: root.ethernetConnected ? "󰈀"
+              : (root.connectedWifi ? "󰤨" : (Networking.wifiEnabled ? "󰤭" : "󰤮"))
+            ink: root.ethernetConnected || root.connectedWifi ? root.fg : root.dim
+            tip: root.ethernetConnected
+              ? strings.t("wifi.ethernet") + " · " + String(root.connectedWired.name || "")
+              : "Wi-Fi settings"
+            onHit: root.toggleSettingsMenu("wifi")
+          }
+          RoundChip { host: root;
+            box: 24
+            glyph: root.btConnectedName !== "" ? "󰂱" : (root.btAdapter && root.btAdapter.enabled ? "󰂯" : "󰂲")
+            ink: root.btAdapter && root.btAdapter.enabled ? root.fg : root.dim
+            tip: "Bluetooth settings"
+            onHit: root.toggleSettingsMenu("bluetooth")
+          }
+        }
+
         // ================= Launcher: the pill becomes a search field =================
         LauncherView { id: launcherView; host: root; strings: strings }
       }
