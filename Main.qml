@@ -1395,18 +1395,32 @@ Item {
       var parsed = null
       try { parsed = JSON.parse(text()) } catch (e) { parsed = null }
       var parsedSeen = parsed && isFinite(Number(parsed.lastSeen)) ? Number(parsed.lastSeen) : -1
-      root.notifLastSeen = Math.max(parsedSeen, root.notifLastSeen)
-      if (root.notifLastSeen < 0) root.notifLastSeen = Date.now() / 1000
+      var seen = Math.max(parsedSeen, root.notifLastSeen)
+      if (seen < 0) seen = Date.now() / 1000
+      if (seen !== root.notifLastSeen) root.notifLastSeen = seen
       if (parsed && typeof parsed === "object") {
-        root.notifHiddenKeys = Array.isArray(parsed.hidden)
+        // This file is watched and written by the Island itself: a save reloads
+        // it. Only replace a value when the file really holds something else,
+        // or every save would hand every binding a fresh array/object and the
+        // notifications menu's entries handler would save again in a loop.
+        var hidden = Array.isArray(parsed.hidden)
           ? parsed.hidden.map(String).filter(function(k) { return k !== "" }).slice(-1000) : []
-        if (Array.isArray(parsed.clipHidden))
-          root.clipHiddenKeys = parsed.clipHidden.map(String).filter(function(k) { return k !== "" }).slice(-1000)
-        if (Array.isArray(parsed.clipPinned))
-          root.clipPinnedKeys = parsed.clipPinned.map(String).filter(function(k) { return k !== "" }).slice(-1000)
-        if (Array.isArray(parsed.btPinned))
-          root.btPinnedAddresses = parsed.btPinned.map(function(a) { return BluetoothModel.normalizeAddress(a) })
+        if (!Settings.equal(root.notifHiddenKeys, hidden)) root.notifHiddenKeys = hidden
+        if (Array.isArray(parsed.clipHidden)) {
+          var clipHidden = parsed.clipHidden.map(String)
+            .filter(function(k) { return k !== "" }).slice(-1000)
+          if (!Settings.equal(root.clipHiddenKeys, clipHidden)) root.clipHiddenKeys = clipHidden
+        }
+        if (Array.isArray(parsed.clipPinned)) {
+          var clipPinned = parsed.clipPinned.map(String)
+            .filter(function(k) { return k !== "" }).slice(-1000)
+          if (!Settings.equal(root.clipPinnedKeys, clipPinned)) root.clipPinnedKeys = clipPinned
+        }
+        if (Array.isArray(parsed.btPinned)) {
+          var btPinned = parsed.btPinned.map(function(a) { return BluetoothModel.normalizeAddress(a) })
             .filter(function(a) { return a !== "" }).slice(-200)
+          if (!Settings.equal(root.btPinnedAddresses, btPinned)) root.btPinnedAddresses = btPinned
+        }
         if (parsed.btRecent && typeof parsed.btRecent === "object") {
           var btRecent = {}
           var btKeys = Object.keys(parsed.btRecent).slice(-200)
@@ -1415,7 +1429,7 @@ Item {
             var bv = Number(parsed.btRecent[btKeys[bi]])
             if (ba !== "" && isFinite(bv) && bv > 0) btRecent[ba] = bv
           }
-          root.btRecentAt = btRecent
+          if (!Settings.equal(root.btRecentAt, btRecent)) root.btRecentAt = btRecent
         }
         if (parsed.clipSeen && typeof parsed.clipSeen === "object") {
           var clipSeen = {}
@@ -1423,7 +1437,7 @@ Item {
             var csv = Number(parsed.clipSeen[csk])
             if (csk !== "" && isFinite(csv) && csv > 0) clipSeen[csk] = csv
           }
-          root.clipSeenAt = clipSeen
+          if (!Settings.equal(root.clipSeenAt, clipSeen)) root.clipSeenAt = clipSeen
         }
         if (typeof parsed.lyricsOverlay === "boolean")
           root.lyricsOverlayOn = parsed.lyricsOverlay
@@ -1434,7 +1448,7 @@ Item {
             var ov = Lyrics.clampOffset(parsed.lyricsOffsets[offsetKeys[oi]])
             if (ov !== 0) offsets[offsetKeys[oi]] = ov
           }
-          root.lyricsOffsets = offsets
+          if (!Settings.equal(root.lyricsOffsets, offsets)) root.lyricsOffsets = offsets
         }
         if (typeof parsed.preferWired === "boolean") {
           root.preferWired = parsed.preferWired
@@ -1475,8 +1489,15 @@ Item {
     }
     onLoadFailed: root.notifLastSeen = Math.max(root.notifLastSeen, Date.now() / 1000)
   }
-  readonly property int notifUnread: notifLastSeen < 0 ? 0
-    : notificationEntries.filter(function(e) { return e.ts > notifLastSeen }).length
+  function unreadNotificationCount() {
+    if (notifLastSeen < 0) return 0
+    var count = 0
+    var entries = notificationEntries
+    for (var i = 0; i < entries.length; i++)
+      if (entries[i].ts > notifLastSeen) count++
+    return count
+  }
+  readonly property int notifUnread: unreadNotificationCount()
   function saveIslandState() {
     if (notifLastSeen < 0) return
     var data = JSON.stringify({
@@ -1505,6 +1526,11 @@ Item {
     if (data !== notifSeenFile.text()) notifSeenFile.setText(data)
   }
   function markNotificationsRead() {
+    // Nothing unread means nothing to advance: writing the file anyway (and
+    // reloading it, since this FileView watches its own state file) is pure
+    // churn while the notifications section is open. Count straight from the
+    // entries so this does not depend on when the notifUnread binding updates.
+    if (notifLastSeen >= 0 && unreadNotificationCount() === 0) return
     var target = Math.max(Date.now() / 1000, notifLastSeen)
     if (notificationEntries.length > 0) target = Math.max(target, notificationEntries[0].ts)
     if (target !== notifLastSeen) {
