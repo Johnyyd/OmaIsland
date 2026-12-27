@@ -1,0 +1,284 @@
+import QtQuick
+import qs.Commons
+import qs.Commons as Commons
+import "../OverlayModel.js" as OverlayModel
+
+Column {
+  id: overlayColumn
+  required property Item host
+  required property var strings
+  opacity: host.settingsFocus === "overlay" ? 1 : 0
+  visible: opacity > 0.01
+  x: 18; y: 54; width: parent.width - 36
+  spacing: 5
+
+  property alias inputText: overlayItemInput.text
+  function clearInput() { overlayItemInput.text = "" }
+  function scrollToEnd() {
+    if (!overlayItemsFlick) return
+    overlayItemsFlick.contentX = Math.max(0,
+      overlayItemsFlick.contentWidth - overlayItemsFlick.width)
+  }
+  Row {
+    width: parent.width
+    height: 26
+    spacing: 4
+    Repeater {
+      model: host.overlayPresetOptions
+      delegate: Rectangle {
+        required property var modelData
+        readonly property bool chosen: host.overlayConfig.preset === modelData.id
+        width: presetLabel.implicitWidth + 14
+        height: 24
+        radius: 12
+        color: chosen ? host.chip : "transparent"
+        border.width: 1
+        border.color: chosen ? host.fg : Qt.rgba(host.dim.r, host.dim.g, host.dim.b, 0.55)
+        T { host: overlayColumn.host;
+          id: presetLabel
+          anchors.centerIn: parent
+          text: modelData.label
+          color: host.fg; font.pixelSize: 10; font.bold: chosen
+        }
+        MouseArea {
+          anchors.fill: parent
+          cursorShape: Qt.PointingHandCursor
+          onClicked: host.selectOverlayPreset(modelData.id)
+        }
+      }
+    }
+  }
+  Row {
+    width: parent.width
+    height: 24
+    spacing: 6
+    Rectangle {
+      width: autoLabel.implicitWidth + 20; height: 24; radius: 12
+      color: host.overlayAuto ? host.chip : "transparent"
+      border.width: 1
+      border.color: host.overlayAuto ? host.fg : Qt.rgba(host.dim.r, host.dim.g, host.dim.b, 0.55)
+      T { host: overlayColumn.host;
+        id: autoLabel
+        anchors.centerIn: parent
+        text: strings.t("overlay.auto")
+        color: host.fg; font.pixelSize: 10; font.bold: host.overlayAuto
+      }
+      MouseArea {
+        anchors.fill: parent
+        cursorShape: Qt.PointingHandCursor
+        onClicked: host.setOverlayAuto(!host.overlayAuto)
+      }
+    }
+    Rectangle {
+      width: customLabel.implicitWidth + 20; height: 24; radius: 12
+      color: host.overlayConfig.preset === "custom" && !host.overlayAuto ? host.chip : "transparent"
+      border.width: 1
+      border.color: host.overlayConfig.preset === "custom" && !host.overlayAuto
+        ? host.fg : Qt.rgba(host.dim.r, host.dim.g, host.dim.b, 0.55)
+      T { host: overlayColumn.host;
+        id: customLabel
+        anchors.centerIn: parent
+        text: strings.t("overlay.custom")
+        color: host.fg; font.pixelSize: 10
+        font.bold: host.overlayConfig.preset === "custom" && !host.overlayAuto
+      }
+      MouseArea {
+        anchors.fill: parent
+        cursorShape: Qt.PointingHandCursor
+        onClicked: host.selectOverlayCustom()
+      }
+    }
+    Rectangle {
+      width: resetLabel.implicitWidth + 20; height: 24; radius: 12
+      color: "transparent"
+      border.width: 1
+      border.color: Qt.rgba(host.dim.r, host.dim.g, host.dim.b, 0.55)
+      T { host: overlayColumn.host;
+        id: resetLabel
+        anchors.centerIn: parent
+        text: strings.t("overlay.reset")
+        color: host.dim; font.pixelSize: 10
+      }
+      MouseArea {
+        anchors.fill: parent
+        cursorShape: Qt.PointingHandCursor
+        onClicked: host.resetOverlay()
+      }
+    }
+    Item {
+      width: parent.width - autoLabel.parent.width - customLabel.parent.width
+        - resetLabel.parent.width - 18
+      height: 24
+      T { host: overlayColumn.host;
+        anchors.right: parent.right
+        anchors.verticalCenter: parent.verticalCenter
+        text: host.overlayAuto ? strings.t("overlay.autoBadge") : strings.t("overlay.manual")
+        font.pixelSize: 9
+      }
+    }
+  }
+  T { host: overlayColumn.host;
+    width: parent.width
+    visible: !host.overlayEnabled
+    text: strings.t("overlay.offHint")
+    color: host.dim
+    font.pixelSize: 10
+    wrapMode: Text.WordWrap
+  }
+  T { host: overlayColumn.host;
+    width: parent.width
+    text: strings.t("overlay.items")
+    color: host.dim
+    font.pixelSize: 10
+  }
+  Flickable {
+    id: overlayItemsFlick
+    width: parent.width
+    height: 30
+    clip: true
+    contentWidth: overlayItemRow.implicitWidth
+    contentHeight: height
+    interactive: contentWidth > width
+    T { host: overlayColumn.host;
+      visible: host.overlayConfig.items.length === 0
+      x: 2
+      anchors.verticalCenter: parent.verticalCenter
+      text: strings.t("overlay.empty")
+      color: host.dim
+      font.pixelSize: 10
+    }
+    Row {
+      id: overlayItemRow
+      height: parent.height
+      spacing: 5
+      Repeater {
+        model: host.overlayConfig.items
+        delegate: Rectangle {
+          required property var modelData
+          required property int index
+          readonly property bool imageItem: OverlayModel.isImageItem(modelData)
+          readonly property string label: OverlayModel.itemLabel(modelData)
+          width: Math.min(150, itemLabel.implicitWidth + (imageItem ? 58 : 30))
+          height: 26
+          radius: 13
+          color: host.chip
+          border.width: 1
+          border.color: Qt.rgba(host.dim.r, host.dim.g, host.dim.b, 0.3)
+          Image {
+            visible: parent.imageItem && status === Image.Ready
+            x: 5; width: 20; height: 20
+            anchors.verticalCenter: parent.verticalCenter
+            source: parent.imageItem ? host.resolveOverlaySource(modelData) : ""
+            fillMode: Image.PreserveAspectFit
+            asynchronous: true
+          }
+          T { host: overlayColumn.host;
+            id: itemLabel
+            anchors {
+              left: parent.left; leftMargin: parent.imageItem ? 28 : 8
+              right: removeItem.left; rightMargin: 2
+              verticalCenter: parent.verticalCenter
+            }
+            text: parent.label
+            elide: Text.ElideRight
+            color: host.fg; font.pixelSize: 11
+          }
+          T { host: overlayColumn.host;
+            id: removeItem
+            anchors { right: parent.right; rightMargin: 5; verticalCenter: parent.verticalCenter }
+            text: "×"
+            color: host.dim; font.pixelSize: 13
+          }
+          MouseArea {
+            anchors { right: parent.right; top: parent.top; bottom: parent.bottom }
+            width: 24
+            cursorShape: Qt.PointingHandCursor
+            onClicked: host.removeOverlayItem(index)
+          }
+        }
+      }
+    }
+  }
+  Row {
+    width: parent.width
+    height: 28
+    spacing: 6
+    Rectangle {
+      width: parent.width - 68; height: 28; radius: 8
+      color: "transparent"
+      border.width: 1
+      border.color: host.overlayItemInputInvalid
+        ? host.urgent : Qt.rgba(host.dim.r, host.dim.g, host.dim.b, 0.45)
+      TextInput {
+        id: overlayItemInput
+        anchors { fill: parent; leftMargin: 8; rightMargin: 8 }
+        verticalAlignment: TextInput.AlignVCenter
+        color: host.fg
+        font.family: Style.font.family
+        font.pixelSize: 10
+        selectByMouse: true
+        clip: true
+        onTextChanged: host.overlayItemInputInvalid = false
+        onAccepted: if (host.addOverlayItem(text, true)) text = ""
+      }
+      T { host: overlayColumn.host;
+        anchors { left: parent.left; leftMargin: 8; verticalCenter: parent.verticalCenter }
+        text: strings.t("overlay.itemPlaceholder")
+        font.pixelSize: 10
+        visible: overlayItemInput.text === "" && !overlayItemInput.activeFocus
+      }
+    }
+    RoundChip { host: overlayColumn.host;
+      box: 28
+      glyph: "󰉋"
+      tip: strings.t("overlay.pickFile")
+      onHit: host.pickOverlayImage()
+    }
+    RoundChip { host: overlayColumn.host;
+      box: 28
+      glyph: "＋"
+      tip: strings.t("overlay.add")
+      onHit: if (host.addOverlayItem(overlayItemInput.text, true)) overlayItemInput.text = ""
+    }
+  }
+  SliderRow { host: overlayColumn.host;
+    glyph: "󰏰"
+    label: strings.t("overlay.count")
+    value: host.overlayCount
+    minimum: 0; maximum: 200; stepSize: 1; integer: true
+    readout: Commons.I18n.formatNumber(host.overlayCount)
+    enabled: host.overlayConfig.items.length > 0
+    dimmed: host.overlayConfig.items.length === 0
+    onMoved: function(value) { host.previewOverlaySetting("count", value) }
+  }
+  SliderRow { host: overlayColumn.host;
+    glyph: "󰔚"
+    label: strings.t("overlay.speed")
+    value: host.overlaySpeed
+    minimum: 0.2; maximum: 3; stepSize: 0.1
+    readout: Commons.I18n.formatNumber(host.overlaySpeed, 1) + "×"
+    enabled: host.overlayConfig.items.length > 0
+    dimmed: host.overlayConfig.items.length === 0
+    onMoved: function(value) { host.previewOverlaySetting("speed", value) }
+  }
+  SliderRow { host: overlayColumn.host;
+    glyph: "󰏰"
+    label: strings.t("overlay.size")
+    value: host.overlaySize
+    minimum: 6; maximum: 96; stepSize: 1; integer: true
+    readout: Commons.I18n.formatNumber(host.overlaySize) + "px"
+    enabled: host.overlayConfig.items.length > 0
+    dimmed: host.overlayConfig.items.length === 0
+    onMoved: function(value) { host.previewOverlaySetting("size", value) }
+  }
+  SliderRow { host: overlayColumn.host;
+    glyph: "󰃠"
+    label: strings.t("overlay.opacity")
+    value: host.overlayOpacity
+    minimum: 0.1; maximum: 1; stepSize: 0.05
+    readout: Commons.I18n.formatNumber(Math.round(host.overlayOpacity * 100)) + "%"
+    enabled: host.overlayConfig.items.length > 0
+    dimmed: host.overlayConfig.items.length === 0
+    onMoved: function(value) { host.previewOverlaySetting("opacity", value) }
+  }
+}
