@@ -7381,6 +7381,8 @@ Item {
         TrayMenu { id: trayMenu; host: root; strings: strings }
         // ================= Launcher: the pill becomes a search field =================
         LauncherView { id: launcherView; host: root; strings: strings }
+      }
+    }
     // Tooltip bubble: visual only, outside the input mask.
     Rectangle {
       id: tip
