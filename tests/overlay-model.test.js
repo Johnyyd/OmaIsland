@@ -106,6 +106,101 @@ test("switching presets snapshots and restores custom items and slider values", 
   assert.deepEqual(Overlay.presetChanges(custom, "unknown", false), null)
 })
 
+test("recognizes GIFs and labels image entries by file name", () => {
+  assert.equal(Overlay.isGifItem("cat.gif"), true)
+  assert.equal(Overlay.isGifItem("/tmp/CAT.GIF?raw=1"), true)
+  assert.equal(Overlay.isGifItem("/tmp/cat.png"), false)
+  assert.equal(Overlay.isGifItem("❄️"), false)
+  assert.equal(Overlay.itemLabel("/home/user/Pictures/seasonal.gif"), "seasonal.gif")
+  assert.equal(Overlay.itemLabel("file:///tmp/cat%20one.webp"), "cat%20one.webp")
+  assert.equal(Overlay.itemLabel("❄️"), "❄️")
+})
+
+test("first Custom visit starts from the active look, saved Custom wins later", () => {
+  const fresh = {
+    overlayPreset: "sakura",
+    overlayItems: ["🌸"],
+    overlayCount: 36,
+    overlaySpeed: 0.8,
+    overlaySize: 20
+  }
+  assert.deepEqual(Overlay.customSettings(fresh), {
+    overlayPreset: "custom",
+    overlayItems: ["🌸"],
+    overlayCount: 36,
+    overlaySpeed: 0.8,
+    overlaySize: 20
+  })
+  const tuned = {
+    overlayPreset: "snow",
+    overlayCount: 80,
+    overlaySpeed: 1.5,
+    overlaySize: 26
+  }
+  assert.deepEqual(Overlay.customSettings(tuned), {
+    overlayPreset: "custom",
+    overlayItems: ["❄️", "⛄"],
+    overlayCount: 80,
+    overlaySpeed: 1.5,
+    overlaySize: 26
+  })
+  assert.deepEqual(Overlay.customChanges(tuned), {
+    overlayPreset: "custom",
+    overlayItems: ["❄️", "⛄"],
+    overlayCount: 80,
+    overlaySpeed: 1.5,
+    overlaySize: 26,
+    overlayCustomItems: ["❄️", "⛄"],
+    overlayCustomCount: 80,
+    overlayCustomSpeed: 1.5,
+    overlayCustomSize: 26,
+    overlayAuto: false
+  })
+})
+
+test("editing sliders clamps values and leaves Auto mode", () => {
+  assert.deepEqual(
+    Overlay.sliderChanges(
+      { overlayAuto: true, overlayOpacity: 0.8 },
+      { count: 55, speed: 1.234, size: 23, opacity: 0.456 }
+    ),
+    {
+      overlayCount: 55,
+      overlaySpeed: 1.2,
+      overlaySize: 23,
+      overlayOpacity: 0.46,
+      overlayAuto: false
+    }
+  )
+  assert.deepEqual(Overlay.sliderChanges({}, {}), {})
+  assert.deepEqual(
+    Overlay.sliderChanges({}, { count: 999, speed: 0, size: -5, opacity: 9 }),
+    {
+      overlayCount: 200,
+      overlaySpeed: 0.2,
+      overlaySize: 6,
+      overlayOpacity: 1,
+      overlayAuto: false
+    }
+  )
+})
+
+test("reset restores the snow defaults and clears Auto", () => {
+  assert.deepEqual(Overlay.resetChanges(), {
+    overlayPreset: "snow",
+    overlayItems: ["❄️", "⛄"],
+    overlayCount: 40,
+    overlaySpeed: 1,
+    overlaySize: 18,
+    overlayAuto: false,
+    overlayOpacity: 0.8,
+    overlayCustomItems: ["❄️", "⛄"],
+    overlayCustomCount: 40,
+    overlayCustomSpeed: 1,
+    overlayCustomSize: 18
+  })
+})
+
 test("keeps image height shared and preserves its aspect ratio", () => {
   assert.deepEqual(Overlay.imageBox(18, 320, 160), { width: 36, height: 18 })
   assert.deepEqual(Overlay.imageBox(24, 0, 0), { width: 24, height: 24 })

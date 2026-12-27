@@ -122,8 +122,10 @@ describe each one in full.
 - **Fullscreen overlay effects**: snow, sakura, leaves and other particles
   drift over every attached display, including fullscreen apps, without
   intercepting clicks or keyboard input. Choose a preset, let it change by
-  month, or add up to 12 emoji/text items or local image files from the
-  Screen overlay menu inside the Island.
+  month, or add up to 12 emoji/text items or local image files (validated, or
+  picked with the file chooser) from the Screen overlay menu inside the
+  Island; Count, Speed, Size and Opacity tune the look, and Reset restores
+  the snow defaults.
 - **Peek Desktop**: one chip sweeps every non-pinned window of the active
   workspace onto a scratch workspace so the desktop shows through, and puts
   them back afterwards.
@@ -600,14 +602,14 @@ The plugin reads its own entry in `~/.config/omarchy/shell.json` and follows edi
 | `tuckFullscreen` | `true` | Tuck the pill away while the focused window is full-screen (movie, presentation, game), even if a takeover or focus timer is active, so content is never covered. Hovering the top sliver or opening a menu brings it back as usual; exiting fullscreen briefly reveals it before normal `autoHide` rules resume. Set to `false` to leave full-screen windows under the normal `autoHide` rules. |
 | `screen` | `primary` | Which display the pill lives on when several are attached: `primary` for the monitor at the layout origin (0,0), `focused` to follow the monitor with focus, or a monitor name such as `DP-4` to pin it. Anything else — an unknown name, a typo — falls back to `primary`, and with a single display every choice is that display. Change it from the Displays menu (monitor chip in the clock card's footer, present only with two or more displays); the menu also focuses a display on click. |
 | `overlay` | `false` | Show falling particles on every attached display. The fullscreen overlay is click-through, takes no keyboard focus and stays visible over fullscreen apps. Toggle it in the Island's Screen overlay menu or with `overlay` over IPC. |
-| `overlayAuto` | `false` | Choose the seasonal preset by month: snow in December/January, hearts in February, sakura in March/April, stars in May–August, leaves in September/November and Halloween in October. Selecting a preset or editing items switches to manual mode. |
+| `overlayAuto` | `false` | Choose the seasonal preset by month: snow in December/January, hearts in February, sakura in March/April, stars in May–August, leaves in September/November and Halloween in October. Selecting a preset, editing items, moving any slider (including Opacity), or Reset switches to manual mode. |
 | `overlayPreset` | `snow` | Active particle preset (`snow`, `sakura`, `halloween`, `leaves`, `hearts`, `stars` or `custom`). Presets are also selectable with `overlaypreset <id>` over IPC. |
-| `overlayItems` | preset-specific | Up to 12 particle entries: text/emoji up to 8 characters, or local image paths (PNG, GIF, WebP, SVG, JPG/JPEG) up to 260 characters. Paths may be `~/...`, absolute or relative to this plugin. |
+| `overlayItems` | preset-specific | Up to 12 particle entries: text/emoji up to 8 characters, or local image paths (PNG, GIF, WebP, SVG, JPG/JPEG) up to 260 characters. Paths may be `~/...`, absolute or relative to this plugin. The Screen overlay menu checks that an image file exists before adding it and can pick one with the desktop file chooser. |
 | `overlayCount` | preset-specific (`40` for snow) | Number of particles, clamped to 0–200. |
 | `overlaySpeed` | preset-specific (`1` for snow) | Falling speed multiplier, clamped to 0.2–3. |
 | `overlaySize` | preset-specific (`18` for snow) | Shared glyph and image size in pixels; image height uses this size and width follows its aspect ratio. Clamped to 6–96. |
-| `overlayCustomItems`, `overlayCustomCount`, `overlayCustomSpeed`, `overlayCustomSize` | saved when entering a preset from Custom | Preserve the custom particle list and slider values while another preset or Auto mode is active; selecting Custom restores them. |
-| `overlayOpacity` | `0.8` | Particle opacity, clamped to 0.1–1. |
+| `overlayCustomItems`, `overlayCustomCount`, `overlayCustomSpeed`, `overlayCustomSize` | saved when entering a preset from Custom | Preserve the custom particle list and slider values while another preset or Auto mode is active; selecting Custom restores them. The first visit to Custom seeds from the currently active look instead of starting blank. |
+| `overlayOpacity` | `0.8` | Particle opacity, clamped to 0.1–1. Also adjustable with the Opacity slider in the Screen overlay menu. |
 | `lyrics` | `true` | Live lyrics on a fourth card, highlighted in time with the track; tap a line to seek. On unless set to `false`. Looks up supported MPRIS players on `https://lrclib.net` using track metadata; the local mpv IPC player is not looked up. The pill overlay requires synced lyrics. |
 | `sprite` | `true` | The 8-bit sprite at the right edge of the compact pill: it dances whether or not music is playing, for as long as the pill shows it. Set to `false` to hide it (and shrink the pill back). |
 | `spriteSheet` | bundled Zero Two GIF | Custom sprite sheet image; see [Custom sprite sheet](#custom-sprite-sheet). A path that fails to load falls back to the bundled GIF. |

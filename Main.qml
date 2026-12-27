@@ -46,9 +46,12 @@ Item {
     ? overlaySliderDraft.speed : overlayConfig.speed
   readonly property int overlaySize: overlaySliderDraft.size !== undefined
     ? Math.round(overlaySliderDraft.size) : overlayConfig.size
+  readonly property real overlayOpacity: Math.round((overlaySliderDraft.opacity !== undefined
+    ? overlaySliderDraft.opacity : overlayConfig.opacity) * 100) / 100
   readonly property color overlayColor: OverlayModel.presets[
     overlayConfig.preset === "custom" ? "snow" : overlayConfig.preset
   ].color
+  readonly property string overlayItemsKey: JSON.stringify(overlayConfig.items)
   readonly property var overlayPresetOptions: [
     { id: "snow", label: strings.t("overlay.presets.snow") },
     { id: "sakura", label: strings.t("overlay.presets.sakura") },
@@ -57,6 +60,19 @@ Item {
     { id: "hearts", label: strings.t("overlay.presets.hearts") },
     { id: "stars", label: strings.t("overlay.presets.stars") }
   ]
+  readonly property string overlayPresetLabel: {
+    if (overlayConfig.preset === "custom") return strings.t("overlay.custom")
+    for (var i = 0; i < overlayPresetOptions.length; i++)
+      if (overlayPresetOptions[i].id === overlayConfig.preset) return overlayPresetOptions[i].label
+    return overlayConfig.preset
+  }
+  readonly property string overlaySummary: {
+    if (!overlayEnabled) return strings.t("overlay.disabled")
+    var summary = overlayPresetLabel
+    if (overlayAuto) summary += " · " + strings.t("overlay.autoBadge")
+    var shown = overlayConfig.items.length > 0 ? overlayCount : 0
+    return summary + " · " + strings.tn("overlay.particleCount", shown).arg(shown)
+  }
   property var overlaySliderDraft: ({})
   property bool overlayItemInputInvalid: false
 
@@ -65,6 +81,7 @@ Item {
     if (OverlayModel.readConfig(entry).preset === "custom")
       Object.assign(entry, OverlayModel.customSnapshot(entry))
     entry.id = pluginId
+    if (Settings.equal(Settings.copy(settings), Settings.copy(entry))) return true
     if (!shell || typeof shell.updateEntryInline !== "function") {
       console.warn("OmaIsland: cannot save seasonal overlay settings")
       return false
@@ -83,6 +100,7 @@ Item {
   function syncOverlaySeason() {
     if (!overlayAuto) return
     flushOverlaySliders()
+    if (!overlayAuto) return
     var name = OverlayModel.presetForMonth(new Date().getMonth() + 1)
     var patch = OverlayModel.presetChanges(settings, name, true)
     if (settings.overlayAuto === true && settings.overlayPreset === name
@@ -100,14 +118,25 @@ Item {
     return saveOverlaySettings(patch)
   }
   function selectOverlayPreset(name) {
+    var presetName = String(name || "")
+    if (!Object.prototype.hasOwnProperty.call(OverlayModel.presets, presetName)) return false
     flushOverlaySliders()
-    var patch = OverlayModel.presetChanges(settings, String(name || ""), false)
-    if (!patch) return false
-    return saveOverlaySettings(patch)
+    var current = OverlayModel.readConfig(settings)
+    // Clicking the already chosen preset must not wipe its tuned sliders;
+    // Reset is the explicit way back to the defaults.
+    if (!current.auto && current.preset === presetName) return true
+    return saveOverlaySettings(OverlayModel.presetChanges(settings, presetName, false))
   }
   function selectOverlayCustom() {
     flushOverlaySliders()
+    var current = OverlayModel.readConfig(settings)
+    if (!current.auto && current.preset === "custom") return true
     return saveOverlaySettings(OverlayModel.customChanges(settings))
+  }
+  function resetOverlay() {
+    overlaySliderSave.stop()
+    overlaySliderDraft = ({})
+    return saveOverlaySettings(OverlayModel.resetChanges())
   }
   function toggleSeasonalOverlay() {
     return saveOverlaySettings({ overlay: !overlayEnabled })
@@ -118,6 +147,13 @@ Item {
     if (path.indexOf("~/") === 0) path = homeDir + path.slice(1)
     return Qt.resolvedUrl(path).toString()
   }
+  function overlaySourcePath(source) {
+    var value = String(source || "")
+    if (value.indexOf("file://") !== 0) return ""
+    var path = value.slice(7)
+    try { path = decodeURIComponent(path) } catch (e) {}
+    return path
+  }
   function saveOverlayItems(items) {
     flushOverlaySliders()
     if (!Array.isArray(items) || items.length > 12) return false
@@ -125,9 +161,9 @@ Item {
     if (parsed.length !== items.length) return false
     return saveOverlaySettings({ overlayAuto: false, overlayPreset: "custom", overlayItems: parsed })
   }
-  function addOverlayItem(value) {
-    var item = OverlayModel.parseItems([String(value || "")])
-    if (item.length !== 1) {
+  function commitOverlayItem(item) {
+    var parsed = OverlayModel.parseItems([String(item || "")])
+    if (parsed.length !== 1) {
       overlayItemInputInvalid = true
       console.warn("OmaIsland: seasonal overlay items must be up to 8 characters or a local image path up to 260 characters")
       return false
@@ -138,7 +174,50 @@ Item {
       return false
     }
     overlayItemInputInvalid = false
-    return saveOverlayItems(overlayConfig.items.concat(item))
+    var saved = saveOverlayItems(overlayConfig.items.concat(parsed))
+    if (saved) {
+      Qt.callLater(function() {
+        if (!overlayItemsFlick) return
+        overlayItemsFlick.contentX = Math.max(0,
+          overlayItemsFlick.contentWidth - overlayItemsFlick.width)
+      })
+    }
+    return saved
+  }
+  function addOverlayItem(value, fromInput) {
+    var parsed = OverlayModel.parseItems([String(value || "")])
+    if (parsed.length !== 1) {
+      overlayItemInputInvalid = true
+      console.warn("OmaIsland: seasonal overlay items must be up to 8 characters or a local image path up to 260 characters")
+      return false
+    }
+    if (overlayConfig.items.length >= 12) {
+      overlayItemInputInvalid = true
+      console.warn("OmaIsland: seasonal overlay supports at most 12 items")
+      return false
+    }
+    var item = parsed[0]
+    if (OverlayModel.isImageItem(item)) {
+      if (overlayItemCheck.running) return false
+      var path = overlaySourcePath(resolveOverlaySource(item))
+      if (path === "") {
+        overlayItemInputInvalid = true
+        console.warn("OmaIsland: seasonal overlay image path is not a local file: " + item)
+        return false
+      }
+      overlayItemInputInvalid = false
+      overlayItemCheck.pendingItem = item
+      overlayItemCheck.pendingInput = fromInput === true ? overlayItemInput.text : ""
+      overlayItemCheck.pendingFromInput = fromInput === true
+      overlayItemCheck.command = ["test", "-f", path]
+      overlayItemCheck.running = true
+      return false
+    }
+    overlayItemInputInvalid = false
+    return commitOverlayItem(item)
+  }
+  function pickOverlayImage() {
+    if (!overlayFilePicker.running) overlayFilePicker.running = true
   }
   function removeOverlayItem(index) {
     if (index < 0 || index >= overlayConfig.items.length) return false
@@ -158,10 +237,7 @@ Item {
     if (Object.keys(overlaySliderDraft).length > 0) commitOverlaySliders()
   }
   function commitOverlaySliders() {
-    var changes = {}
-    if (overlaySliderDraft.count !== undefined) changes.overlayCount = Math.round(overlaySliderDraft.count)
-    if (overlaySliderDraft.speed !== undefined) changes.overlaySpeed = Math.round(overlaySliderDraft.speed * 10) / 10
-    if (overlaySliderDraft.size !== undefined) changes.overlaySize = Math.round(overlaySliderDraft.size)
+    var changes = OverlayModel.sliderChanges(settings, overlaySliderDraft)
     overlaySliderDraft = ({})
     if (Object.keys(changes).length > 0) saveOverlaySettings(changes)
   }
@@ -177,6 +253,46 @@ Item {
     repeat: true
     triggeredOnStart: true
     onTriggered: root.syncOverlaySeason()
+  }
+  Process {
+    id: overlayItemCheck
+    property string pendingItem: ""
+    property string pendingInput: ""
+    property bool pendingFromInput: false
+    stderr: StdioCollector { waitForEnd: true }
+    onExited: function(code) {
+      var item = pendingItem
+      var input = pendingInput
+      var fromInput = pendingFromInput
+      pendingItem = ""
+      pendingInput = ""
+      pendingFromInput = false
+      if (code !== 0) {
+        root.overlayItemInputInvalid = true
+        console.warn("OmaIsland: seasonal overlay image does not exist: " + item)
+        return
+      }
+      if (root.commitOverlayItem(item) && fromInput
+          && overlayItemInput && overlayItemInput.text === input)
+        overlayItemInput.text = ""
+    }
+  }
+  Process {
+    id: overlayFilePicker
+    property string pickedPath: ""
+    command: ["omarchy-file-select", "--title", strings.t("overlay.pickFileTitle"),
+      "--extensions", "png gif webp svg jpg jpeg"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: overlayFilePicker.pickedPath = text.trim()
+    }
+    stderr: StdioCollector { waitForEnd: true }
+    onExited: function(code) {
+      var path = pickedPath
+      pickedPath = ""
+      if (code !== 0 || path === "") return
+      root.addOverlayItem(path, false)
+    }
   }
 
   // The pill lives on one screen. `screen` in the plugin settings picks it:
@@ -2639,6 +2755,7 @@ Item {
         overlay: root.overlayEnabled, overlayAuto: root.overlayAuto,
         overlayPreset: root.overlayConfig.preset, overlayItems: root.overlayConfig.items,
         overlayCount: root.overlayCount, overlaySpeed: root.overlaySpeed, overlaySize: root.overlaySize,
+        overlayOpacity: root.overlayOpacity,
         clipPurge: root.clipPurgeCandidates().length, clipSeen: Object.keys(root.clipSeenAt).length, clipPreview: root.clipPreviewSrc,
         pillW: Math.round(pill.width), pillY: Math.round(pill.y),
         wifi: root.wifiLabel, networkStatus: root.networkStatus, ethernet: root.wiredRows,
@@ -5289,8 +5406,7 @@ Item {
          : strings.t("clipboard.empty"))
     : settingsFocus === "timer"
       ? (root.timerActive ? root.timerFormat(root.timerRemaining) : strings.t("timer.ready"))
-    : settingsFocus === "overlay"
-      ? (root.overlayEnabled ? strings.t("overlay.enabled") : strings.t("overlay.disabled"))
+    : settingsFocus === "overlay" ? root.overlaySummary
     : settingsFocus === "displays"
       ? strings.tn("displays.count", root.monitorCount).arg(root.monitorCount)
     : root.batteryStateLabel + (root.batteryInfo.rate ? " · " + root.batteryReading("rate") : "")
@@ -6046,7 +6162,8 @@ Item {
     if (settingsMenuOpen) {
       if (settingsFocus === "battery" && root.accessoryCount > 0) return maxCardH + 20
       if (settingsFocus === "timer") return maxCardH + 48
-      if (settingsFocus === "overlay") return maxCardH + 60
+      if (settingsFocus === "overlay")
+        return Math.max(maxCardH + 60, 54 + overlayColumn.implicitHeight + 16)
       if (settingsFocus === "displays") {
         // Header + pill-screen chips + one row per monitor, each 30 tall.
         var displayRows = Math.max(1, monitorCount)
@@ -6776,15 +6893,59 @@ Item {
   component SeasonalOverlayWindow: PanelWindow {
     id: seasonalWindow
     property var overlayScreen: null
-    readonly property var imageSources: OverlayModel.uniqueImages(root.overlayConfig.items)
-      .map(function(item) { return root.resolveOverlaySource(item) })
+    // Rebuilt only when the particle list changes, so unrelated slider edits
+    // (count, speed, size, opacity) do not reload the image loaders.
+    readonly property string sourceKey: root.overlayItemsKey
+    property var imageSources: []
     readonly property var staticSources: imageSources.filter(function(source) {
-      return !/\.gif(?:[?#].*)?$/i.test(source)
+      return !OverlayModel.isGifItem(source)
     })
     readonly property var gifSources: imageSources.filter(function(source) {
-      return /\.gif(?:[?#].*)?$/i.test(source)
+      return OverlayModel.isGifItem(source)
     })
+    // What each item in the list draws and where it comes from, resolved once
+    // per config change instead of once per particle per frame.
+    readonly property var itemMeta: {
+      var items = root.overlayConfig.items
+      var out = []
+      for (var i = 0; i < items.length; i++) {
+        var item = String(items[i] || "")
+        var image = OverlayModel.isImageItem(item)
+        var gif = image && OverlayModel.isGifItem(item)
+        out.push({
+          image: image,
+          gif: gif,
+          source: image ? root.resolveOverlaySource(item) : ""
+        })
+      }
+      return out
+    }
     property var particles: []
+    property int loaderRevision: 0
+    // Particle indices that need a Text or ShaderEffectSource delegate. They
+    // are updated imperatively and only reassigned when membership changes, so
+    // the Repeaters are not rebuilt every animation frame.
+    property var glyphIndices: []
+    property var gifIndices: []
+    // Recompute image boxes only when the image, its real pixel size or the
+    // item size changes, not on every animation frame.
+    readonly property var itemBoxes: {
+      var revision = loaderRevision
+      var size = root.overlaySize
+      var boxes = []
+      for (var i = 0; i < itemMeta.length; i++) {
+        var meta = itemMeta[i]
+        if (!meta.image) {
+          boxes.push({ width: size * 0.75, height: size * 0.75 })
+        } else {
+          var loader = imageLoader(meta.source)
+          boxes.push(OverlayModel.imageBox(size,
+            loader && loader.sourceSize ? loader.sourceSize.width : 0,
+            loader && loader.sourceSize ? loader.sourceSize.height : 0))
+        }
+      }
+      return boxes
+    }
 
     screen: overlayScreen
     anchors { top: true; right: true; bottom: true; left: true }
@@ -6796,12 +6957,40 @@ Item {
     WlrLayershell.namespace: "omaisland-seasonal-overlay"
     mask: Region {}
 
+    function syncImageSources() {
+      var next = OverlayModel.uniqueImages(root.overlayConfig.items)
+        .map(function(item) { return root.resolveOverlaySource(item) })
+      if (JSON.stringify(next) === JSON.stringify(imageSources)) return
+      imageSources = next
+    }
     function reloadCanvasImages() {
       if (!overlayCanvas) return
-      for (var i = 0; i < staticSources.length; i++) overlayCanvas.loadImage(staticSources[i])
+      for (var i = 0; i < imageSources.length; i++)
+        if (!OverlayModel.isGifItem(imageSources[i]))
+          overlayCanvas.loadImage(imageSources[i])
+    }
+    function sameIndices(left, right) {
+      if (left.length !== right.length) return false
+      for (var i = 0; i < left.length; i++) if (left[i] !== right[i]) return false
+      return true
+    }
+    function syncParticleIndices() {
+      var list = particles
+      var meta = itemMeta
+      var nextGlyph = []
+      var nextGif = []
+      for (var i = 0; i < list.length; i++) {
+        var info = meta[list[i].itemIndex]
+        if (!info) continue
+        if (info.gif) nextGif.push(i)
+        else if (!info.image) nextGlyph.push(i)
+      }
+      if (!sameIndices(nextGlyph, glyphIndices)) glyphIndices = nextGlyph
+      if (!sameIndices(nextGif, gifIndices)) gifIndices = nextGif
     }
     function resetParticles() {
       particles = OverlayModel.spawn(width, height, root.overlayCount, root.overlayConfig.items)
+      syncParticleIndices()
       if (overlayCanvas) overlayCanvas.requestPaint()
     }
     function imageLoader(source) {
@@ -6811,17 +7000,17 @@ Item {
       return gifIndex >= 0 ? gifLoaders.itemAt(gifIndex) : staticLoaders.itemAt(staticSources.indexOf(source))
     }
     function particleExtent(particle) {
-      var item = root.overlayConfig.items[particle.itemIndex]
-      if (!OverlayModel.isImageItem(item)) return root.overlaySize * 0.75 + 5
-      var source = root.resolveOverlaySource(item)
-      var loader = imageLoader(source)
-      var box = OverlayModel.imageBox(root.overlaySize,
-        loader && loader.sourceSize ? loader.sourceSize.width : 0,
-        loader && loader.sourceSize ? loader.sourceSize.height : 0)
+      var meta = itemMeta[particle.itemIndex]
+      if (!meta || !meta.image) return root.overlaySize * 0.75 + 5
+      var box = itemBoxes[particle.itemIndex]
+      if (!box) return root.overlaySize * 0.75 + 5
       return Math.max(box.width, box.height) * 0.75 + 5
     }
     function markParticle(particle) {
       if (!particle || !overlayCanvas) return
+      var meta = itemMeta[particle.itemIndex]
+      // Glyphs and animated GIFs are scene-graph items, not canvas drawings.
+      if (!meta || !meta.image || meta.gif) return
       var extent = particleExtent(particle)
       overlayCanvas.markDirty(Qt.rect(particle.x - extent, particle.y - extent, extent * 2, extent * 2))
     }
@@ -6832,25 +7021,29 @@ Item {
       for (var i = 0; i < previous.length; i++) markParticle(previous[i])
       for (var j = 0; j < next.length; j++) markParticle(next[j])
       particles = next
+      syncParticleIndices()
     }
-    onImageSourcesChanged: {
-      reloadCanvasImages()
-      resetParticles()
-    }
+    onSourceKeyChanged: syncImageSources()
+    onImageSourcesChanged: reloadCanvasImages()
+    onItemMetaChanged: syncParticleIndices()
     onWidthChanged: resetParticles()
     onHeightChanged: resetParticles()
+    onLoaderRevisionChanged: if (overlayCanvas) overlayCanvas.requestPaint()
     Component.onCompleted: {
+      syncImageSources()
       reloadCanvasImages()
       resetParticles()
     }
     Connections {
       target: root
-      function onOverlayConfigChanged() {
-        seasonalWindow.reloadCanvasImages()
-        seasonalWindow.resetParticles()
-      }
+      function onOverlayItemsKeyChanged() { seasonalWindow.resetParticles() }
       function onOverlayCountChanged() { seasonalWindow.resetParticles() }
-      function onOverlaySizeChanged() { overlayCanvas.requestPaint() }
+      function onOverlaySizeChanged() {
+        if (overlayCanvas) overlayCanvas.requestPaint()
+      }
+      function onOverlayOpacityChanged() {
+        if (overlayCanvas) overlayCanvas.requestPaint()
+      }
     }
     FrameAnimation {
       running: root.overlayEnabled && root.overlayCount > 0
@@ -6870,72 +7063,76 @@ Item {
         if (!ctx) return
         var dirty = region || Qt.rect(0, 0, width, height)
         ctx.clearRect(dirty.x, dirty.y, dirty.width, dirty.height)
-        var items = root.overlayConfig.items
-        ctx.globalAlpha = root.overlayConfig.opacity
-        var i, particle, item, source, loader, sourceWidth, sourceHeight, box
+        ctx.globalAlpha = root.overlayOpacity
+        var i, particle, meta, box, extent
         for (i = 0; i < seasonalWindow.particles.length; i++) {
           particle = seasonalWindow.particles[i]
-          item = items[particle.itemIndex]
-          if (item === undefined || !OverlayModel.isImageItem(item)) continue
-          source = root.resolveOverlaySource(item)
-          loader = seasonalWindow.imageLoader(source)
-          if (/\.gif(?:[?#].*)?$/i.test(source)) continue
+          meta = seasonalWindow.itemMeta[particle.itemIndex]
+          if (!meta || !meta.image || meta.gif) continue
+          box = seasonalWindow.itemBoxes[particle.itemIndex]
+          if (!box) continue
+          extent = Math.max(box.width, box.height) * 0.75 + 5
+          if (particle.x + extent < dirty.x || particle.x - extent > dirty.x + dirty.width
+              || particle.y + extent < dirty.y || particle.y - extent > dirty.y + dirty.height)
+            continue
+          if (!overlayCanvas.isImageLoaded(meta.source)) continue
           ctx.save()
           ctx.translate(particle.x, particle.y)
           ctx.rotate(particle.angle)
-          sourceWidth = loader && loader.sourceSize ? loader.sourceSize.width : 0
-          sourceHeight = loader && loader.sourceSize ? loader.sourceSize.height : 0
-          box = OverlayModel.imageBox(root.overlaySize, sourceWidth, sourceHeight)
-          if (overlayCanvas.isImageLoaded(source)) {
-            ctx.drawImage(source, -box.width / 2, -box.height / 2, box.width, box.height)
-          }
+          ctx.drawImage(meta.source, -box.width / 2, -box.height / 2, box.width, box.height)
           ctx.restore()
         }
       }
     }
+    // Only particles currently showing a GIF need a live texture snapshot;
+    // the common case (emoji or static images) creates none of these delegates.
     Repeater {
-      model: seasonalWindow.particles
+      model: seasonalWindow.gifIndices
       delegate: ShaderEffectSource {
         required property var modelData
-        readonly property string gifSource: {
-          if (!modelData || modelData.itemIndex >= root.overlayConfig.items.length) return ""
-          var item = root.overlayConfig.items[modelData.itemIndex]
-          if (!OverlayModel.isImageItem(item)) return ""
-          var source = root.resolveOverlaySource(item)
-          return /\.gif(?:[?#].*)?$/i.test(source) ? source : ""
-        }
-        readonly property var gifImage: gifSource ? seasonalWindow.imageLoader(gifSource) : null
-        readonly property var imageBox: OverlayModel.imageBox(root.overlaySize,
-          gifImage && gifImage.sourceSize ? gifImage.sourceSize.width : 0,
-          gifImage && gifImage.sourceSize ? gifImage.sourceSize.height : 0)
-        x: modelData.x - width / 2
-        y: modelData.y - height / 2
-        width: gifSource ? imageBox.width : 0
-        height: gifSource ? imageBox.height : 0
+        readonly property int particleIndex: Number(modelData)
+        readonly property var particle: seasonalWindow.particles[particleIndex]
+        readonly property var meta: particle ? seasonalWindow.itemMeta[particle.itemIndex] : null
+        readonly property string gifSource: meta && meta.gif ? meta.source : ""
+        readonly property var gifImage: gifSource !== "" ? seasonalWindow.imageLoader(gifSource) : null
+        readonly property var imageBox: particle
+          ? (seasonalWindow.itemBoxes[particle.itemIndex] || { width: 0, height: 0 })
+          : ({ width: 0, height: 0 })
+        x: particle ? particle.x - width / 2 : -10000
+        y: particle ? particle.y - height / 2 : -10000
+        width: gifSource !== "" ? imageBox.width : 0
+        height: gifSource !== "" ? imageBox.height : 0
         sourceItem: gifImage
         textureSize: Qt.size(Math.max(1, Math.ceil(width)), Math.max(1, Math.ceil(height)))
         live: true
         hideSource: true
         smooth: true
         visible: gifSource !== "" && gifImage && gifImage.status === Image.Ready
-        opacity: root.overlayConfig.opacity
-        rotation: modelData.angle * 180 / Math.PI
+        opacity: root.overlayOpacity
+        rotation: particle ? particle.angle * 180 / Math.PI : 0
       }
     }
+    // Likewise, image-only lists create no Text delegates at all.
     Repeater {
-      model: seasonalWindow.particles.length
+      model: seasonalWindow.glyphIndices
       delegate: Text {
-        required property int index
-        readonly property var particle: seasonalWindow.particles[index]
-        readonly property var glyph: particle && particle.itemIndex < root.overlayConfig.items.length
-          ? root.overlayConfig.items[particle.itemIndex] : ""
+        required property var modelData
+        readonly property int particleIndex: Number(modelData)
+        readonly property var particle: seasonalWindow.particles[particleIndex]
+        readonly property var meta: particle ? seasonalWindow.itemMeta[particle.itemIndex] : null
+        readonly property string glyph: {
+          if (!particle || !meta || meta.image
+              || particle.itemIndex < 0 || particle.itemIndex >= root.overlayConfig.items.length)
+            return ""
+          return String(root.overlayConfig.items[particle.itemIndex] || "")
+        }
         x: particle ? particle.x - implicitWidth / 2 : -1000
         y: particle ? particle.y - implicitHeight / 2 : -1000
-        text: visible ? String(glyph) : ""
+        text: visible ? glyph : ""
         textFormat: Text.PlainText
-        visible: glyph !== "" && !OverlayModel.isImageItem(glyph)
+        visible: glyph !== ""
         color: root.overlayColor
-        opacity: root.overlayConfig.opacity
+        opacity: root.overlayOpacity
         font.family: Style.font.family
         font.pixelSize: root.overlaySize
         rotation: particle ? particle.angle * 180 / Math.PI : 0
@@ -6949,8 +7146,11 @@ Item {
         source: modelData
         asynchronous: true
         visible: false
-        onStatusChanged: if (status === Image.Error)
-          console.warn("OmaIsland: seasonal image failed to load")
+        onStatusChanged: {
+          if (status === Image.Error) console.warn("OmaIsland: seasonal image failed to load")
+          else if (status === Image.Ready) seasonalWindow.loaderRevision++
+        }
+        onSourceSizeChanged: seasonalWindow.loaderRevision++
       }
     }
     Repeater {
@@ -6966,8 +7166,11 @@ Item {
         asynchronous: true
         playing: true
         smooth: true
-        onStatusChanged: if (status === Image.Error)
-          console.warn("OmaIsland: seasonal GIF failed to load")
+        onStatusChanged: {
+          if (status === Image.Error) console.warn("OmaIsland: seasonal GIF failed to load")
+          else if (status === Image.Ready) seasonalWindow.loaderRevision++
+        }
+        onSourceSizeChanged: seasonalWindow.loaderRevision++
       }
     }
   }
@@ -10153,6 +10356,7 @@ Item {
 
           // ---- Seasonal overlay: choose a preset or build a custom item list.
           Column {
+            id: overlayColumn
             opacity: root.settingsFocus === "overlay" ? 1 : 0
             visible: opacity > 0.01
             x: 18; y: 54; width: parent.width - 36
@@ -10227,16 +10431,42 @@ Item {
                   onClicked: root.selectOverlayCustom()
                 }
               }
+              Rectangle {
+                width: resetLabel.implicitWidth + 20; height: 24; radius: 12
+                color: "transparent"
+                border.width: 1
+                border.color: Qt.rgba(root.dim.r, root.dim.g, root.dim.b, 0.55)
+                T {
+                  id: resetLabel
+                  anchors.centerIn: parent
+                  text: strings.t("overlay.reset")
+                  color: root.dim; font.pixelSize: 10
+                }
+                MouseArea {
+                  anchors.fill: parent
+                  cursorShape: Qt.PointingHandCursor
+                  onClicked: root.resetOverlay()
+                }
+              }
               Item {
-                width: parent.width - autoLabel.parent.width - customLabel.parent.width - 6
+                width: parent.width - autoLabel.parent.width - customLabel.parent.width
+                  - resetLabel.parent.width - 18
                 height: 24
                 T {
                   anchors.right: parent.right
                   anchors.verticalCenter: parent.verticalCenter
-                  text: root.overlayEnabled ? strings.t("overlay.enabled") : strings.t("overlay.disabled")
+                  text: root.overlayAuto ? strings.t("overlay.autoBadge") : strings.t("overlay.manual")
                   font.pixelSize: 9
                 }
               }
+            }
+            T {
+              width: parent.width
+              visible: !root.overlayEnabled
+              text: strings.t("overlay.offHint")
+              color: root.dim
+              font.pixelSize: 10
+              wrapMode: Text.WordWrap
             }
             T {
               width: parent.width
@@ -10245,12 +10475,21 @@ Item {
               font.pixelSize: 10
             }
             Flickable {
+              id: overlayItemsFlick
               width: parent.width
               height: 30
               clip: true
               contentWidth: overlayItemRow.implicitWidth
               contentHeight: height
               interactive: contentWidth > width
+              T {
+                visible: root.overlayConfig.items.length === 0
+                x: 2
+                anchors.verticalCenter: parent.verticalCenter
+                text: strings.t("overlay.empty")
+                color: root.dim
+                font.pixelSize: 10
+              }
               Row {
                 id: overlayItemRow
                 height: parent.height
@@ -10261,7 +10500,8 @@ Item {
                     required property var modelData
                     required property int index
                     readonly property bool imageItem: OverlayModel.isImageItem(modelData)
-                    width: imageItem ? 66 : itemLabel.implicitWidth + 30
+                    readonly property string label: OverlayModel.itemLabel(modelData)
+                    width: Math.min(150, itemLabel.implicitWidth + (imageItem ? 58 : 30))
                     height: 26
                     radius: 13
                     color: root.chip
@@ -10282,8 +10522,8 @@ Item {
                         right: removeItem.left; rightMargin: 2
                         verticalCenter: parent.verticalCenter
                       }
-                      text: modelData
-                      visible: !parent.imageItem
+                      text: parent.label
+                      elide: Text.ElideRight
                       color: root.fg; font.pixelSize: 11
                     }
                     T {
@@ -10307,7 +10547,7 @@ Item {
               height: 28
               spacing: 6
               Rectangle {
-                width: parent.width - 34; height: 28; radius: 8
+                width: parent.width - 68; height: 28; radius: 8
                 color: "transparent"
                 border.width: 1
                 border.color: root.overlayItemInputInvalid
@@ -10322,7 +10562,7 @@ Item {
                   selectByMouse: true
                   clip: true
                   onTextChanged: root.overlayItemInputInvalid = false
-                  onAccepted: if (root.addOverlayItem(text)) text = ""
+                  onAccepted: if (root.addOverlayItem(text, true)) text = ""
                 }
                 T {
                   anchors { left: parent.left; leftMargin: 8; verticalCenter: parent.verticalCenter }
@@ -10333,9 +10573,15 @@ Item {
               }
               RoundChip {
                 box: 28
+                glyph: "󰉋"
+                tip: strings.t("overlay.pickFile")
+                onHit: root.pickOverlayImage()
+              }
+              RoundChip {
+                box: 28
                 glyph: "＋"
                 tip: strings.t("overlay.add")
-                onHit: if (root.addOverlayItem(overlayItemInput.text)) overlayItemInput.text = ""
+                onHit: if (root.addOverlayItem(overlayItemInput.text, true)) overlayItemInput.text = ""
               }
             }
             SliderRow {
@@ -10344,6 +10590,8 @@ Item {
               value: root.overlayCount
               minimum: 0; maximum: 200; stepSize: 1; integer: true
               readout: Commons.I18n.formatNumber(root.overlayCount)
+              enabled: root.overlayConfig.items.length > 0
+              dimmed: root.overlayConfig.items.length === 0
               onMoved: function(value) { root.previewOverlaySetting("count", value) }
             }
             SliderRow {
@@ -10352,6 +10600,8 @@ Item {
               value: root.overlaySpeed
               minimum: 0.2; maximum: 3; stepSize: 0.1
               readout: Commons.I18n.formatNumber(root.overlaySpeed, 1) + "×"
+              enabled: root.overlayConfig.items.length > 0
+              dimmed: root.overlayConfig.items.length === 0
               onMoved: function(value) { root.previewOverlaySetting("speed", value) }
             }
             SliderRow {
@@ -10360,7 +10610,19 @@ Item {
               value: root.overlaySize
               minimum: 6; maximum: 96; stepSize: 1; integer: true
               readout: Commons.I18n.formatNumber(root.overlaySize) + "px"
+              enabled: root.overlayConfig.items.length > 0
+              dimmed: root.overlayConfig.items.length === 0
               onMoved: function(value) { root.previewOverlaySetting("size", value) }
+            }
+            SliderRow {
+              glyph: "󰃠"
+              label: strings.t("overlay.opacity")
+              value: root.overlayOpacity
+              minimum: 0.1; maximum: 1; stepSize: 0.05
+              readout: Commons.I18n.formatNumber(Math.round(root.overlayOpacity * 100)) + "%"
+              enabled: root.overlayConfig.items.length > 0
+              dimmed: root.overlayConfig.items.length === 0
+              onMoved: function(value) { root.previewOverlaySetting("opacity", value) }
             }
           }
 

@@ -18,6 +18,19 @@ function isImageItem(value) {
   return item.indexOf("file://") === 0 || imageExtension.test(item)
 }
 
+function isGifItem(value) {
+  var item = String(value || "").trim()
+  return isImageItem(item) && /\.gif(?:[?#].*)?$/i.test(item)
+}
+
+function itemLabel(value) {
+  var item = String(value || "").trim()
+  if (!isImageItem(item)) return item
+  var clean = item.replace(/[?#].*$/, "").replace(/\/+$/, "")
+  var slash = clean.lastIndexOf("/")
+  return slash >= 0 && slash < clean.length - 1 ? clean.slice(slash + 1) : item
+}
+
 function normalizeItem(value) {
   if (typeof value !== "string") return null
   var item = value.trim()
@@ -106,18 +119,19 @@ function customSnapshot(value) {
 function customSettings(value) {
   var record = isRecord(value) ? value : {}
   var active = readConfig(record)
-  var useActive = active.preset === "custom"
   var has = Object.prototype.hasOwnProperty
+  // The first visit to Custom starts from whatever is on screen right now;
+  // once saved custom values exist they are restored instead.
   return {
     overlayPreset: "custom",
     overlayItems: has.call(record, "overlayCustomItems")
-      ? parseItems(record.overlayCustomItems) : (useActive ? active.items.slice() : []),
+      ? parseItems(record.overlayCustomItems) : active.items.slice(),
     overlayCount: Math.round(clamp(has.call(record, "overlayCustomCount")
-      ? record.overlayCustomCount : (useActive ? active.count : undefined), 0, 200, presets.snow.count)),
+      ? record.overlayCustomCount : active.count, 0, 200, active.count)),
     overlaySpeed: clamp(has.call(record, "overlayCustomSpeed")
-      ? record.overlayCustomSpeed : (useActive ? active.speed : undefined), 0.2, 3, presets.snow.speed),
+      ? record.overlayCustomSpeed : active.speed, 0.2, 3, active.speed),
     overlaySize: Math.round(clamp(has.call(record, "overlayCustomSize")
-      ? record.overlayCustomSize : (useActive ? active.size : undefined), 6, 96, presets.snow.size))
+      ? record.overlayCustomSize : active.size, 6, 96, active.size))
   }
 }
 
@@ -146,6 +160,35 @@ function customChanges(value) {
   var changes = customSettings(value)
   Object.assign(changes, customSnapshot(changes))
   changes.overlayAuto = false
+  return changes
+}
+
+function sliderChanges(current, draft) {
+  var base = readConfig(current)
+  var changes = {}
+  if (!isRecord(draft)) return changes
+  if (draft.count !== undefined)
+    changes.overlayCount = Math.round(clamp(draft.count, 0, 200, base.count))
+  if (draft.speed !== undefined)
+    changes.overlaySpeed = Math.round(clamp(draft.speed, 0.2, 3, base.speed) * 10) / 10
+  if (draft.size !== undefined)
+    changes.overlaySize = Math.round(clamp(draft.size, 6, 96, base.size))
+  if (draft.opacity !== undefined)
+    changes.overlayOpacity = Math.round(clamp(draft.opacity, 0.1, 1, base.opacity) * 100) / 100
+  if (Object.keys(changes).length > 0) changes.overlayAuto = false
+  return changes
+}
+
+function resetChanges() {
+  var changes = presetSettings("snow")
+  changes.overlayAuto = false
+  changes.overlayOpacity = 0.8
+  Object.assign(changes, {
+    overlayCustomItems: presets.snow.items.slice(),
+    overlayCustomCount: presets.snow.count,
+    overlayCustomSpeed: presets.snow.speed,
+    overlayCustomSize: presets.snow.size
+  })
   return changes
 }
 
@@ -236,6 +279,8 @@ if (typeof module !== "undefined") {
   module.exports = {
     presets: presets,
     isImageItem: isImageItem,
+    isGifItem: isGifItem,
+    itemLabel: itemLabel,
     parseItems: parseItems,
     presetForMonth: presetForMonth,
     readConfig: readConfig,
@@ -244,6 +289,8 @@ if (typeof module !== "undefined") {
     customSettings: customSettings,
     presetChanges: presetChanges,
     customChanges: customChanges,
+    sliderChanges: sliderChanges,
+    resetChanges: resetChanges,
     uniqueImages: uniqueImages,
     imageBox: imageBox,
     spawn: spawn,
