@@ -1,16 +1,18 @@
 const test = require("node:test")
 const assert = require("node:assert/strict")
 const Overlay = require("../OverlayModel.js")
+const SNOW_ITEMS = Overlay.presets.snow.items
+const SAKURA_ITEMS = Overlay.presets.sakura.items
 
 test("reads defaults and clamps flat shell settings", () => {
   assert.deepEqual(Overlay.readConfig({}), {
     enabled: false,
     auto: false,
     preset: "snow",
-    items: ["❄️", "⛄"],
+    items: SNOW_ITEMS,
     count: 40,
     speed: 1,
-    size: 18,
+    size: 22,
     opacity: 0.8
   })
   assert.deepEqual(
@@ -60,12 +62,26 @@ test("marks hand-edited items as custom and deduplicates image sources", () => {
   )
   assert.deepEqual(Overlay.presetSettings("sakura"), {
     overlayPreset: "sakura",
-    overlayItems: ["🌸"],
+    overlayItems: SAKURA_ITEMS,
     overlayCount: 36,
     overlaySpeed: 0.8,
-    overlaySize: 20
+    overlaySize: 22
   })
   assert.equal(Overlay.presetSettings("unknown"), null)
+})
+
+test("preset artwork is bundled and legacy emoji presets migrate", () => {
+  for (const name of Object.keys(Overlay.presets)) {
+    for (const item of Overlay.presets[name].items) {
+      assert.equal(Overlay.isImageItem(item), true)
+      assert.equal(Overlay.isGifItem(item), false)
+      assert.match(item, /^assets\/overlay\/.+\.svg$/)
+    }
+  }
+  assert.deepEqual(Overlay.readConfig({ overlayPreset: "snow", overlayItems: ["❄️", "⛄"] }).items,
+    SNOW_ITEMS)
+  assert.equal(Overlay.readConfig({ overlayPreset: "snow", overlayItems: ["❄️", "⛄"] }).preset, "snow")
+  assert.equal(Overlay.readConfig({ overlayPreset: "snow", overlayItems: ["🍁"] }).preset, "custom")
 })
 
 test("switching presets snapshots and restores custom items and slider values", () => {
@@ -80,7 +96,7 @@ test("switching presets snapshots and restores custom items and slider values", 
   assert.deepEqual(
     (({ overlayItems, overlayCount, overlaySpeed, overlaySize }) =>
       ({ overlayItems, overlayCount, overlaySpeed, overlaySize }))(snow),
-    { overlayItems: ["❄️", "⛄"], overlayCount: 40, overlaySpeed: 1, overlaySize: 18 }
+    { overlayItems: SNOW_ITEMS, overlayCount: 40, overlaySpeed: 1, overlaySize: 22 }
   )
   assert.deepEqual(Overlay.customSettings(snow), {
     overlayPreset: "custom",
@@ -119,17 +135,17 @@ test("recognizes GIFs and labels image entries by file name", () => {
 test("first Custom visit starts from the active look, saved Custom wins later", () => {
   const fresh = {
     overlayPreset: "sakura",
-    overlayItems: ["🌸"],
+    overlayItems: SAKURA_ITEMS,
     overlayCount: 36,
     overlaySpeed: 0.8,
-    overlaySize: 20
+    overlaySize: 22
   }
   assert.deepEqual(Overlay.customSettings(fresh), {
     overlayPreset: "custom",
-    overlayItems: ["🌸"],
+    overlayItems: SAKURA_ITEMS,
     overlayCount: 36,
     overlaySpeed: 0.8,
-    overlaySize: 20
+    overlaySize: 22
   })
   const tuned = {
     overlayPreset: "snow",
@@ -139,18 +155,18 @@ test("first Custom visit starts from the active look, saved Custom wins later", 
   }
   assert.deepEqual(Overlay.customSettings(tuned), {
     overlayPreset: "custom",
-    overlayItems: ["❄️", "⛄"],
+    overlayItems: SNOW_ITEMS,
     overlayCount: 80,
     overlaySpeed: 1.5,
     overlaySize: 26
   })
   assert.deepEqual(Overlay.customChanges(tuned), {
     overlayPreset: "custom",
-    overlayItems: ["❄️", "⛄"],
+    overlayItems: SNOW_ITEMS,
     overlayCount: 80,
     overlaySpeed: 1.5,
     overlaySize: 26,
-    overlayCustomItems: ["❄️", "⛄"],
+    overlayCustomItems: SNOW_ITEMS,
     overlayCustomCount: 80,
     overlayCustomSpeed: 1.5,
     overlayCustomSize: 26,
@@ -188,17 +204,37 @@ test("editing sliders clamps values and leaves Auto mode", () => {
 test("reset restores the snow defaults and clears Auto", () => {
   assert.deepEqual(Overlay.resetChanges(), {
     overlayPreset: "snow",
-    overlayItems: ["❄️", "⛄"],
+    overlayItems: SNOW_ITEMS,
     overlayCount: 40,
     overlaySpeed: 1,
-    overlaySize: 18,
+    overlaySize: 22,
     overlayAuto: false,
     overlayOpacity: 0.8,
-    overlayCustomItems: ["❄️", "⛄"],
+    overlayCustomItems: SNOW_ITEMS,
     overlayCustomCount: 40,
     overlayCustomSpeed: 1,
-    overlayCustomSize: 18
+    overlayCustomSize: 22
   })
+})
+
+test("advance mutates particles in place like step", () => {
+  const random = () => {
+    let seed = 12345
+    return () => {
+      seed = (seed * 1103515245 + 12345) % 2147483648
+      return seed / 2147483648
+    }
+  }
+  const spawnRandom = random()
+  const stepRandom = random()
+  const advanceRandom = random()
+  const original = Overlay.spawn(400, 300, 6, ["❄️", "/tmp/cat.gif"], spawnRandom)
+  const copy = original.map(particle => ({ ...particle }))
+  const expected = Overlay.step(copy, 400, 300, 0.016, 1.2, 2, stepRandom)
+  const advanced = Overlay.advance(original, 400, 300, 0.016, 1.2, 2, advanceRandom)
+  assert.equal(advanced, original)
+  assert.deepEqual(original, expected)
+  assert.deepEqual(Overlay.advance([{ x: 0, y: 0, vx: 0, vy: 0 }], 400, 300, 0.016, 1, 0, () => 0.5), [])
 })
 
 test("keeps image height shared and preserves its aspect ratio", () => {

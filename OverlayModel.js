@@ -1,10 +1,41 @@
+// Bundled SVG artwork keeps the seasonal presets crisp and detailed instead
+// of relying on system emoji glyphs. Paths resolve relative to Main.qml.
 var presets = {
-  snow: { items: ["❄️", "⛄"], count: 40, speed: 1, size: 18, color: "#e8f4ff" },
-  sakura: { items: ["🌸"], count: 36, speed: 0.8, size: 20, color: "#ffc0d6" },
-  halloween: { items: ["🎃"], count: 28, speed: 0.7, size: 22, color: "#ff9f43" },
-  leaves: { items: ["🍂"], count: 32, speed: 0.9, size: 20, color: "#e89b54" },
-  hearts: { items: ["💖"], count: 32, speed: 0.8, size: 20, color: "#ff7eb6" },
-  stars: { items: ["✨"], count: 40, speed: 0.65, size: 18, color: "#ffe89a" }
+  snow: {
+    items: ["assets/overlay/snowflake-stellar.svg", "assets/overlay/snowflake-dendrite.svg"],
+    count: 40, speed: 1, size: 22, color: "#e8f4ff"
+  },
+  sakura: {
+    items: ["assets/overlay/sakura-flower.svg", "assets/overlay/sakura-petal.svg"],
+    count: 36, speed: 0.8, size: 22, color: "#ffc0d6"
+  },
+  halloween: {
+    items: ["assets/overlay/halloween-pumpkin.svg", "assets/overlay/halloween-bat.svg"],
+    count: 28, speed: 0.7, size: 26, color: "#ff9f43"
+  },
+  leaves: {
+    items: ["assets/overlay/maple-leaf.svg", "assets/overlay/oak-leaf.svg"],
+    count: 32, speed: 0.9, size: 24, color: "#e89b54"
+  },
+  hearts: {
+    items: ["assets/overlay/heart-glossy.svg"],
+    count: 32, speed: 0.8, size: 22, color: "#ff7eb6"
+  },
+  stars: {
+    items: ["assets/overlay/sparkle-gold.svg"],
+    count: 40, speed: 0.65, size: 20, color: "#ffe89a"
+  }
+}
+
+// Older versions used emoji for the presets; keep saved settings on the same
+// preset when they still hold those untouched defaults.
+var legacyPresetItems = {
+  snow: [["❄️", "⛄"]],
+  sakura: [["🌸"]],
+  halloween: [["🎃"]],
+  leaves: [["🍂"]],
+  hearts: [["💖"]],
+  stars: [["✨"]]
 }
 
 var imageExtension = /\.(?:png|gif|webp|svg|jpe?g)(?:[?#].*)?$/i
@@ -75,7 +106,13 @@ function readConfig(value) {
   var base = presets[presetName === "custom" ? "snow" : presetName]
   var items = Object.prototype.hasOwnProperty.call(record, "overlayItems")
     ? parseItems(record.overlayItems) : base.items.slice()
-  if (presetName !== "custom" && !sameItems(items, base.items)) presetName = "custom"
+  if (presetName !== "custom" && !sameItems(items, base.items)) {
+    if (isLegacyPresetItems(presetName, items)) {
+      items = base.items.slice()
+    } else {
+      presetName = "custom"
+    }
+  }
   return {
     enabled: record.overlay === true,
     auto: record.overlayAuto === true,
@@ -92,6 +129,13 @@ function sameItems(left, right) {
   if (left.length !== right.length) return false
   for (var i = 0; i < left.length; i++) if (left[i] !== right[i]) return false
   return true
+}
+
+function isLegacyPresetItems(name, items) {
+  var lists = legacyPresetItems[name]
+  if (!lists) return false
+  for (var i = 0; i < lists.length; i++) if (sameItems(items, lists[i])) return true
+  return false
 }
 
 function presetSettings(name) {
@@ -240,6 +284,34 @@ function spawn(width, height, count, items, random) {
   return particles
 }
 
+function moveParticle(particle, w, h, dt, rate, items, random) {
+  var vx = Number(particle.vx || 0)
+  var vy = Number(particle.vy || 0)
+  var spin = Number(particle.spin || 0)
+  var x = Number(particle.x) + vx * dt + Math.sin(Number(particle.phase || 0)) * 7 * dt
+  var y = Number(particle.y) + vy * dt * rate
+  var phase = Number(particle.phase || 0) + dt * rate
+  var angle = Number(particle.angle || 0) + spin * dt * rate
+  var itemIndex = Math.max(0, Math.min(items - 1, Math.floor(Number(particle.itemIndex) || 0)))
+  if (y > h + 96) {
+    x = randomValue(random) * w
+    y = -96
+    itemIndex = Math.floor(randomValue(random) * items)
+  } else if (x < -96) {
+    x = w + 96
+  } else if (x > w + 96) {
+    x = -96
+  }
+  particle.x = x
+  particle.y = y
+  particle.vx = vx
+  particle.vy = vy
+  particle.phase = phase
+  particle.angle = angle
+  particle.spin = spin
+  particle.itemIndex = itemIndex
+}
+
 function step(particles, width, height, deltaSeconds, speed, itemCount, random) {
   var w = Math.max(0, Number(width) || 0)
   var h = Math.max(0, Number(height) || 0)
@@ -252,27 +324,36 @@ function step(particles, width, height, deltaSeconds, speed, itemCount, random) 
   for (var i = 0; i < current.length; i++) {
     var particle = current[i]
     if (!particle || typeof particle !== "object") continue
-    var x = Number(particle.x) + Number(particle.vx || 0) * dt
-      + Math.sin(Number(particle.phase || 0)) * 7 * dt
-    var y = Number(particle.y) + Number(particle.vy || 0) * dt * rate
-    var phase = Number(particle.phase || 0) + dt * rate
-    var angle = Number(particle.angle || 0) + Number(particle.spin || 0) * dt * rate
-    var itemIndex = Math.max(0, Math.min(items - 1, Math.floor(Number(particle.itemIndex) || 0)))
-    if (y > h + 96) {
-      x = randomValue(random) * w
-      y = -96
-      itemIndex = Math.floor(randomValue(random) * items)
-    } else if (x < -96) {
-      x = w + 96
-    } else if (x > w + 96) {
-      x = -96
+    var copy = {
+      x: particle.x, y: particle.y, vx: particle.vx, vy: particle.vy,
+      phase: particle.phase, angle: particle.angle, spin: particle.spin,
+      itemIndex: particle.itemIndex
     }
-    next.push({
-      x: x, y: y, vx: Number(particle.vx || 0), vy: Number(particle.vy || 0),
-      phase: phase, angle: angle, spin: Number(particle.spin || 0), itemIndex: itemIndex
-    })
+    moveParticle(copy, w, h, dt, rate, items, random)
+    next.push(copy)
   }
   return next
+}
+
+// Same motion as step(), but updates the particles in place so QML can keep
+// its delegates and only advance a frame counter each tick.
+function advance(particles, width, height, deltaSeconds, speed, itemCount, random) {
+  if (!Array.isArray(particles)) return particles
+  var w = Math.max(0, Number(width) || 0)
+  var h = Math.max(0, Number(height) || 0)
+  var dt = clamp(deltaSeconds, 0, 0.1, 0)
+  var rate = clamp(speed, 0.2, 3, 1)
+  var items = Math.max(0, Math.floor(Number(itemCount) || 0))
+  if (items === 0) {
+    particles.length = 0
+    return particles
+  }
+  for (var i = 0; i < particles.length; i++) {
+    var particle = particles[i]
+    if (!particle || typeof particle !== "object") continue
+    moveParticle(particle, w, h, dt, rate, items, random)
+  }
+  return particles
 }
 
 if (typeof module !== "undefined") {
@@ -294,6 +375,7 @@ if (typeof module !== "undefined") {
     uniqueImages: uniqueImages,
     imageBox: imageBox,
     spawn: spawn,
-    step: step
+    step: step,
+    advance: advance
   }
 }

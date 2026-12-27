@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <radialGradient id="glowP" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#ffb347" stop-opacity="0.35"/>
+      <stop offset="0.6" stop-color="#ff8c1a" stop-opacity="0.12"/>
+      <stop offset="1" stop-color="#ff8c1a" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="bodyP" cx="46%" cy="30%" r="75%">
+      <stop offset="0" stop-color="#ffc35c"/>
+      <stop offset="0.42" stop-color="#f48a17"/>
+      <stop offset="0.82" stop-color="#cf5a08"/>
+      <stop offset="1" stop-color="#8a2f05"/>
+    </radialGradient>
+    <linearGradient id="ribP" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffb443" stop-opacity="0.65"/>
+      <stop offset="1" stop-color="#9e3905" stop-opacity="0.55"/>
+    </linearGradient>
+    <radialGradient id="faceP" cx="50%" cy="45%" r="60%">
+      <stop offset="0" stop-color="#fffbd1"/>
+      <stop offset="0.55" stop-color="#ffe06a"/>
+      <stop offset="1" stop-color="#ffab1f"/>
+    </radialGradient>
+    <linearGradient id="stemP" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#738a2a"/>
+      <stop offset="0.55" stop-color="#465918"/>
+      <stop offset="1" stop-color="#26320c"/>
+    </linearGradient>
+  </defs>
+  <circle cx="64" cy="68" r="62" fill="url(#glowP)"/>
+  <path d="M57 31 C56 21 62 14 72 13 C78 12 84 15 87 19 C80 20 76 24 75 30 Z" fill="url(#stemP)" stroke="#2f3d0d" stroke-width="0.9"/>
+  <path d="M78 24 C86 22 92 26 94 32 C88 30 83 31 80 35" fill="none" stroke="#5e7522" stroke-width="2.2" stroke-linecap="round"/>
+  <g stroke="#7a2b04" stroke-opacity="0.35" stroke-width="1.2">
+    <ellipse cx="64" cy="70" rx="45" ry="43" fill="url(#bodyP)"/>
+    <ellipse cx="38" cy="70" rx="22" ry="39" fill="url(#ribP)" opacity="0.55"/>
+    <ellipse cx="90" cy="70" rx="22" ry="39" fill="url(#ribP)" opacity="0.55"/>
+    <ellipse cx="51" cy="69" rx="17" ry="42" fill="url(#ribP)" opacity="0.42"/>
+    <ellipse cx="77" cy="69" rx="17" ry="42" fill="url(#ribP)" opacity="0.42"/>
+  </g>
+  <ellipse cx="64" cy="70" rx="28" ry="43" fill="url(#bodyP)" opacity="0.42"/>
+  <path d="M64 27 C75 28 83 35 85 46" fill="none" stroke="#ffe0a3" stroke-opacity="0.35" stroke-width="2.4" stroke-linecap="round"/>
+  <g fill="#7d2b04" fill-opacity="0.42" transform="translate(1.4 1.6)">
+    <path d="M37 60 L55 51 L52 70 Z"/>
+    <path d="M91 60 L73 51 L76 70 Z"/>
+    <path d="M64 66 L59 78 L69 78 Z"/>
+    <path d="M42 82 C49 96 79 96 86 82 L80 87 L74 82 L68 88 L64 83 L60 88 L54 82 L48 87 Z"/>
+  </g>
+  <g fill="url(#faceP)" stroke="#ffd25e" stroke-width="1" stroke-linejoin="round">
+    <path d="M37 60 L55 51 L52 70 Z"/>
+    <path d="M91 60 L73 51 L76 70 Z"/>
+    <path d="M64 66 L59 78 L69 78 Z"/>
+    <path d="M42 82 C49 96 79 96 86 82 L80 87 L74 82 L68 88 L64 83 L60 88 L54 82 L48 87 Z"/>
+  </g>
+  <path d="M45 86 C52 93 76 93 83 86" fill="none" stroke="#fff6b0" stroke-opacity="0.55" stroke-width="1.2" stroke-linecap="round"/>
+</svg>

@@ -6920,13 +6920,21 @@ Item {
       }
       return out
     }
+    readonly property bool hasStaticItems: {
+      var list = itemMeta
+      for (var i = 0; i < list.length; i++)
+        if (list[i].image && !list[i].gif) return true
+      return false
+    }
     property var particles: []
+    property int frameTick: 0
     property int loaderRevision: 0
     // Particle indices that need a Text or ShaderEffectSource delegate. They
     // are updated imperatively and only reassigned when membership changes, so
     // the Repeaters are not rebuilt every animation frame.
     property var glyphIndices: []
     property var gifIndices: []
+    readonly property var canvasItem: overlayCanvasLoader.item
     // Recompute image boxes only when the image, its real pixel size or the
     // item size changes, not on every animation frame.
     readonly property var itemBoxes: {
@@ -6964,10 +6972,11 @@ Item {
       imageSources = next
     }
     function reloadCanvasImages() {
-      if (!overlayCanvas) return
+      var canvas = canvasItem
+      if (!canvas || !hasStaticItems) return
       for (var i = 0; i < imageSources.length; i++)
         if (!OverlayModel.isGifItem(imageSources[i]))
-          overlayCanvas.loadImage(imageSources[i])
+          canvas.loadImage(imageSources[i])
     }
     function sameIndices(left, right) {
       if (left.length !== right.length) return false
@@ -6990,8 +6999,9 @@ Item {
     }
     function resetParticles() {
       particles = OverlayModel.spawn(width, height, root.overlayCount, root.overlayConfig.items)
+      frameTick++
       syncParticleIndices()
-      if (overlayCanvas) overlayCanvas.requestPaint()
+      if (canvasItem && hasStaticItems) canvasItem.requestPaint()
     }
     function imageLoader(source) {
       var index = imageSources.indexOf(source)
@@ -7007,28 +7017,33 @@ Item {
       return Math.max(box.width, box.height) * 0.75 + 5
     }
     function markParticle(particle) {
-      if (!particle || !overlayCanvas) return
+      var canvas = canvasItem
+      if (!particle || !canvas) return
       var meta = itemMeta[particle.itemIndex]
       // Glyphs and animated GIFs are scene-graph items, not canvas drawings.
       if (!meta || !meta.image || meta.gif) return
       var extent = particleExtent(particle)
-      overlayCanvas.markDirty(Qt.rect(particle.x - extent, particle.y - extent, extent * 2, extent * 2))
+      canvas.markDirty(Qt.rect(particle.x - extent, particle.y - extent, extent * 2, extent * 2))
     }
     function advanceParticles(delta) {
-      var previous = particles
-      var next = OverlayModel.step(previous, width, height, delta, root.overlaySpeed,
+      var current = particles
+      for (var i = 0; i < current.length; i++) markParticle(current[i])
+      OverlayModel.advance(current, width, height, delta, root.overlaySpeed,
         root.overlayConfig.items.length)
-      for (var i = 0; i < previous.length; i++) markParticle(previous[i])
-      for (var j = 0; j < next.length; j++) markParticle(next[j])
-      particles = next
+      for (var j = 0; j < current.length; j++) markParticle(current[j])
+      frameTick++
       syncParticleIndices()
     }
     onSourceKeyChanged: syncImageSources()
     onImageSourcesChanged: reloadCanvasImages()
     onItemMetaChanged: syncParticleIndices()
+    onCanvasItemChanged: if (canvasItem && hasStaticItems) {
+      reloadCanvasImages()
+      canvasItem.requestPaint()
+    }
     onWidthChanged: resetParticles()
     onHeightChanged: resetParticles()
-    onLoaderRevisionChanged: if (overlayCanvas) overlayCanvas.requestPaint()
+    onLoaderRevisionChanged: if (canvasItem && hasStaticItems) canvasItem.requestPaint()
     Component.onCompleted: {
       syncImageSources()
       reloadCanvasImages()
@@ -7039,48 +7054,57 @@ Item {
       function onOverlayItemsKeyChanged() { seasonalWindow.resetParticles() }
       function onOverlayCountChanged() { seasonalWindow.resetParticles() }
       function onOverlaySizeChanged() {
-        if (overlayCanvas) overlayCanvas.requestPaint()
+        if (seasonalWindow.canvasItem && seasonalWindow.hasStaticItems)
+          seasonalWindow.canvasItem.requestPaint()
       }
       function onOverlayOpacityChanged() {
-        if (overlayCanvas) overlayCanvas.requestPaint()
+        if (seasonalWindow.canvasItem && seasonalWindow.hasStaticItems)
+          seasonalWindow.canvasItem.requestPaint()
       }
     }
     FrameAnimation {
       running: root.overlayEnabled && root.overlayCount > 0
           && root.overlayConfig.items.length > 0
-          && seasonalWindow.width > 0 && seasonalWindow.height > 0
+          && seasonalWindow.visible && seasonalWindow.width > 0 && seasonalWindow.height > 0
       onTriggered: seasonalWindow.advanceParticles(frameTime)
     }
-    Canvas {
-      id: overlayCanvas
+    // Only static images use the canvas; glyph and GIF-only overlays skip the
+    // per-monitor framebuffer entirely.
+    Loader {
+      id: overlayCanvasLoader
       anchors.fill: parent
-      antialiasing: true
-      renderTarget: Canvas.FramebufferObject
-      renderStrategy: Canvas.Cooperative
-      onImageLoaded: requestPaint()
-      onPaint: function(region) {
-        var ctx = getContext("2d")
-        if (!ctx) return
-        var dirty = region || Qt.rect(0, 0, width, height)
-        ctx.clearRect(dirty.x, dirty.y, dirty.width, dirty.height)
-        ctx.globalAlpha = root.overlayOpacity
-        var i, particle, meta, box, extent
-        for (i = 0; i < seasonalWindow.particles.length; i++) {
-          particle = seasonalWindow.particles[i]
-          meta = seasonalWindow.itemMeta[particle.itemIndex]
-          if (!meta || !meta.image || meta.gif) continue
-          box = seasonalWindow.itemBoxes[particle.itemIndex]
-          if (!box) continue
-          extent = Math.max(box.width, box.height) * 0.75 + 5
-          if (particle.x + extent < dirty.x || particle.x - extent > dirty.x + dirty.width
-              || particle.y + extent < dirty.y || particle.y - extent > dirty.y + dirty.height)
-            continue
-          if (!overlayCanvas.isImageLoaded(meta.source)) continue
-          ctx.save()
-          ctx.translate(particle.x, particle.y)
-          ctx.rotate(particle.angle)
-          ctx.drawImage(meta.source, -box.width / 2, -box.height / 2, box.width, box.height)
-          ctx.restore()
+      active: seasonalWindow.hasStaticItems
+      sourceComponent: Canvas {
+        id: overlayCanvas
+        anchors.fill: parent
+        antialiasing: true
+        renderTarget: Canvas.FramebufferObject
+        renderStrategy: Canvas.Cooperative
+        onImageLoaded: requestPaint()
+        onPaint: function(region) {
+          var ctx = getContext("2d")
+          if (!ctx) return
+          var dirty = region || Qt.rect(0, 0, width, height)
+          ctx.clearRect(dirty.x, dirty.y, dirty.width, dirty.height)
+          ctx.globalAlpha = root.overlayOpacity
+          var i, particle, meta, box, extent
+          for (i = 0; i < seasonalWindow.particles.length; i++) {
+            particle = seasonalWindow.particles[i]
+            meta = seasonalWindow.itemMeta[particle.itemIndex]
+            if (!meta || !meta.image || meta.gif) continue
+            box = seasonalWindow.itemBoxes[particle.itemIndex]
+            if (!box) continue
+            extent = Math.max(box.width, box.height) * 0.75 + 5
+            if (particle.x + extent < dirty.x || particle.x - extent > dirty.x + dirty.width
+                || particle.y + extent < dirty.y || particle.y - extent > dirty.y + dirty.height)
+              continue
+            if (!overlayCanvas.isImageLoaded(meta.source)) continue
+            ctx.save()
+            ctx.translate(particle.x, particle.y)
+            ctx.rotate(particle.angle)
+            ctx.drawImage(meta.source, -box.width / 2, -box.height / 2, box.width, box.height)
+            ctx.restore()
+          }
         }
       }
     }
@@ -7098,8 +7122,15 @@ Item {
         readonly property var imageBox: particle
           ? (seasonalWindow.itemBoxes[particle.itemIndex] || { width: 0, height: 0 })
           : ({ width: 0, height: 0 })
-        x: particle ? particle.x - width / 2 : -10000
-        y: particle ? particle.y - height / 2 : -10000
+        readonly property int tick: seasonalWindow.frameTick
+        x: {
+          if (tick < 0) return -10000
+          return particle ? particle.x - width / 2 : -10000
+        }
+        y: {
+          if (tick < 0) return -10000
+          return particle ? particle.y - height / 2 : -10000
+        }
         width: gifSource !== "" ? imageBox.width : 0
         height: gifSource !== "" ? imageBox.height : 0
         sourceItem: gifImage
@@ -7109,7 +7140,10 @@ Item {
         smooth: true
         visible: gifSource !== "" && gifImage && gifImage.status === Image.Ready
         opacity: root.overlayOpacity
-        rotation: particle ? particle.angle * 180 / Math.PI : 0
+        rotation: {
+          if (tick < 0) return 0
+          return particle ? particle.angle * 180 / Math.PI : 0
+        }
       }
     }
     // Likewise, image-only lists create no Text delegates at all.
@@ -7126,8 +7160,15 @@ Item {
             return ""
           return String(root.overlayConfig.items[particle.itemIndex] || "")
         }
-        x: particle ? particle.x - implicitWidth / 2 : -1000
-        y: particle ? particle.y - implicitHeight / 2 : -1000
+        readonly property int tick: seasonalWindow.frameTick
+        x: {
+          if (tick < 0) return -1000
+          return particle ? particle.x - implicitWidth / 2 : -1000
+        }
+        y: {
+          if (tick < 0) return -1000
+          return particle ? particle.y - implicitHeight / 2 : -1000
+        }
         text: visible ? glyph : ""
         textFormat: Text.PlainText
         visible: glyph !== ""
@@ -7135,7 +7176,10 @@ Item {
         opacity: root.overlayOpacity
         font.family: Style.font.family
         font.pixelSize: root.overlaySize
-        rotation: particle ? particle.angle * 180 / Math.PI : 0
+        rotation: {
+          if (tick < 0) return 0
+          return particle ? particle.angle * 180 / Math.PI : 0
+        }
       }
     }
     Repeater {
@@ -7164,7 +7208,7 @@ Item {
         height: implicitHeight
         source: modelData
         asynchronous: true
-        playing: true
+        playing: seasonalWindow.visible && seasonalWindow.gifIndices.length > 0
         smooth: true
         onStatusChanged: {
           if (status === Image.Error) console.warn("OmaIsland: seasonal GIF failed to load")

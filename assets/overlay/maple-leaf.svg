@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="mapleG" x1="20%" y1="0%" x2="80%" y2="100%">
+      <stop offset="0" stop-color="#ffd05a"/>
+      <stop offset="0.28" stop-color="#ff8a24"/>
+      <stop offset="0.65" stop-color="#e3401e"/>
+      <stop offset="1" stop-color="#8f1b14"/>
+    </linearGradient>
+    <radialGradient id="mapleGlow" cx="35%" cy="25%" r="75%">
+      <stop offset="0" stop-color="#fff2b0" stop-opacity="0.32"/>
+      <stop offset="0.55" stop-color="#ff9d3b" stop-opacity="0.08"/>
+      <stop offset="1" stop-color="#7a150c" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <path d="M64 112 L60 96 L38 111 L42 88 L16 93 L29 71 L10 56 L40 51 L30 29 L56 42 L64 8 L72 42 L98 29 L88 51 L118 56 L99 71 L112 93 L86 88 L90 111 L68 96 Z" fill="url(#mapleG)" stroke="#7e1c12" stroke-opacity="0.55" stroke-width="1.2" stroke-linejoin="round"/>
+  <path d="M64 112 L60 96 L38 111 L42 88 L16 93 L29 71 L10 56 L40 51 L30 29 L56 42 L64 8 L72 42 L98 29 L88 51 L118 56 L99 71 L112 93 L86 88 L90 111 L68 96 Z" fill="url(#mapleGlow)"/>
+  <g fill="none" stroke="#7a180f" stroke-opacity="0.48" stroke-linecap="round">
+    <path d="M64 108 V19" stroke-width="1.6"/>
+    <path d="M64 98 L42 90 M64 98 L86 90" stroke-width="1.2"/>
+    <path d="M64 82 L32 73 M64 82 L96 73" stroke-width="1.2"/>
+    <path d="M64 66 L24 59 M64 66 L104 59" stroke-width="1.2"/>
+    <path d="M64 54 L36 38 M64 54 L92 38" stroke-width="1.2"/>
+    <path d="M64 40 L58 26 M64 40 L70 26" stroke-width="1"/>
+    <path d="M64 58 L50 62 M64 74 L48 82" stroke-width="0.8"/>
+    <path d="M64 58 L78 62 M64 74 L80 82" stroke-width="0.8"/>
+  </g>
+  <path d="M64 112 L64 124" fill="none" stroke="#7d3a16" stroke-width="2.6" stroke-linecap="round"/>
+  <path d="M62 106 C62 96 62 86 62 70" fill="none" stroke="#ffe0a0" stroke-opacity="0.28" stroke-width="1" stroke-linecap="round"/>
+</svg>

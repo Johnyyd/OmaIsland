@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="heartBody" x1="18%" y1="0%" x2="82%" y2="100%">
+      <stop offset="0" stop-color="#ff9ec4"/>
+      <stop offset="0.35" stop-color="#ff5c9c"/>
+      <stop offset="0.75" stop-color="#e21d70"/>
+      <stop offset="1" stop-color="#96104b"/>
+    </linearGradient>
+    <radialGradient id="heartGlow" cx="34%" cy="26%" r="62%">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.55"/>
+      <stop offset="0.42" stop-color="#ffc3dc" stop-opacity="0.16"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="heartRim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffe1ef" stop-opacity="0.85"/>
+      <stop offset="0.5" stop-color="#ff8ab9" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#7e0b3e" stop-opacity="0.5"/>
+    </linearGradient>
+  </defs>
+  <path d="M64 113 C57 107 20 84 15 58 C11 37 24 20 43 19 C53 18.5 61 24 64 32 C67 24 75 18.5 85 19 C104 20 117 37 113 58 C108 84 71 107 64 113 Z" fill="url(#heartBody)" stroke="url(#heartRim)" stroke-width="2.2" stroke-linejoin="round"/>
+  <path d="M64 108 C58 102 25 81 20 58 C17 41 27 26 43 25 C52 24.5 59 29 63 37 C63.4 38 64.6 38 65 37 C69 29 76 24.5 85 25 C101 26 111 41 108 58 C103 81 70 102 64 108 Z" fill="url(#heartGlow)"/>
+  <path d="M36 34 C28 39 24 48 25 58 C26 64 28 69 31 75" fill="none" stroke="#fff4f9" stroke-opacity="0.55" stroke-width="2.4" stroke-linecap="round"/>
+  <ellipse cx="42" cy="39" rx="8.5" ry="5" transform="rotate(-30 42 39)" fill="#ffffff" fill-opacity="0.5"/>
+  <path d="M64 100 C60 95 38 80 32 63" fill="none" stroke="#ffd3e5" stroke-opacity="0.22" stroke-width="1.2" stroke-linecap="round"/>
+</svg>
