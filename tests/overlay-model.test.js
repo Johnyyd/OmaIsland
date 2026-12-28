@@ -403,6 +403,23 @@ test("maps Hyprland toplevels and IPC fields into landing edges", () => {
   assert.equal(Overlay.windowFromToplevel({
     lastIpcObject: { at: [0, 0], size: [10, 10], fullscreen: 0 }
   }).mapped, true)
+  // Hyprland's IPC lists can surface as sequence objects rather than JS
+  // Arrays through QML; both must map.
+  const atLike = { 0: 150, 1: 40, length: 2 }
+  const sizeLike = { 0: 100, 1: 60, length: 2 }
+  assert.equal(Array.isArray(atLike), false)
+  assert.deepEqual(Overlay.windowFromToplevel({
+    lastIpcObject: { at: atLike, size: sizeLike, floating: true },
+    workspace: { id: 2, name: "2" },
+    monitor: { name: "DP-1" }
+  }), {
+    x: 150, y: 40, w: 100, h: 60,
+    workspaceId: 2, workspaceName: "2", monitorName: "DP-1",
+    pinned: false, hidden: false, mapped: true, fullscreen: false
+  })
+  assert.equal(Overlay.windowFromToplevel({
+    lastIpcObject: { at: { 0: 1 }, size: sizeLike }
+  }), null)
 
   const toplevels = [
     { lastIpcObject: { at: [150, 40], size: [100, 60], floating: true },
