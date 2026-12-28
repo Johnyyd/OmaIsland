@@ -61,6 +61,11 @@ var legacyPresetItems = {
 
 var imageExtension = /\.(?:png|gif|webp|svg|jpe?g)(?:[?#].*)?$/i
 
+// Only a fraction of particles land on a window's top edge; the rest pass
+// straight through so window borders never look like a solid wall. The screen
+// floor always catches whatever reaches it.
+var windowCatchRatio = 0.25
+
 function isRecord(value) {
   return !!value && typeof value === "object" && !Array.isArray(value)
 }
@@ -146,7 +151,8 @@ function readConfig(value) {
     count: Math.round(clamp(record.overlayCount, 0, 200, base.count)),
     speed: clamp(record.overlaySpeed, 0.2, 3, base.speed),
     size: Math.round(clamp(record.overlaySize, 6, 96, base.size)),
-    opacity: clamp(record.overlayOpacity, 0.1, 1, base.opacity !== undefined ? base.opacity : 0.8)
+    opacity: clamp(record.overlayOpacity, 0.1, 1, base.opacity !== undefined ? base.opacity : 0.8),
+    catchEnabled: record.overlayCatch !== false
   }
 }
 
@@ -287,6 +293,57 @@ function randomValue(random) {
   return Math.max(0, Math.min(0.999999999, value))
 }
 
+// Horizontal landing surfaces on one screen: the top edge of every visible
+// application window (tiled, floating or pinned) on that display's active or
+// special workspace, plus the bottom edge of the screen. Coordinates in
+// `view` are the screen's compositor layout rect; windows use global layout
+// coordinates. Returns edges sorted from top to bottom.
+function catchSurfaces(windows, view) {
+  var v = isRecord(view) ? view : {}
+  var width = Math.max(0, Number(v.width) || 0)
+  var height = Math.max(0, Number(v.height) || 0)
+  if (width <= 0 || height <= 0) return []
+  var originX = Number(v.x) || 0
+  var originY = Number(v.y) || 0
+  var activeId = Number(v.activeWorkspaceId)
+  var specialName = String(v.specialWorkspaceName || "")
+  var monitorName = String(v.monitorName || "")
+  var list = Array.isArray(windows) ? windows : []
+  var out = []
+  for (var i = 0; i < list.length; i++) {
+    var win = list[i]
+    if (!isRecord(win)) continue
+    if (win.hidden === true || win.mapped === false || win.fullscreen === true) continue
+    var wsId = Number(win.workspaceId)
+    var wsName = String(win.workspaceName || "")
+    // A visible special workspace covers the monitor's active workspace, so
+    // only its windows (plus pinned ones) are on screen.
+    var onActive = specialName === "" && isFinite(activeId) && wsId === activeId
+    var onSpecial = specialName !== "" && wsName === specialName
+    var pinnedHere = win.pinned === true && monitorName !== ""
+      && String(win.monitorName || "") === monitorName
+    if (!onActive && !onSpecial && !pinnedHere) continue
+    var x = Number(win.x) - originX
+    var y = Number(win.y) - originY
+    var w = Number(win.w)
+    var h = Number(win.h)
+    if (!isFinite(x) || !isFinite(y) || !isFinite(w) || !isFinite(h)) continue
+    if (w <= 0 || h <= 0) continue
+    // A window whose top sits at or above the screen's top edge has no
+    // visible shelf there; particles should keep falling over it instead of
+    // piling along the spawn edge.
+    if (y <= 0 || y >= height) continue
+    var left = Math.max(0, x)
+    var right = Math.min(width, x + w)
+    if (right <= left) continue
+    out.push({ x: left, y: y, w: right - left, catchRatio: windowCatchRatio })
+  }
+  // The bottom edge of the screen catches everything that reaches it.
+  out.push({ x: 0, y: height, w: width, catchRatio: 1 })
+  out.sort(function(a, b) { return a.y - b.y })
+  return out
+}
+
 function spawn(width, height, count, items, random) {
   var w = Math.max(0, Number(width) || 0)
   var h = Math.max(0, Number(height) || 0)
@@ -309,7 +366,22 @@ function spawn(width, height, count, items, random) {
   return particles
 }
 
-function moveParticle(particle, w, h, dt, rate, items, random) {
+function moveParticle(particle, w, h, dt, rate, items, random, options) {
+  // A landed particle stays put for a beat, then fades (the paint layer reads
+  // `rest`) and re-enters from the top like a freshly fallen one.
+  var rest = Number(particle.rest) || 0
+  if (rest > 0) {
+    rest -= dt
+    if (rest > 0) {
+      particle.rest = rest
+      return particle
+    }
+    delete particle.rest
+    particle.x = randomValue(random) * w
+    particle.y = -96
+    particle.itemIndex = items > 0 ? Math.floor(randomValue(random) * items) : 0
+    return particle
+  }
   var vx = Number(particle.vx || 0)
   var vy = Number(particle.vy || 0)
   var spin = Number(particle.spin || 0)
@@ -318,10 +390,43 @@ function moveParticle(particle, w, h, dt, rate, items, random) {
   var phase = Number(particle.phase || 0) + dt * rate
   var angle = Number(particle.angle || 0) + spin * dt * rate
   var itemIndex = Math.max(0, Math.min(items - 1, Math.floor(Number(particle.itemIndex) || 0)))
+  var surfaces = options && Array.isArray(options.surfaces) ? options.surfaces : null
+  if (surfaces && surfaces.length > 0) {
+    var settle = Number(options.settle)
+    if (!isFinite(settle) || settle < 0) settle = 0
+    var oldBottom = Number(particle.y) + settle
+    var nextBottom = y + settle
+    for (var s = 0; s < surfaces.length; s++) {
+      var surface = surfaces[s]
+      if (!surface) continue
+      var surfaceY = Number(surface.y)
+      if (!isFinite(surfaceY)) continue
+      if (surfaceY <= settle) continue
+      if (surfaceY < oldBottom) continue
+      if (surfaceY > nextBottom) break
+      var left = Number(surface.x)
+      var surfaceW = Number(surface.w)
+      if (!isFinite(left) || !isFinite(surfaceW) || surfaceW <= 0) continue
+      if (x < left || x > left + surfaceW) continue
+      var chance = surface.catchRatio === undefined
+        ? 1 : clamp(surface.catchRatio, 0, 1, 1)
+      if (chance < 1 && randomValue(random) >= chance) continue
+      particle.x = x
+      particle.y = surfaceY - settle
+      particle.vx = vx
+      particle.vy = vy
+      particle.phase = phase
+      particle.angle = angle
+      particle.spin = spin
+      particle.itemIndex = itemIndex
+      particle.rest = 2.4 + randomValue(random) * 2.6
+      return particle
+    }
+  }
   if (y > h + 96) {
     x = randomValue(random) * w
     y = -96
-    itemIndex = Math.floor(randomValue(random) * items)
+    itemIndex = items > 0 ? Math.floor(randomValue(random) * items) : 0
   } else if (x < -96) {
     x = w + 96
   } else if (x > w + 96) {
@@ -337,7 +442,7 @@ function moveParticle(particle, w, h, dt, rate, items, random) {
   particle.itemIndex = itemIndex
 }
 
-function step(particles, width, height, deltaSeconds, speed, itemCount, random) {
+function step(particles, width, height, deltaSeconds, speed, itemCount, random, options) {
   var w = Math.max(0, Number(width) || 0)
   var h = Math.max(0, Number(height) || 0)
   var dt = clamp(deltaSeconds, 0, 0.1, 0)
@@ -354,7 +459,8 @@ function step(particles, width, height, deltaSeconds, speed, itemCount, random) 
       phase: particle.phase, angle: particle.angle, spin: particle.spin,
       itemIndex: particle.itemIndex
     }
-    moveParticle(copy, w, h, dt, rate, items, random)
+    if (Number(particle.rest) > 0) copy.rest = particle.rest
+    moveParticle(copy, w, h, dt, rate, items, random, options)
     next.push(copy)
   }
   return next
@@ -362,7 +468,7 @@ function step(particles, width, height, deltaSeconds, speed, itemCount, random) 
 
 // Same motion as step(), but updates the particles in place so QML can keep
 // its delegates and only advance a frame counter each tick.
-function advance(particles, width, height, deltaSeconds, speed, itemCount, random) {
+function advance(particles, width, height, deltaSeconds, speed, itemCount, random, options) {
   if (!Array.isArray(particles)) return particles
   var w = Math.max(0, Number(width) || 0)
   var h = Math.max(0, Number(height) || 0)
@@ -376,7 +482,7 @@ function advance(particles, width, height, deltaSeconds, speed, itemCount, rando
   for (var i = 0; i < particles.length; i++) {
     var particle = particles[i]
     if (!particle || typeof particle !== "object") continue
-    moveParticle(particle, w, h, dt, rate, items, random)
+    moveParticle(particle, w, h, dt, rate, items, random, options)
   }
   return particles
 }
@@ -399,6 +505,8 @@ if (typeof module !== "undefined") {
     resetChanges: resetChanges,
     uniqueImages: uniqueImages,
     imageBox: imageBox,
+    windowCatchRatio: windowCatchRatio,
+    catchSurfaces: catchSurfaces,
     spawn: spawn,
     step: step,
     advance: advance

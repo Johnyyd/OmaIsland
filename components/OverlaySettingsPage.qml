@@ -167,6 +167,48 @@ Column {
       }
     }
   }
+  Row {
+    width: parent.width
+    height: 24
+    spacing: 6
+    Rectangle {
+      id: catchChip
+      width: catchLabel.implicitWidth + 20; height: 24; radius: 12
+      color: host.overlayCatch ? host.chip : "transparent"
+      border.width: 1
+      border.color: host.overlayCatch ? host.fg : Qt.rgba(host.dim.r, host.dim.g, host.dim.b, 0.55)
+      scale: catchMouse.pressed ? 0.95 : 1
+      Behavior on scale { NumberAnimation { duration: Style.duration(80); easing.type: Easing.OutCubic } }
+      Behavior on color { ColorAnimation { duration: Style.duration(80) } }
+      T { host: overlayColumn.host;
+        id: catchLabel
+        anchors.centerIn: parent
+        text: (host.overlayCatch ? "✓ " : "") + strings.t("overlay.catch")
+        color: host.fg; font.pixelSize: 10; font.bold: host.overlayCatch
+      }
+      MouseArea {
+        id: catchMouse
+        anchors.fill: parent
+        hoverEnabled: true
+        cursorShape: Qt.PointingHandCursor
+        onEntered: host.showTip(strings.t("overlay.catchTip"), catchChip)
+        onExited: host.hideTip(catchChip)
+        onClicked: {
+          host.hideTip(catchChip)
+          host.toggleOverlayCatch()
+        }
+      }
+    }
+    T { host: overlayColumn.host;
+      width: parent.width - catchChip.width - 6
+      anchors.verticalCenter: parent.verticalCenter
+      text: strings.t("overlay.catchHint")
+      color: host.dim
+      font.pixelSize: 9
+      elide: Text.ElideRight
+      visible: host.overlayCatch
+    }
+  }
   T { host: overlayColumn.host;
     width: parent.width
     visible: !host.overlayEnabled

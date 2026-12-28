@@ -125,7 +125,12 @@ describe each one in full.
   bundled with the plugin, or you can let it change by month, or add up to 12
   emoji/text items or local image files (validated, or picked with the file
   chooser) from the Screen overlay menu inside the Island; Count, Speed, Size
-  and Opacity tune the look, and Reset restores the snow defaults.
+  and Opacity tune the look, and Reset restores the snow defaults. With
+  **Catch on edges** enabled (the default), most particles (about 75%) fall
+  straight through the top edges of visible windows — tiled, floating and
+  pinned alike — while the rest land briefly, fade out and fall again; whatever
+  reaches the bottom edge of the screen rests there before fading. Turn it off
+  to let every particle pass straight through.
 - **Peek Desktop**: one chip sweeps every non-pinned window of the active
   workspace onto a scratch workspace so the desktop shows through, and puts
   them back afterwards.
@@ -282,7 +287,8 @@ o.bind("SUPER + SHIFT + A", "AI usage", "omarchy-shell io.github.tringuyen.islan
 The seasonal overlay can be toggled with `omarchy-shell
 io.github.tringuyen.island overlay`; choose a manual preset with
 `omarchy-shell io.github.tringuyen.island overlaypreset snow` (also `sakura`,
-`halloween`, `leaves`, `hearts` or `stars`).
+`halloween`, `leaves`, `hearts` or `stars`), and turn landing on window tops
+and the screen bottom on or off with `overlaycatch on` or `overlaycatch off`.
 
 ## Running apps and the system tray
 
@@ -610,6 +616,7 @@ The plugin reads its own entry in `~/.config/omarchy/shell.json` and follows edi
 | `overlaySize` | preset-specific (`22` for snow) | Shared glyph and image size in pixels; image height uses this size and width follows its aspect ratio. Clamped to 6–96. |
 | `overlayCustomItems`, `overlayCustomCount`, `overlayCustomSpeed`, `overlayCustomSize` | saved when entering a preset from Custom | Preserve the custom particle list and slider values while another preset or Auto mode is active; selecting Custom restores them. The first visit to Custom seeds from the currently active look instead of starting blank. |
 | `overlayOpacity` | `0.8` | Particle opacity, clamped to 0.1–1. Also adjustable with the Opacity slider in the Screen overlay menu. |
+| `overlayCatch` | `true` | About a quarter of particles land on the top edges of visible windows (tiled, floating and pinned) while the rest pass through; particles reaching the bottom edge of each screen always rest for a few seconds, fade out and respawn from the top. Set to `false` to let every particle pass through to the normal bottom wrap. Also toggled by the Catch on edges chip in the Screen overlay menu or `overlaycatch on\|off` over IPC. |
 | `lyrics` | `true` | Live lyrics on a fourth card, highlighted in time with the track; tap a line to seek. On unless set to `false`. Looks up supported MPRIS players on `https://lrclib.net` using track metadata; the local mpv IPC player is not looked up. The pill overlay requires synced lyrics. |
 | `sprite` | `true` | The 8-bit sprite at the right edge of the compact pill: it dances whether or not music is playing, for as long as the pill shows it. Set to `false` to hide it (and shrink the pill back). |
 | `spriteSheet` | bundled Zero Two GIF | Custom sprite sheet image; see [Custom sprite sheet](#custom-sprite-sheet). A path that fails to load falls back to the bundled GIF. |

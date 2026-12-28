@@ -44,6 +44,7 @@ Item {
   readonly property var overlayConfig: OverlayModel.readConfig(settings)
   readonly property bool overlayEnabled: overlayConfig.enabled
   readonly property bool overlayAuto: overlayConfig.auto
+  readonly property bool overlayCatch: overlayConfig.catchEnabled
   readonly property int overlayCount: overlaySliderDraft.count !== undefined
     ? Math.round(overlaySliderDraft.count) : overlayConfig.count
   readonly property real overlaySpeed: overlaySliderDraft.speed !== undefined
@@ -144,6 +145,9 @@ Item {
   }
   function toggleSeasonalOverlay() {
     return saveOverlaySettings({ overlay: !overlayEnabled })
+  }
+  function toggleOverlayCatch() {
+    return saveOverlaySettings({ overlayCatch: !overlayCatch })
   }
   function resolveOverlaySource(item) {
     var path = String(item || "")
@@ -2680,6 +2684,11 @@ Item {
       if (!Object.prototype.hasOwnProperty.call(OverlayModel.presets, name)) return "invalid"
       return root.selectOverlayPreset(name) ? name : "error"
     }
+    function overlaycatch(on: string): string {
+      var value = on === "1" || on === "true" || on === "on"
+      return root.saveOverlaySettings({ overlayCatch: value })
+        ? (root.overlayCatch ? "on" : "off") : "error"
+    }
     function preferwired(): string {
       root.togglePreferWired()
       return root.preferWired ? "on" : "off"
@@ -2761,6 +2770,7 @@ Item {
           : (spriteImage ? spriteImage.currentFrame : 0),
         artBg: root.artBackdropOn,
         overlay: root.overlayEnabled, overlayAuto: root.overlayAuto,
+        overlayCatch: root.overlayCatch,
         overlayPreset: root.overlayConfig.preset, overlayItems: root.overlayConfig.items,
         overlayCount: root.overlayCount, overlaySpeed: root.overlaySpeed, overlaySize: root.overlaySize,
         overlayOpacity: root.overlayOpacity,

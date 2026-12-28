@@ -13,7 +13,8 @@ test("reads defaults and clamps flat shell settings", () => {
     count: 40,
     speed: 1,
     size: 22,
-    opacity: 0.8
+    opacity: 0.8,
+    catchEnabled: true
   })
   assert.deepEqual(
     (({ count, speed, size, opacity }) => ({ count, speed, size, opacity }))(
@@ -28,6 +29,8 @@ test("reads defaults and clamps flat shell settings", () => {
   )
   assert.equal(Overlay.readConfig({ overlay: true, overlayAuto: true }).enabled, true)
   assert.equal(Overlay.readConfig({ overlayAuto: true }).auto, true)
+  assert.equal(Overlay.readConfig({ overlayCatch: false }).catchEnabled, false)
+  assert.equal(Overlay.readConfig({ overlayCatch: true }).catchEnabled, true)
 })
 
 test("reads edited slider values on the same preset without stale caching", () => {
@@ -340,4 +343,103 @@ test("respawns particles below the screen and handles empty inputs", () => {
   assert.equal(respawned[0].itemIndex, 1)
   assert.deepEqual(Overlay.spawn(100, 100, 10, [], () => 0), [])
   assert.deepEqual(Overlay.step(fallen, 100, 100, 0.1, 1, 0, () => 0), [])
+})
+
+test("builds landing edges for visible windows, floating windows and the screen floor", () => {
+  const windows = [
+    { x: 110, y: 30, w: 80, h: 60, workspaceId: 2, workspaceName: "2", monitorName: "DP-1", floating: false },
+    { x: 140, y: 50, w: 40, h: 30, workspaceId: 2, workspaceName: "2", monitorName: "DP-1", floating: true },
+    { x: 0, y: 60, w: 300, h: 20, workspaceId: 3, workspaceName: "3", monitorName: "DP-1" },
+    { x: 100, y: 10, w: 200, h: 100, workspaceId: 2, workspaceName: "2", monitorName: "DP-1" },
+    { x: 100, y: 40, w: 200, h: 100, workspaceId: 2, workspaceName: "2", monitorName: "DP-1", fullscreen: true },
+    { x: 120, y: 35, w: 50, h: 20, workspaceId: 2, workspaceName: "2", monitorName: "DP-1", hidden: true },
+    { x: 250, y: 40, w: 50, h: 40, workspaceId: 7, workspaceName: "7", monitorName: "DP-1", pinned: true },
+    { x: 250, y: 45, w: 50, h: 40, workspaceId: 7, workspaceName: "7", monitorName: "HDMI-A-1", pinned: true },
+    { x: 120, y: 80, w: 60, h: 20, workspaceId: 99, workspaceName: "special:scratch", monitorName: "DP-1" },
+    { x: 60, y: 65, w: 80, h: 30, workspaceId: 2, workspaceName: "2", monitorName: "DP-1" }
+  ]
+  const view = {
+    x: 100, y: 10, width: 200, height: 120,
+    activeWorkspaceId: 2, specialWorkspaceName: "", monitorName: "DP-1"
+  }
+  assert.deepEqual(Overlay.catchSurfaces(windows, view), [
+    { x: 10, y: 20, w: 80, catchRatio: 0.25 },
+    { x: 150, y: 30, w: 50, catchRatio: 0.25 },
+    { x: 40, y: 40, w: 40, catchRatio: 0.25 },
+    { x: 0, y: 55, w: 40, catchRatio: 0.25 },
+    { x: 0, y: 120, w: 200, catchRatio: 1 }
+  ])
+  // A visible special workspace covers the active one: only its windows
+  // (and pinned windows on this monitor) remain catchable.
+  assert.deepEqual(Overlay.catchSurfaces(windows, {
+    ...view, specialWorkspaceName: "special:scratch"
+  }), [
+    { x: 150, y: 30, w: 50, catchRatio: 0.25 },
+    { x: 20, y: 70, w: 60, catchRatio: 0.25 },
+    { x: 0, y: 120, w: 200, catchRatio: 1 }
+  ])
+  assert.deepEqual(Overlay.catchSurfaces(windows, { width: 0, height: 100 }), [])
+})
+
+test("most particles pass through window tops while the floor always catches", () => {
+  assert.equal(Overlay.windowCatchRatio, 0.25)
+  const surfaces = [
+    { x: 0, y: 40, w: 100, catchRatio: 0.25 },
+    { x: 0, y: 100, w: 100, catchRatio: 1 }
+  ]
+  const options = { surfaces, settle: 5 }
+  const passing = [
+    { x: 10, y: 30, vx: 0, vy: 100, phase: 0, angle: 0, spin: 0, itemIndex: 0 }
+  ]
+  Overlay.advance(passing, 100, 100, 0.1, 1, 1, () => 0.75, options)
+  assert.equal(passing[0].y, 40)
+  assert.equal(passing[0].rest, undefined)
+  const landing = [
+    { x: 10, y: 30, vx: 0, vy: 100, phase: 0, angle: 0, spin: 0, itemIndex: 0 }
+  ]
+  Overlay.advance(landing, 100, 100, 0.1, 1, 1, () => 0.1, options)
+  assert.equal(landing[0].y, 35)
+  assert.ok(landing[0].rest > 0)
+  const floor = [
+    { x: 10, y: 90, vx: 0, vy: 100, phase: 0, angle: 0, spin: 0, itemIndex: 0 }
+  ]
+  Overlay.advance(floor, 100, 100, 0.1, 1, 1, () => 0.99, options)
+  assert.equal(floor[0].y, 95)
+  assert.ok(floor[0].rest > 0)
+})
+
+test("particles land on window tops and the screen floor, rest, then respawn", () => {
+  const surfaces = [
+    { x: 50, y: 40, w: 100 },
+    { x: 0, y: 100, w: 200 }
+  ]
+  const options = { surfaces, settle: 5 }
+  const random = () => 0.75
+  const particles = [
+    { x: 80, y: 30, vx: 0, vy: 100, phase: 0, angle: 0, spin: 0, itemIndex: 0 }
+  ]
+  Overlay.advance(particles, 200, 100, 0.1, 1, 2, random, options)
+  assert.equal(particles[0].y, 35)
+  assert.equal(particles[0].x, 80)
+  assert.equal(particles[0].rest, 2.4 + 0.75 * 2.6)
+  const rest = particles[0].rest
+  Overlay.advance(particles, 200, 100, 0.1, 1, 2, random, options)
+  assert.equal(particles[0].y, 35)
+  assert.equal(particles[0].rest, rest - 0.1)
+
+  const resting = [
+    { x: 80, y: 35, vx: 0, vy: 100, phase: 0, angle: 0, spin: 0, itemIndex: 0, rest: 0.05 }
+  ]
+  Overlay.advance(resting, 200, 100, 0.1, 1, 2, random, options)
+  assert.equal(resting[0].y, -96)
+  assert.equal(resting[0].x, 150)
+  assert.equal(resting[0].itemIndex, 1)
+  assert.equal(resting[0].rest, undefined)
+
+  const faller = [
+    { x: 10, y: 90, vx: 0, vy: 100, phase: 0, angle: 0, spin: 0, itemIndex: 0 }
+  ]
+  Overlay.advance(faller, 200, 100, 0.1, 1, 2, () => 0.5, options)
+  assert.equal(faller[0].y, 95)
+  assert.ok(faller[0].rest > 0)
 })

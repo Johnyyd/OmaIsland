@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell
 import Quickshell.Wayland
+import Quickshell.Hyprland
 import qs.Commons
 import "../OverlayModel.js" as OverlayModel
 
@@ -40,6 +41,60 @@ PanelWindow {
     for (var i = 0; i < list.length; i++)
       if (list[i].image && !list[i].gif) return true
     return false
+  }
+  // Landing shelves for this display: visible window tops (tiled, floating
+  // and pinned alike) plus the screen bottom. Rebuilt only when Hyprland's
+  // toplevel list or their geometry/workspace changes.
+  readonly property real catchFade: 0.9
+  readonly property var catchSurfaces: {
+    if (!host.overlayCatch || !overlayScreen) return []
+    var mon = Hyprland.monitorFor(overlayScreen)
+    var monIpc = mon && mon.lastIpcObject ? mon.lastIpcObject : {}
+    var special = monIpc.specialWorkspace && monIpc.specialWorkspace.name
+      ? String(monIpc.specialWorkspace.name) : ""
+    var activeId = mon && mon.activeWorkspace ? Number(mon.activeWorkspace.id) : NaN
+    var values = Hyprland.toplevels ? Hyprland.toplevels.values : []
+    var windows = []
+    for (var i = 0; i < values.length; i++) {
+      var toplevel = values[i]
+      if (!toplevel) continue
+      var ipc = toplevel.lastIpcObject || {}
+      var at = ipc.at
+      var size = ipc.size
+      if (!at || !size) continue
+      var ws = toplevel.workspace || ipc.workspace || null
+      windows.push({
+        x: Number(at[0]), y: Number(at[1]),
+        w: Number(size[0]), h: Number(size[1]),
+        workspaceId: ws && ws.id !== undefined ? Number(ws.id) : NaN,
+        workspaceName: ws && ws.name !== undefined ? String(ws.name) : "",
+        monitorName: toplevel.monitor && toplevel.monitor.name
+          ? String(toplevel.monitor.name) : "",
+        pinned: ipc.pinned === true,
+        hidden: ipc.hidden === true,
+        mapped: ipc.mapped !== false,
+        // Hyprland's fullscreen flag is a bitfield: bit 2 is true fullscreen,
+        // bit 1 is only maximized (still a visible window top).
+        fullscreen: (Number(ipc.fullscreen) & 2) !== 0
+      })
+    }
+    return OverlayModel.catchSurfaces(windows, {
+      x: Number(overlayScreen.x) || 0,
+      y: Number(overlayScreen.y) || 0,
+      width: width, height: height,
+      activeWorkspaceId: activeId,
+      specialWorkspaceName: special,
+      monitorName: overlayScreen.name ? String(overlayScreen.name) : ""
+    })
+  }
+  readonly property var catchOptions: {
+    if (!host.overlayCatch) return null
+    var surfaces = catchSurfaces
+    if (!surfaces || surfaces.length === 0) return null
+    return {
+      surfaces: surfaces,
+      settle: Math.max(2, Number(host.overlaySize) * 0.32)
+    }
   }
   property var particles: []
   property int frameTick: 0
@@ -144,7 +199,7 @@ PanelWindow {
     var current = particles
     for (var i = 0; i < current.length; i++) markParticle(current[i])
     OverlayModel.advance(current, width, height, delta, host.overlaySpeed,
-      host.overlayConfig.items.length)
+      host.overlayConfig.items.length, null, seasonalWindow.catchOptions)
     for (var j = 0; j < current.length; j++) markParticle(current[j])
     frameTick++
     syncParticleIndices()
@@ -201,8 +256,7 @@ PanelWindow {
         if (!ctx) return
         var dirty = region || Qt.rect(0, 0, width, height)
         ctx.clearRect(dirty.x, dirty.y, dirty.width, dirty.height)
-        ctx.globalAlpha = host.overlayOpacity
-        var i, particle, meta, box, extent
+        var i, particle, meta, box, extent, alpha
         for (i = 0; i < seasonalWindow.particles.length; i++) {
           particle = seasonalWindow.particles[i]
           meta = seasonalWindow.itemMeta[particle.itemIndex]
@@ -214,6 +268,11 @@ PanelWindow {
               || particle.y + extent < dirty.y || particle.y - extent > dirty.y + dirty.height)
             continue
           if (!overlayCanvas.isImageLoaded(meta.source)) continue
+          alpha = host.overlayOpacity
+          if (particle.rest > 0)
+            alpha *= Math.min(1, particle.rest / seasonalWindow.catchFade)
+          if (alpha <= 0.001) continue
+          ctx.globalAlpha = alpha
           ctx.save()
           ctx.translate(particle.x, particle.y)
           ctx.rotate(particle.angle)
@@ -254,7 +313,13 @@ PanelWindow {
       hideSource: true
       smooth: true
       visible: gifSource !== "" && gifImage && gifImage.status === Image.Ready
-      opacity: host.overlayOpacity
+      opacity: {
+        if (tick < 0) return 0
+        var alpha = host.overlayOpacity
+        if (particle && particle.rest > 0)
+          alpha *= Math.min(1, particle.rest / seasonalWindow.catchFade)
+        return alpha
+      }
       rotation: {
         if (tick < 0) return 0
         return particle ? particle.angle * 180 / Math.PI : 0
@@ -288,7 +353,13 @@ PanelWindow {
       textFormat: Text.PlainText
       visible: glyph !== ""
       color: host.overlayColor
-      opacity: host.overlayOpacity
+      opacity: {
+        if (tick < 0) return 0
+        var alpha = host.overlayOpacity
+        if (particle && particle.rest > 0)
+          alpha *= Math.min(1, particle.rest / seasonalWindow.catchFade)
+        return alpha
+      }
       font.family: Style.font.family
       font.pixelSize: host.overlaySize
       rotation: {

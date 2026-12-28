@@ -109,6 +109,9 @@
   "overlay.speed": "Speed",
   "overlay.size": "Size",
   "overlay.opacity": "Opacity",
+  "overlay.catch": "Catch on edges",
+  "overlay.catchHint": "Window tops and screen bottom",
+  "overlay.catchTip": "Particles rest on window tops, including floating windows, and the screen bottom, then fade and fall again.",
   "overlay.particleCount": {
     "one": "%1 particle",
     "other": "%1 particles"
