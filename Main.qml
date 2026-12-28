@@ -24,7 +24,6 @@ import "Lyrics.js" as Lyrics
 import "Settings.js" as Settings
 import "ScreenModel.js" as ScreenModel
 import "SystemModel.js" as SystemModel
-import "OverlayModel.js" as OverlayModel
 import "components"
 import "/usr/share/omarchy/shell/plugins/menu/MenuModel.js" as OmarchyMenuModel
 
@@ -41,265 +40,45 @@ Item {
   readonly property var launcherInput: launcherView ? launcherView.inputField : null
   readonly property var launcherList: launcherView ? launcherView.listView : null
   readonly property var trayMenuList: trayMenu ? trayMenu.listView : null
-  readonly property var overlayConfig: OverlayModel.readConfig(settings)
-  readonly property bool overlayEnabled: overlayConfig.enabled
-  readonly property bool overlayAuto: overlayConfig.auto
-  readonly property bool overlayCatch: overlayConfig.catchEnabled
-  readonly property int overlayCount: overlaySliderDraft.count !== undefined
-    ? Math.round(overlaySliderDraft.count) : overlayConfig.count
-  readonly property real overlaySpeed: overlaySliderDraft.speed !== undefined
-    ? overlaySliderDraft.speed : overlayConfig.speed
-  readonly property int overlaySize: overlaySliderDraft.size !== undefined
-    ? Math.round(overlaySliderDraft.size) : overlayConfig.size
-  readonly property real overlayOpacity: Math.round((overlaySliderDraft.opacity !== undefined
-    ? overlaySliderDraft.opacity : overlayConfig.opacity) * 100) / 100
-  readonly property color overlayColor: OverlayModel.presets[
-    overlayConfig.preset === "custom" ? "snow" : overlayConfig.preset
-  ].color
-  readonly property string overlayItemsKey: JSON.stringify(overlayConfig.items)
-  readonly property var overlayPresetOptions: [
-    { id: "snow", label: strings.t("overlay.presets.snow") },
-    { id: "sakura", label: strings.t("overlay.presets.sakura") },
-    { id: "halloween", label: strings.t("overlay.presets.halloween") },
-    { id: "leaves", label: strings.t("overlay.presets.leaves") },
-    { id: "hearts", label: strings.t("overlay.presets.hearts") },
-    { id: "stars", label: strings.t("overlay.presets.stars") }
-  ]
-  readonly property string overlayPresetLabel: {
-    if (overlayConfig.preset === "custom") return strings.t("overlay.custom")
-    for (var i = 0; i < overlayPresetOptions.length; i++)
-      if (overlayPresetOptions[i].id === overlayConfig.preset) return overlayPresetOptions[i].label
-    return overlayConfig.preset
-  }
-  readonly property string overlaySummary: {
-    if (!overlayEnabled) return strings.t("overlay.disabled")
-    var summary = overlayPresetLabel
-    if (overlayAuto) summary += " · " + strings.t("overlay.autoBadge")
-    var shown = overlayConfig.items.length > 0 ? overlayCount : 0
-    return summary + " · " + strings.tn("overlay.particleCount", shown).arg(shown)
-  }
-  property var overlaySliderDraft: ({})
-  property bool overlayItemInputInvalid: false
+  // Seasonal overlay state and actions live in OverlayController; these
+  // forwards keep the existing root API used by the menus, IPC and overlay.
+  readonly property var overlayConfig: overlayController.overlayConfig
+  readonly property bool overlayEnabled: overlayController.overlayEnabled
+  readonly property bool overlayAuto: overlayController.overlayAuto
+  readonly property bool overlayCatch: overlayController.overlayCatch
+  readonly property int overlayCount: overlayController.overlayCount
+  readonly property real overlaySpeed: overlayController.overlaySpeed
+  readonly property int overlaySize: overlayController.overlaySize
+  readonly property real overlayOpacity: overlayController.overlayOpacity
+  readonly property color overlayColor: overlayController.overlayColor
+  readonly property string overlayItemsKey: overlayController.overlayItemsKey
+  readonly property var overlayPresetOptions: overlayController.overlayPresetOptions
+  readonly property string overlayPresetLabel: overlayController.overlayPresetLabel
+  readonly property string overlaySummary: overlayController.overlaySummary
+  property alias overlayItemInputInvalid: overlayController.overlayItemInputInvalid
 
-  function saveOverlaySettings(changes) {
-    var entry = Settings.merge(settings, changes)
-    if (OverlayModel.readConfig(entry).preset === "custom")
-      Object.assign(entry, OverlayModel.customSnapshot(entry))
-    entry.id = pluginId
-    if (Settings.equal(Settings.copy(settings), Settings.copy(entry))) return true
-    if (!shell || typeof shell.updateEntryInline !== "function") {
-      console.warn("OmaIsland: cannot save seasonal overlay settings")
-      return false
-    }
-    var updated = shell.updateEntryInline(entry.id, entry)
-    if (updated === false && !Settings.equal(Settings.copy(configEntry), Settings.copy(entry))) {
-      console.warn("OmaIsland: shell rejected seasonal overlay settings")
-      return false
-    }
-    settings = entry
-    configEntry = entry
-    savedSettings = Settings.copy(entry)
-    saveSettingsCache()
-    return true
-  }
-  function syncOverlaySeason() {
-    if (!overlayAuto) return
-    flushOverlaySliders()
-    if (!overlayAuto) return
-    var name = OverlayModel.presetForMonth(new Date().getMonth() + 1)
-    var patch = OverlayModel.presetChanges(settings, name, true)
-    if (settings.overlayAuto === true && settings.overlayPreset === name
-        && JSON.stringify(settings.overlayItems) === JSON.stringify(patch.overlayItems)
-        && Number(settings.overlayCount) === patch.overlayCount
-        && Number(settings.overlaySpeed) === patch.overlaySpeed
-        && Number(settings.overlaySize) === patch.overlaySize) return
-    saveOverlaySettings(patch)
-  }
-  function setOverlayAuto(enabled) {
-    flushOverlaySliders()
-    if (!enabled) return saveOverlaySettings({ overlayAuto: false })
-    var name = OverlayModel.presetForMonth(new Date().getMonth() + 1)
-    var patch = OverlayModel.presetChanges(settings, name, true)
-    return saveOverlaySettings(patch)
-  }
-  function selectOverlayPreset(name) {
-    var presetName = String(name || "")
-    if (!Object.prototype.hasOwnProperty.call(OverlayModel.presets, presetName)) return false
-    flushOverlaySliders()
-    var current = OverlayModel.readConfig(settings)
-    // Clicking the already chosen preset must not wipe its tuned sliders;
-    // Reset is the explicit way back to the defaults.
-    if (!current.auto && current.preset === presetName) return true
-    return saveOverlaySettings(OverlayModel.presetChanges(settings, presetName, false))
-  }
-  function selectOverlayCustom() {
-    flushOverlaySliders()
-    var current = OverlayModel.readConfig(settings)
-    if (!current.auto && current.preset === "custom") return true
-    return saveOverlaySettings(OverlayModel.customChanges(settings))
-  }
-  function resetOverlay() {
-    overlaySliderSave.stop()
-    overlaySliderDraft = ({})
-    return saveOverlaySettings(OverlayModel.resetChanges())
-  }
-  function toggleSeasonalOverlay() {
-    return saveOverlaySettings({ overlay: !overlayEnabled })
-  }
-  function toggleOverlayCatch() {
-    return saveOverlaySettings({ overlayCatch: !overlayCatch })
-  }
+  OverlayController { id: overlayController; host: root; strings: strings }
+
+  function hasOverlayPreset(name) { return overlayController.hasPreset(name) }
+  function saveOverlaySettings(changes) { return overlayController.saveOverlaySettings(changes) }
+  function setOverlayAuto(enabled) { return overlayController.setOverlayAuto(enabled) }
+  function selectOverlayPreset(name) { return overlayController.selectOverlayPreset(name) }
+  function selectOverlayCustom() { return overlayController.selectOverlayCustom() }
+  function resetOverlay() { return overlayController.resetOverlay() }
+  function toggleSeasonalOverlay() { return overlayController.toggleSeasonalOverlay() }
+  function toggleOverlayCatch() { return overlayController.toggleOverlayCatch() }
+  function addOverlayItem(value, fromInput) { return overlayController.addOverlayItem(value, fromInput) }
+  function pickOverlayImage() { return overlayController.pickOverlayImage() }
+  function removeOverlayItem(index) { return overlayController.removeOverlayItem(index) }
+  function previewOverlaySetting(key, value) { return overlayController.previewOverlaySetting(key, value) }
   function resolveOverlaySource(item) {
     var path = String(item || "")
     if (path.indexOf("file://") === 0) return path
     if (path.indexOf("~/") === 0) path = homeDir + path.slice(1)
     return Qt.resolvedUrl(path).toString()
   }
-  function overlaySourcePath(source) {
-    var value = String(source || "")
-    if (value.indexOf("file://") !== 0) return ""
-    var path = value.slice(7)
-    try { path = decodeURIComponent(path) } catch (e) {}
-    return path
-  }
-  function saveOverlayItems(items) {
-    flushOverlaySliders()
-    if (!Array.isArray(items) || items.length > 12) return false
-    var parsed = OverlayModel.parseItems(items)
-    if (parsed.length !== items.length) return false
-    return saveOverlaySettings({ overlayAuto: false, overlayPreset: "custom", overlayItems: parsed })
-  }
-  function commitOverlayItem(item) {
-    var parsed = OverlayModel.parseItems([String(item || "")])
-    if (parsed.length !== 1) {
-      overlayItemInputInvalid = true
-      console.warn("OmaIsland: seasonal overlay items must be up to 8 characters or a local image path up to 260 characters")
-      return false
-    }
-    if (overlayConfig.items.length >= 12) {
-      overlayItemInputInvalid = true
-      console.warn("OmaIsland: seasonal overlay supports at most 12 items")
-      return false
-    }
-    overlayItemInputInvalid = false
-    var saved = saveOverlayItems(overlayConfig.items.concat(parsed))
-    if (saved) {
-      Qt.callLater(function() {
-        if (settingsMenu && settingsMenu.overlayPageItem) settingsMenu.overlayPageItem.scrollToEnd()
-      })
-    }
-    return saved
-  }
-  function addOverlayItem(value, fromInput) {
-    var parsed = OverlayModel.parseItems([String(value || "")])
-    if (parsed.length !== 1) {
-      overlayItemInputInvalid = true
-      console.warn("OmaIsland: seasonal overlay items must be up to 8 characters or a local image path up to 260 characters")
-      return false
-    }
-    if (overlayConfig.items.length >= 12) {
-      overlayItemInputInvalid = true
-      console.warn("OmaIsland: seasonal overlay supports at most 12 items")
-      return false
-    }
-    var item = parsed[0]
-    if (OverlayModel.isImageItem(item)) {
-      if (overlayItemCheck.running) return false
-      var path = overlaySourcePath(resolveOverlaySource(item))
-      if (path === "") {
-        overlayItemInputInvalid = true
-        console.warn("OmaIsland: seasonal overlay image path is not a local file: " + item)
-        return false
-      }
-      overlayItemInputInvalid = false
-      overlayItemCheck.pendingItem = item
-      overlayItemCheck.pendingInput = fromInput === true && settingsMenu ? settingsMenu.overlayPageItem.inputText : ""
-      overlayItemCheck.pendingFromInput = fromInput === true
-      overlayItemCheck.command = ["test", "-f", path]
-      overlayItemCheck.running = true
-      return false
-    }
-    overlayItemInputInvalid = false
-    return commitOverlayItem(item)
-  }
-  function pickOverlayImage() {
-    if (!overlayFilePicker.running) overlayFilePicker.running = true
-  }
-  function removeOverlayItem(index) {
-    if (index < 0 || index >= overlayConfig.items.length) return false
-    var next = overlayConfig.items.slice()
-    next.splice(index, 1)
-    return saveOverlayItems(next)
-  }
-  function previewOverlaySetting(key, value) {
-    var next = {}
-    for (var k in overlaySliderDraft) next[k] = overlaySliderDraft[k]
-    next[key] = Number(value)
-    overlaySliderDraft = next
-    overlaySliderSave.restart()
-  }
-  function flushOverlaySliders() {
-    overlaySliderSave.stop()
-    if (Object.keys(overlaySliderDraft).length > 0) commitOverlaySliders()
-  }
-  function commitOverlaySliders() {
-    var changes = OverlayModel.sliderChanges(settings, overlaySliderDraft)
-    overlaySliderDraft = ({})
-    if (Object.keys(changes).length > 0) saveOverlaySettings(changes)
-  }
-  Timer {
-    id: overlaySliderSave
-    interval: 180
-    repeat: false
-    onTriggered: root.commitOverlaySliders()
-  }
-  Timer {
-    interval: 3600000
-    running: root.overlayAuto
-    repeat: true
-    triggeredOnStart: true
-    onTriggered: root.syncOverlaySeason()
-  }
-  Process {
-    id: overlayItemCheck
-    property string pendingItem: ""
-    property string pendingInput: ""
-    property bool pendingFromInput: false
-    stderr: StdioCollector { waitForEnd: true }
-    onExited: function(code) {
-      var item = pendingItem
-      var input = pendingInput
-      var fromInput = pendingFromInput
-      pendingItem = ""
-      pendingInput = ""
-      pendingFromInput = false
-      if (code !== 0) {
-        root.overlayItemInputInvalid = true
-        console.warn("OmaIsland: seasonal overlay image does not exist: " + item)
-        return
-      }
-      if (root.commitOverlayItem(item) && fromInput
-          && settingsMenu && settingsMenu.overlayPageItem
-          && settingsMenu.overlayPageItem.inputText === input)
-        settingsMenu.overlayPageItem.clearInput()
-    }
-  }
-  Process {
-    id: overlayFilePicker
-    property string pickedPath: ""
-    command: ["omarchy-file-select", "--title", strings.t("overlay.pickFileTitle"),
-      "--extensions", "png gif webp svg jpg jpeg"]
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: overlayFilePicker.pickedPath = text.trim()
-    }
-    stderr: StdioCollector { waitForEnd: true }
-    onExited: function(code) {
-      var path = pickedPath
-      pickedPath = ""
-      if (code !== 0 || path === "") return
-      root.addOverlayItem(path, false)
-    }
+  function overlaySettingsPage() {
+    return settingsMenu ? settingsMenu.overlayPageItem : null
   }
 
   // The pill lives on one screen. `screen` in the plugin settings picks it:
@@ -2681,7 +2460,7 @@ Item {
     function overlaypreset(id: string): string {
       var name = String(id || "")
       if (name === "custom") return root.selectOverlayCustom() ? name : "error"
-      if (!Object.prototype.hasOwnProperty.call(OverlayModel.presets, name)) return "invalid"
+      if (!root.hasOverlayPreset(name)) return "invalid"
       return root.selectOverlayPreset(name) ? name : "error"
     }
     function overlaycatch(on: string): string {

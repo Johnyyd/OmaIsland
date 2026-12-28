@@ -106,6 +106,7 @@ function parseItems(value) {
     var item = normalizeItem(val)
     if (item !== null) items.push(item)
   }
+  if (value.length > 12) console.warn("OmaIsland: seasonal overlay supports at most 12 items; dropping excess items")
   return items
 }
 
@@ -321,7 +322,7 @@ function catchSurfaces(windows, view) {
     // A window whose top sits at or above the screen's top edge has no
     // visible shelf there; particles should keep falling over it instead of
     // piling along the spawn edge.
-    if (y <= 0 || y >= height) continue
+    if (y < 0 || y >= height) continue
     var left = Math.max(0, x)
     var right = Math.min(width, x + w)
     if (right <= left) continue
@@ -339,13 +340,20 @@ function catchSurfaces(windows, view) {
 function windowFromToplevel(toplevel) {
   if (!isRecord(toplevel)) return null
   var ipc = isRecord(toplevel.lastIpcObject) ? toplevel.lastIpcObject : {}
+  // IPC geometry lists arrive as QML sequence objects, which are array-like
+  // but not always Array.isArray-visible; read them by index like the
+  // compositor helpers do instead of rejecting them.
   var at = ipc.at
   var size = ipc.size
-  if (!Array.isArray(at) || !Array.isArray(size) || at.length < 2 || size.length < 2) return null
+  if (!at || !size) return null
+  var x = Number(at[0])
+  var y = Number(at[1])
+  var w = Number(size[0])
+  var h = Number(size[1])
+  if (!isFinite(x) || !isFinite(y) || !isFinite(w) || !isFinite(h)) return null
   var ws = toplevel.workspace || ipc.workspace || null
   return {
-    x: Number(at[0]), y: Number(at[1]),
-    w: Number(size[0]), h: Number(size[1]),
+    x: x, y: y, w: w, h: h,
     workspaceId: ws && ws.id !== undefined ? Number(ws.id) : NaN,
     workspaceName: ws && ws.name !== undefined ? String(ws.name) : "",
     monitorName: toplevel.monitor && toplevel.monitor.name
