@@ -96,6 +96,8 @@
   "overlay.custom": "Custom",
   "overlay.manual": "Manual",
   "overlay.reset": "Reset",
+  "overlay.confirmReset": "Confirm reset",
+  "overlay.remove": "Remove particle",
   "overlay.items": "Particles",
   "overlay.itemPlaceholder": "Emoji or local image path",
   "overlay.empty": "No particles yet — add one below or choose a preset.",

@@ -591,9 +591,13 @@ Item {
     onTriggered: if (root.dragOpacity >= 0) root.saveOpacity(root.dragOpacity)
   }
   readonly property color bodyColor: Qt.rgba(0, 0, 0, bodyOpacity)
-  // The launcher is a working surface, so it keeps a readable backdrop even
-  // when the pill itself is set fairly transparent.
-  readonly property real surfaceOpacity: launcherOpen ? Math.max(0.93, bodyOpacity) : bodyOpacity
+  // Dense working surfaces (settings menus and the controls/system cards)
+  // keep a higher floor so small labels stay legible over busy wallpaper,
+  // while the compact pill still honours the user's chosen transparency.
+  readonly property bool denseSurface: launcherOpen || settingsMenuOpen || trayMenuOpen
+    || (expanded && takeover === "" && (page === 1 || page === 2))
+  readonly property real surfaceOpacity: launcherOpen ? Math.max(0.93, bodyOpacity)
+    : (denseSurface ? Math.max(0.86, bodyOpacity) : bodyOpacity)
   readonly property color chip: Qt.rgba(fg.r, fg.g, fg.b, 0.12)
 
   // ---- Media
@@ -2426,6 +2430,7 @@ Item {
         if (!sudoProc.running) sudoProc.running = true
       }
     } else {
+      tipWarm = false
       // Resetting the page here retargeted the shrink mid-flight; let
       // the pill fold first, and cancel if the pointer returns quickly.
       pageResetTimer.restart()
@@ -5652,16 +5657,26 @@ Item {
   property string tipPending: ""
   property var tipItem: null
   property real tipCx: 0
-  function showTip(text, item) { tipItem = item; tipPending = text; tipTimer.restart() }
+  // First tooltip waits so accidental hover doesn't flash it; once the
+  // pointer is already hovering the pill, adjacent tooltips follow instantly.
+  property bool tipWarm: false
+  function presentTip() {
+    if (!root.tipItem) return
+    root.tipCx = root.tipItem.mapToItem(win.contentItem, root.tipItem.width / 2, 0).x
+    root.tipText = root.tipPending
+    root.tipWarm = true
+  }
+  function showTip(text, item) {
+    tipItem = item
+    tipPending = text
+    if (root.tipWarm) root.presentTip()
+    else tipTimer.restart()
+  }
   function hideTip(item) { if (tipItem === item) { tipItem = null; tipTimer.stop(); tipText = "" } }
   Timer {
     id: tipTimer
     interval: 280
-    onTriggered: {
-      if (!root.tipItem) return
-      root.tipCx = root.tipItem.mapToItem(win.contentItem, root.tipItem.width / 2, 0).x
-      root.tipText = root.tipPending
-    }
+    onTriggered: root.presentTip()
   }
   onPageChanged: { tipItem = null; tipText = "" }
   onTakeoverChanged: {
@@ -6417,6 +6432,7 @@ Item {
         width: parent.width + 80; height: parent.height + 80
         opacity: root.surfaceOpacity
         visible: opacity > 0.001
+        Behavior on opacity { NumberAnimation { duration: Style.duration(140); easing.type: Easing.OutCubic } }
         layer.enabled: true
         layer.effect: MultiEffect {
           maskEnabled: true

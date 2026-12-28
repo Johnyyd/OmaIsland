@@ -14,6 +14,7 @@ Rectangle {
   signal hit()
   width: box; height: box; radius: box / 2
   color: active ? activeFill : (area.containsMouse ? host.chip : "transparent")
+  Behavior on color { ColorAnimation { duration: Style.duration(80) } }
   scale: area.pressed ? 0.92 : 1
   Behavior on scale { NumberAnimation { duration: Style.duration(80) } }
   G { host: chipItem.host; anchors.centerIn: parent; text: chipItem.glyph; color: chipItem.ink; font.pixelSize: chipItem.glyphSize }

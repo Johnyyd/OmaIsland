@@ -22,6 +22,14 @@ Item {
   signal mute()
   width: parent ? parent.width : 0
   height: 30
+  // Keep the label/slider/readout proportional to the row width so longer
+  // values and narrower cards never collide.
+  readonly property real labelWidth: Math.max(56, Math.min(108, Math.round(width * 0.25)))
+  readonly property real readoutWidth: 48
+  readonly property real readoutInset: chevron ? 30 : 8
+  readonly property real sliderX: 38 + labelWidth
+  readonly property real sliderWidth: Math.max(36,
+    width - sliderX - readoutInset - readoutWidth - 8)
   // Hovering the row (anywhere on it) and scrolling nudges the slider.
   // The track itself has its own wheel handling in Ui.PanelSlider.
   function nudge(dir) {
@@ -38,12 +46,16 @@ Item {
     text: sliderRow.glyph
     color: sliderRow.dimmed ? host.dim : host.fg
     font.pixelSize: 15
-    MouseArea { anchors.fill: parent; onClicked: sliderRow.mute() }
+    MouseArea {
+      anchors.fill: parent
+      cursorShape: Qt.PointingHandCursor
+      onClicked: sliderRow.mute()
+    }
   }
-  T { host: sliderRow.host; x: 30; width: 108; anchors.verticalCenter: parent.verticalCenter; text: sliderRow.label; elide: Text.ElideRight; color: host.fg }
+  T { host: sliderRow.host; x: 30; width: sliderRow.labelWidth; anchors.verticalCenter: parent.verticalCenter; text: sliderRow.label; elide: Text.ElideRight; color: host.fg }
   Ui.PanelSlider {
     id: panelSlider
-    x: 152; width: sliderRow.width - 220
+    x: sliderRow.sliderX; width: sliderRow.sliderWidth
     anchors.verticalCenter: parent.verticalCenter
     value: Math.max(0, sliderRow.value)
     minimum: sliderRow.minimum
@@ -56,8 +68,9 @@ Item {
     onRightClicked: sliderRow.mute()
   }
   T { host: sliderRow.host;
-    width: 40; horizontalAlignment: Text.AlignRight
-    anchors { right: parent.right; rightMargin: 30; verticalCenter: parent.verticalCenter }
+    width: sliderRow.readoutWidth; horizontalAlignment: Text.AlignRight
+    elide: Text.ElideRight; maximumLineCount: 1
+    anchors { right: parent.right; rightMargin: sliderRow.readoutInset; verticalCenter: parent.verticalCenter }
     text: sliderRow.readout
     color: sliderRow.dimmed ? host.dim : host.fg
   }
