@@ -115,17 +115,6 @@ function clamp(value, min, max, fallback) {
   return Math.max(min, Math.min(max, number))
 }
 
-function presetForMonth(month) {
-  var m = Math.floor(Number(month))
-  if (m === 12 || m === 1) return "snow"
-  if (m === 2) return "hearts"
-  if (m === 3 || m === 4) return "sakura"
-  if (m >= 5 && m <= 8) return "stars"
-  if (m === 9 || m === 11) return "leaves"
-  if (m === 10) return "halloween"
-  return "snow"
-}
-
 function readConfig(value) {
   var record = isRecord(value) ? value : {}
   var presetName = typeof record.overlayPreset === "string" ? record.overlayPreset : "snow"
@@ -344,6 +333,42 @@ function catchSurfaces(windows, view) {
   return out
 }
 
+// Flatten a Quickshell Hyprland toplevel (lastIpcObject + workspace/monitor
+// models) into the plain window shape catchSurfaces() consumes. Pure so the
+// mapping stays unit-testable without a running compositor.
+function windowFromToplevel(toplevel) {
+  if (!isRecord(toplevel)) return null
+  var ipc = isRecord(toplevel.lastIpcObject) ? toplevel.lastIpcObject : {}
+  var at = ipc.at
+  var size = ipc.size
+  if (!Array.isArray(at) || !Array.isArray(size) || at.length < 2 || size.length < 2) return null
+  var ws = toplevel.workspace || ipc.workspace || null
+  return {
+    x: Number(at[0]), y: Number(at[1]),
+    w: Number(size[0]), h: Number(size[1]),
+    workspaceId: ws && ws.id !== undefined ? Number(ws.id) : NaN,
+    workspaceName: ws && ws.name !== undefined ? String(ws.name) : "",
+    monitorName: toplevel.monitor && toplevel.monitor.name
+      ? String(toplevel.monitor.name) : "",
+    pinned: ipc.pinned === true,
+    hidden: ipc.hidden === true,
+    mapped: ipc.mapped !== false,
+    // Hyprland's fullscreen flag is a bitfield: bit 2 is true fullscreen,
+    // bit 1 is only maximized (still a visible window top).
+    fullscreen: (Number(ipc.fullscreen) & 2) !== 0
+  }
+}
+
+function catchSurfacesFromToplevels(toplevels, view) {
+  var values = toplevels && typeof toplevels.length === "number" ? toplevels : []
+  var windows = []
+  for (var i = 0; i < values.length; i++) {
+    var win = windowFromToplevel(values[i])
+    if (win) windows.push(win)
+  }
+  return catchSurfaces(windows, view)
+}
+
 function spawn(width, height, count, items, random) {
   var w = Math.max(0, Number(width) || 0)
   var h = Math.max(0, Number(height) || 0)
@@ -507,6 +532,8 @@ if (typeof module !== "undefined") {
     imageBox: imageBox,
     windowCatchRatio: windowCatchRatio,
     catchSurfaces: catchSurfaces,
+    windowFromToplevel: windowFromToplevel,
+    catchSurfacesFromToplevels: catchSurfacesFromToplevels,
     spawn: spawn,
     step: step,
     advance: advance

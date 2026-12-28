@@ -381,6 +381,59 @@ test("builds landing edges for visible windows, floating windows and the screen 
   assert.deepEqual(Overlay.catchSurfaces(windows, { width: 0, height: 100 }), [])
 })
 
+test("maps Hyprland toplevels and IPC fields into landing edges", () => {
+  assert.equal(Overlay.windowFromToplevel(null), null)
+  assert.equal(Overlay.windowFromToplevel({ lastIpcObject: { at: [1, 2] } }), null)
+  assert.deepEqual(Overlay.windowFromToplevel({
+    lastIpcObject: {
+      at: [150, 40], size: [100, 60], floating: true,
+      pinned: true, hidden: false, fullscreen: 1
+    },
+    workspace: { id: 2, name: "2" },
+    monitor: { name: "DP-1" }
+  }), {
+    x: 150, y: 40, w: 100, h: 60,
+    workspaceId: 2, workspaceName: "2", monitorName: "DP-1",
+    pinned: true, hidden: false, mapped: true, fullscreen: false
+  })
+  // Bit 2 is true fullscreen; bit 1 only means maximized.
+  assert.equal(Overlay.windowFromToplevel({
+    lastIpcObject: { at: [0, 0], size: [10, 10], fullscreen: 2 }
+  }).fullscreen, true)
+  assert.equal(Overlay.windowFromToplevel({
+    lastIpcObject: { at: [0, 0], size: [10, 10], fullscreen: 0 }
+  }).mapped, true)
+
+  const toplevels = [
+    { lastIpcObject: { at: [150, 40], size: [100, 60], floating: true },
+      workspace: { id: 2, name: "2" }, monitor: { name: "DP-1" } },
+    { lastIpcObject: { at: [160, 20], size: [80, 50], fullscreen: 1 },
+      workspace: { id: 2, name: "2" }, monitor: { name: "DP-1" } },
+    { lastIpcObject: { at: [200, 30], size: [80, 50], fullscreen: 2 },
+      workspace: { id: 2, name: "2" }, monitor: { name: "DP-1" } },
+    { lastIpcObject: { at: [180, 50], size: [20, 20], hidden: true },
+      workspace: { id: 2, name: "2" }, monitor: { name: "DP-1" } },
+    { lastIpcObject: { at: [170, 60], size: [180, 40], pinned: true,
+        workspace: { id: 7, name: "7" } },
+      monitor: { name: "DP-1" } },
+    null,
+    { lastIpcObject: { at: [1] } }
+  ]
+  const view = {
+    x: 100, y: 10, width: 200, height: 120,
+    activeWorkspaceId: 2, monitorName: "DP-1"
+  }
+  assert.deepEqual(Overlay.catchSurfacesFromToplevels(toplevels, view), [
+    { x: 60, y: 10, w: 80, catchRatio: 0.25 },
+    { x: 50, y: 30, w: 100, catchRatio: 0.25 },
+    { x: 70, y: 50, w: 130, catchRatio: 0.25 },
+    { x: 0, y: 120, w: 200, catchRatio: 1 }
+  ])
+  assert.deepEqual(Overlay.catchSurfacesFromToplevels(null, view), [
+    { x: 0, y: 120, w: 200, catchRatio: 1 }
+  ])
+})
+
 test("most particles pass through window tops while the floor always catches", () => {
   assert.equal(Overlay.windowCatchRatio, 0.25)
   const surfaces = [

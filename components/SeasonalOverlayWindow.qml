@@ -53,39 +53,15 @@ PanelWindow {
     var special = monIpc.specialWorkspace && monIpc.specialWorkspace.name
       ? String(monIpc.specialWorkspace.name) : ""
     var activeId = mon && mon.activeWorkspace ? Number(mon.activeWorkspace.id) : NaN
-    var values = Hyprland.toplevels ? Hyprland.toplevels.values : []
-    var windows = []
-    for (var i = 0; i < values.length; i++) {
-      var toplevel = values[i]
-      if (!toplevel) continue
-      var ipc = toplevel.lastIpcObject || {}
-      var at = ipc.at
-      var size = ipc.size
-      if (!at || !size) continue
-      var ws = toplevel.workspace || ipc.workspace || null
-      windows.push({
-        x: Number(at[0]), y: Number(at[1]),
-        w: Number(size[0]), h: Number(size[1]),
-        workspaceId: ws && ws.id !== undefined ? Number(ws.id) : NaN,
-        workspaceName: ws && ws.name !== undefined ? String(ws.name) : "",
-        monitorName: toplevel.monitor && toplevel.monitor.name
-          ? String(toplevel.monitor.name) : "",
-        pinned: ipc.pinned === true,
-        hidden: ipc.hidden === true,
-        mapped: ipc.mapped !== false,
-        // Hyprland's fullscreen flag is a bitfield: bit 2 is true fullscreen,
-        // bit 1 is only maximized (still a visible window top).
-        fullscreen: (Number(ipc.fullscreen) & 2) !== 0
+    return OverlayModel.catchSurfacesFromToplevels(
+      Hyprland.toplevels ? Hyprland.toplevels.values : [], {
+        x: Number(overlayScreen.x) || 0,
+        y: Number(overlayScreen.y) || 0,
+        width: width, height: height,
+        activeWorkspaceId: activeId,
+        specialWorkspaceName: special,
+        monitorName: overlayScreen.name ? String(overlayScreen.name) : ""
       })
-    }
-    return OverlayModel.catchSurfaces(windows, {
-      x: Number(overlayScreen.x) || 0,
-      y: Number(overlayScreen.y) || 0,
-      width: width, height: height,
-      activeWorkspaceId: activeId,
-      specialWorkspaceName: special,
-      monitorName: overlayScreen.name ? String(overlayScreen.name) : ""
-    })
   }
   readonly property var catchOptions: {
     if (!host.overlayCatch) return null
