@@ -322,7 +322,7 @@ function catchSurfaces(windows, view) {
     // A window whose top sits at or above the screen's top edge has no
     // visible shelf there; particles should keep falling over it instead of
     // piling along the spawn edge.
-    if (y < 0 || y >= height) continue
+    if (y <= 0 || y >= height) continue
     var left = Math.max(0, x)
     var right = Math.min(width, x + w)
     if (right <= left) continue
