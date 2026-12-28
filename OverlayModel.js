@@ -99,7 +99,9 @@ function parseItems(value) {
   if (!Array.isArray(value)) return []
   var items = []
   for (var i = 0; i < value.length && items.length < 12; i++) {
-    var item = normalizeItem(value[i])
+    var val = value[i]
+    if (typeof val !== "string") continue
+    var item = normalizeItem(val)
     if (item !== null) items.push(item)
   }
   return items
