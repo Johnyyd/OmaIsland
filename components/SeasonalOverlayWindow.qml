@@ -1,5 +1,6 @@
 import QtQuick
 import Quickshell
+import Quickshell.Io
 import Quickshell.Wayland
 import Quickshell.Hyprland
 import qs.Commons
@@ -72,6 +73,16 @@ PanelWindow {
       settle: Math.max(2, Number(host.overlaySize) * 0.32)
     }
   }
+  readonly property bool snowAccumulationActive: host.overlayEnabled
+    && host.overlayConfig.preset === "snow" && width > 0 && height > 0
+  readonly property real snowMaxHeight: Math.min(height * 0.25, 120)
+  readonly property real snowDepositAmount: Math.max(1.8, host.overlaySize * 0.14)
+  readonly property int snowDiffusionRadius: Math.max(8, Math.round(host.overlaySize * 0.6))
+  readonly property int snowBrushRadius: Math.max(24, Math.round(host.overlaySize * 1.4))
+  property var snowHeightmap: []
+  property real snowMaxDrawnHeight: 0
+  property real lastCursorX: -1
+  property real lastCursorY: -1
   property var particles: []
   property int frameTick: 0
   property int loaderRevision: 0
@@ -81,6 +92,7 @@ PanelWindow {
   property var glyphIndices: []
   property var gifIndices: []
   readonly property var canvasItem: overlayCanvasLoader.item
+  readonly property var snowCanvasItem: snowCanvasLoader.item
   // Recompute image boxes only when the image, its real pixel size or the
   // item size changes, not on every animation frame.
   readonly property var itemBoxes: {
@@ -143,6 +155,23 @@ PanelWindow {
     if (!sameIndices(nextGlyph, glyphIndices)) glyphIndices = nextGlyph
     if (!sameIndices(nextGif, gifIndices)) gifIndices = nextGif
   }
+  function resetSnowHeightmap() {
+    snowHeightmap = snowAccumulationActive ? OverlayModel.createSnowHeightmap(width) : []
+    snowMaxDrawnHeight = 0
+    if (snowCanvasItem) snowCanvasItem.requestPaint()
+  }
+  function markSnowDirty(minCol, maxCol) {
+    var map = snowHeightmap
+    if (!map || map.length === 0) return
+    var peak = snowMaxDrawnHeight
+    for (var i = minCol; i <= maxCol; i++) {
+      if (map[i] > peak) peak = map[i]
+    }
+    if (peak > snowMaxDrawnHeight) snowMaxDrawnHeight = peak
+    var canvas = snowCanvasItem
+    if (!canvas || snowMaxDrawnHeight <= 0) return
+    canvas.requestPaint()
+  }
   function resetParticles() {
     particles = OverlayModel.spawn(width, height, host.overlayCount, host.overlayConfig.items)
     frameTick++
@@ -174,8 +203,22 @@ PanelWindow {
   function advanceParticles(delta) {
     var current = particles
     for (var i = 0; i < current.length; i++) markParticle(current[i])
+    var opts = seasonalWindow.catchOptions
+    if (seasonalWindow.snowAccumulationActive) {
+      if (!snowHeightmap || snowHeightmap.length !== Math.ceil(width))
+        snowHeightmap = OverlayModel.createSnowHeightmap(width)
+      opts = {
+        surfaces: opts ? opts.surfaces : null,
+        settle: opts ? opts.settle : Math.max(2, Number(host.overlaySize) * 0.32),
+        heightmap: snowHeightmap,
+        snowDeposit: seasonalWindow.snowDepositAmount,
+        maxSnowHeight: seasonalWindow.snowMaxHeight,
+        snowRadius: seasonalWindow.snowDiffusionRadius,
+        onSnowDirty: seasonalWindow.markSnowDirty
+      }
+    }
     OverlayModel.advance(current, width, height, delta, host.overlaySpeed,
-      host.overlayConfig.items.length, null, seasonalWindow.catchOptions)
+      host.overlayConfig.items.length, null, opts)
     for (var j = 0; j < current.length; j++) markParticle(current[j])
     frameTick++
     syncParticleIndices()
@@ -183,16 +226,25 @@ PanelWindow {
   onSourceKeyChanged: syncImageSources()
   onImageSourcesChanged: reloadCanvasImages()
   onItemMetaChanged: syncParticleIndices()
+  onSnowAccumulationActiveChanged: resetSnowHeightmap()
+  onSnowCanvasItemChanged: if (snowCanvasItem && snowAccumulationActive) snowCanvasItem.requestPaint()
   onCanvasItemChanged: if (canvasItem && hasStaticItems) {
     reloadCanvasImages()
     canvasItem.requestPaint()
   }
-  onWidthChanged: resetParticles()
-  onHeightChanged: resetParticles()
+  onWidthChanged: {
+    resetSnowHeightmap()
+    resetParticles()
+  }
+  onHeightChanged: {
+    resetSnowHeightmap()
+    resetParticles()
+  }
   onLoaderRevisionChanged: if (canvasItem && hasStaticItems) canvasItem.requestPaint()
   Component.onCompleted: {
     syncImageSources()
     reloadCanvasImages()
+    resetSnowHeightmap()
     resetParticles()
   }
   Connections {
@@ -206,6 +258,8 @@ PanelWindow {
     function onOverlayOpacityChanged() {
       if (seasonalWindow.canvasItem && seasonalWindow.hasStaticItems)
         seasonalWindow.canvasItem.requestPaint()
+      if (seasonalWindow.snowCanvasItem && seasonalWindow.snowAccumulationActive)
+        seasonalWindow.snowCanvasItem.requestPaint()
     }
   }
   FrameAnimation {
@@ -214,8 +268,84 @@ PanelWindow {
         && seasonalWindow.visible && seasonalWindow.width > 0 && seasonalWindow.height > 0
     onTriggered: seasonalWindow.advanceParticles(frameTime)
   }
-  // Only static images use the canvas; glyph and GIF-only overlays skip the
-  // per-monitor framebuffer entirely.
+  Process {
+    id: snowCursorProc
+    command: ["hyprctl", "-j", "cursorpos"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        if (!seasonalWindow.snowAccumulationActive || !seasonalWindow.overlayScreen
+            || seasonalWindow.snowMaxDrawnHeight <= 0) return
+        var px = NaN, py = NaN
+        try { var pos = JSON.parse(text); px = Number(pos.x); py = Number(pos.y) } catch (e) { return }
+        if (!isFinite(px) || !isFinite(py)) return
+        var localX = px - (Number(seasonalWindow.overlayScreen.x) || 0)
+        var localY = py - (Number(seasonalWindow.overlayScreen.y) || 0)
+        var dx = seasonalWindow.lastCursorX >= 0 ? Math.abs(localX - seasonalWindow.lastCursorX) : 0
+        seasonalWindow.lastCursorX = localX
+        seasonalWindow.lastCursorY = localY
+        if (localX < -20 || localX > seasonalWindow.width + 20
+            || localY < 0 || localY > seasonalWindow.height) return
+        var map = seasonalWindow.snowHeightmap
+        if (!map || map.length === 0) return
+        var col = Math.max(0, Math.min(map.length - 1, Math.round(localX)))
+        var snowH = Math.max(0, Number(map[col]) || 0)
+        if (snowH <= 0.5 || localY < seasonalWindow.height - snowH - 12) return
+        var strength = Math.min(0.75, 0.35 + dx * 0.015)
+        var res = OverlayModel.clearSnow(map, localX, seasonalWindow.snowBrushRadius,
+          strength, seasonalWindow.snowMaxHeight)
+        if (res && res.cleared > 0.01 && seasonalWindow.snowCanvasItem)
+          seasonalWindow.snowCanvasItem.requestPaint()
+      }
+    }
+  }
+  Timer {
+    id: snowCursorWatch
+    interval: 55
+    repeat: true
+    running: seasonalWindow.snowAccumulationActive
+      && seasonalWindow.snowMaxDrawnHeight > 0
+      && seasonalWindow.visible && seasonalWindow.overlayScreen !== null
+    onTriggered: if (!snowCursorProc.running) snowCursorProc.running = true
+  }
+  // Dedicated bottom-edge canvas for accumulated snow so moving particle
+  // dirty rects never clip or re-antialias the snowbank every frame.
+  Loader {
+    id: snowCanvasLoader
+    anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+    height: Math.ceil(seasonalWindow.snowMaxHeight) + 16
+    active: seasonalWindow.snowAccumulationActive
+    sourceComponent: Canvas {
+      id: snowCanvas
+      anchors.fill: parent
+      antialiasing: true
+      renderTarget: Canvas.FramebufferObject
+      renderStrategy: Canvas.Cooperative
+      onPaint: {
+        var ctx = getContext("2d")
+        if (!ctx) return
+        ctx.clearRect(0, 0, width, height)
+        var map = seasonalWindow.snowHeightmap
+        if (!map || map.length === 0 || seasonalWindow.snowMaxDrawnHeight <= 0) return
+        ctx.save()
+        ctx.beginPath()
+        ctx.moveTo(0, height)
+        for (var sx = 0; sx < map.length; sx++)
+          ctx.lineTo(sx, height - map[sx])
+        ctx.lineTo(map.length - 1, height)
+        ctx.closePath()
+        var grad = ctx.createLinearGradient(0, height - seasonalWindow.snowMaxHeight, 0, height)
+        var baseColor = host.overlayColor
+        grad.addColorStop(0, Qt.rgba(1, 1, 1, Math.min(1, host.overlayOpacity * 0.95)))
+        grad.addColorStop(1, Qt.rgba(baseColor.r, baseColor.g, baseColor.b, Math.min(1, host.overlayOpacity * 0.85)))
+        ctx.fillStyle = grad
+        ctx.fill()
+        ctx.restore()
+      }
+    }
+  }
+  // Only static images use the overlay particle canvas; glyph and GIF-only
+  // overlays skip the per-monitor particle framebuffer entirely.
   Loader {
     id: overlayCanvasLoader
     anchors.fill: parent

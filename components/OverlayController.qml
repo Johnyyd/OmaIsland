@@ -269,6 +269,7 @@ Item {
       pickedPath = ""
       if (code !== 0 || path === "") return
       controller.addOverlayItem(path, false)
+      overlayFilePicker.running = false
     }
   }
 }

@@ -513,3 +513,67 @@ test("particles land on window tops and the screen floor, rest, then respawn", (
   assert.equal(faller[0].y, 95)
   assert.ok(faller[0].rest > 0)
 })
+
+test("snow heightmap deposits thickness and diffuses smoothly into neighbors", () => {
+  const map = Overlay.createSnowHeightmap(50)
+  assert.equal(map.length, 50)
+  assert.ok(map.every(v => v === 0))
+
+  const dirty = Overlay.depositSnow(map, 25, 6, 30, 6)
+  assert.deepEqual(dirty, { minCol: 19, maxCol: 31 })
+  // Peak at impact column and smooth diffusion to adjacent columns.
+  assert.ok(map[25] > 0)
+  assert.ok(map[24] > 0 && map[26] > 0)
+  assert.ok(map[25] >= map[24] && map[24] >= map[23])
+  // Total snow is conserved across the smoothed region.
+  const sum = map.reduce((acc, v) => acc + v, 0)
+  assert.ok(Math.abs(sum - 6) < 0.01)
+  // Respects maxHeight cap.
+  for (let i = 0; i < 40; i++) Overlay.depositSnow(map, 25, 5, 10, 6)
+  assert.ok(map.every(v => v <= 10))
+})
+
+test("falling snow particles accumulate on the 1D heightmap and respawn", () => {
+  const heightmap = Overlay.createSnowHeightmap(100)
+  heightmap[50] = 15
+  let dirtyCall = null
+  const particles = [
+    { x: 50, y: 80, vx: 0, vy: 100, phase: 0, angle: 0, spin: 0, itemIndex: 0 }
+  ]
+  Overlay.advance(particles, 100, 100, 0.1, 1, 1, () => 0.25, {
+    surfaces: [{ x: 0, y: 100, w: 100, catchRatio: 1 }],
+    settle: 2,
+    heightmap,
+    snowDeposit: 4,
+    maxSnowHeight: 40,
+    snowRadius: 5,
+    onSnowDirty: (minCol, maxCol) => { dirtyCall = { minCol, maxCol } }
+  })
+  // Particle touched height - heightmap[50] (85) -> deposited & respawned.
+  assert.equal(particles[0].y, -96)
+  assert.equal(particles[0].x, 25)
+  assert.deepEqual(dirtyCall, { minCol: 45, maxCol: 55 })
+  assert.ok(heightmap[50] > 15 || heightmap[49] > 0)
+})
+
+test("off-screen snowflakes do not pile up into corner triangles and clearSnow parts snow", () => {
+  const heightmap = Overlay.createSnowHeightmap(100)
+  const offLeft = [
+    { x: -30, y: 95, vx: 0, vy: 100, phase: 0, angle: 0, spin: 0, itemIndex: 0 }
+  ]
+  const offRight = [
+    { x: 130, y: 95, vx: 0, vy: 100, phase: 0, angle: 0, spin: 0, itemIndex: 0 }
+  ]
+  const opts = { settle: 2, heightmap, snowDeposit: 5, maxSnowHeight: 40, snowRadius: 6 }
+  Overlay.advance(offLeft, 100, 100, 0.1, 1, 1, () => 0.5, opts)
+  Overlay.advance(offRight, 100, 100, 0.1, 1, 1, () => 0.5, opts)
+  assert.equal(heightmap[0], 0)
+  assert.equal(heightmap[99], 0)
+
+  for (let i = 30; i <= 70; i++) heightmap[i] = 20
+  const res = Overlay.clearSnow(heightmap, 50, 10, 0.6, 40)
+  assert.ok(res && res.cleared > 0)
+  assert.ok(heightmap[50] < 12)
+  assert.ok(heightmap[38] > 20 || heightmap[40] > 20)
+  assert.ok(heightmap[60] > 20 || heightmap[62] > 20)
+})

@@ -106,6 +106,7 @@ function parseItems(value) {
     var item = normalizeItem(val)
     if (item !== null) items.push(item)
   }
+  if (value.length > 12) console.warn("OmaIsland: seasonal overlay supports at most 12 items; dropping excess items")
   return items
 }
 
@@ -398,6 +399,127 @@ function spawn(width, height, count, items, random) {
   return particles
 }
 
+function createSnowHeightmap(width) {
+  var len = Math.max(0, Math.ceil(Number(width) || 0))
+  var map = new Array(len)
+  for (var i = 0; i < len; i++) map[i] = 0
+  return map
+}
+
+function smoothSnowRange(heightmap, startCol, endCol, passes, maxSlope) {
+  if (!heightmap || typeof heightmap.length !== "number" || heightmap.length === 0) return null
+  var len = heightmap.length
+  var s = Math.max(0, Math.min(len - 1, Math.floor(Number(startCol) || 0)))
+  var e = Math.max(s, Math.min(len - 1, Math.ceil(Number(endCol) || 0)))
+  var iterations = Math.max(1, Math.min(12, Math.round(Number(passes) || 3)))
+  var slope = Number(maxSlope)
+  if (!isFinite(slope) || slope <= 0) slope = 1.1
+  var diffusion = 0.35
+
+  for (var p = 0; p < iterations; p++) {
+    // Angle-of-repose relaxation prevents unnatural vertical spikes.
+    for (var i = s; i < e; i++) {
+      var diff = heightmap[i] - heightmap[i + 1]
+      if (diff > slope) {
+        var transfer = (diff - slope) * 0.5
+        heightmap[i] -= transfer
+        heightmap[i + 1] += transfer
+      } else if (diff < -slope) {
+        var transferBack = (-diff - slope) * 0.5
+        heightmap[i] += transferBack
+        heightmap[i + 1] -= transferBack
+      }
+    }
+    for (var j = e - 1; j >= s; j--) {
+      var diffRev = heightmap[j] - heightmap[j + 1]
+      if (diffRev > slope) {
+        var tRev = (diffRev - slope) * 0.5
+        heightmap[j] -= tRev
+        heightmap[j + 1] += tRev
+      } else if (diffRev < -slope) {
+        var tRevBack = (-diffRev - slope) * 0.5
+        heightmap[j] += tRevBack
+        heightmap[j + 1] -= tRevBack
+      }
+    }
+    // Local Laplacian diffusion creates soft, rolling snowdrifts.
+    if (e - s >= 2) {
+      var prev = heightmap[s]
+      if (s === 0) heightmap[0] = heightmap[0] + diffusion * 0.5 * (heightmap[1] - heightmap[0])
+      for (var k = s + 1; k < e; k++) {
+        var cur = heightmap[k]
+        var avg = 0.5 * (prev + heightmap[k + 1])
+        heightmap[k] = cur + diffusion * (avg - cur)
+        prev = cur
+      }
+      if (e === len - 1) heightmap[e] = heightmap[e] + diffusion * 0.5 * (heightmap[e - 1] - heightmap[e])
+    }
+  }
+  return { minCol: s, maxCol: e }
+}
+
+function depositSnow(heightmap, x, amount, maxHeight, radius) {
+  if (!heightmap || typeof heightmap.length !== "number" || heightmap.length === 0) return null
+  var len = heightmap.length
+  var col = Math.max(0, Math.min(len - 1, Math.round(Number(x) || 0)))
+  var add = Math.max(0, Number(amount) || 0)
+  var cap = Number(maxHeight)
+  if (!isFinite(cap) || cap <= 0) cap = 120
+  var rad = Math.max(2, Math.min(32, Math.round(Number(radius) || 10)))
+
+  heightmap[col] = Math.min(cap, Math.max(0, (Number(heightmap[col]) || 0) + add))
+  var range = smoothSnowRange(heightmap, col - rad, col + rad, 3, 1.1)
+  if (!range) return null
+  for (var i = range.minCol; i <= range.maxCol; i++) {
+    if (heightmap[i] > cap) heightmap[i] = cap
+    else if (heightmap[i] < 0) heightmap[i] = 0
+  }
+  return range
+}
+
+function clearSnow(heightmap, x, radius, strength, maxHeight) {
+  if (!heightmap || typeof heightmap.length !== "number" || heightmap.length === 0) return null
+  var len = heightmap.length
+  var col = Math.round(Number(x) || 0)
+  var rad = Math.max(4, Math.min(80, Math.round(Number(radius) || 28)))
+  if (col + rad < 0 || col - rad >= len) return null
+  var str = clamp(strength, 0.05, 1, 0.55)
+  var cap = Number(maxHeight)
+  if (!isFinite(cap) || cap <= 0) cap = 120
+
+  var s = Math.max(0, col - rad)
+  var e = Math.min(len - 1, col + rad)
+  var displaced = 0
+  for (var i = s; i <= e; i++) {
+    var d = Math.abs(i - col) / rad
+    var weight = Math.pow(Math.max(0, 1 - d * d), 1.5)
+    var cur = Math.max(0, Number(heightmap[i]) || 0)
+    var removed = cur * str * weight
+    if (removed > 0) {
+      heightmap[i] = cur - removed
+      displaced += removed
+    }
+  }
+  if (displaced <= 0.01) return { minCol: s, maxCol: e, cleared: 0 }
+
+  // Push a portion of cleared snow to the outer edges for a shovel/plow effect.
+  var push = displaced * 0.35
+  var leftCol = col - rad
+  var rightCol = col + rad
+  if (leftCol >= 0 && leftCol < len)
+    heightmap[leftCol] = Math.min(cap, (Number(heightmap[leftCol]) || 0) + push * 0.5)
+  if (rightCol >= 0 && rightCol < len)
+    heightmap[rightCol] = Math.min(cap, (Number(heightmap[rightCol]) || 0) + push * 0.5)
+
+  var range = smoothSnowRange(heightmap, col - rad - 6, col + rad + 6, 3, 1.1)
+  if (!range) return { minCol: s, maxCol: e, cleared: displaced }
+  for (var j = range.minCol; j <= range.maxCol; j++) {
+    if (heightmap[j] > cap) heightmap[j] = cap
+    else if (heightmap[j] < 0) heightmap[j] = 0
+  }
+  return { minCol: range.minCol, maxCol: range.maxCol, cleared: displaced }
+}
+
 function moveParticle(particle, w, h, dt, rate, items, random, options) {
   // A landed particle stays put for a beat, then fades (the paint layer reads
   // `rest`) and re-enters from the top like a freshly fallen one.
@@ -423,9 +545,11 @@ function moveParticle(particle, w, h, dt, rate, items, random, options) {
   var angle = Number(particle.angle || 0) + spin * dt * rate
   var itemIndex = Math.max(0, Math.min(items - 1, Math.floor(Number(particle.itemIndex) || 0)))
   var surfaces = options && Array.isArray(options.surfaces) ? options.surfaces : null
+  var heightmap = options && options.heightmap && typeof options.heightmap.length === "number"
+    && options.heightmap.length > 0 ? options.heightmap : null
+  var settle = options ? Number(options.settle) : 0
+  if (!isFinite(settle) || settle < 0) settle = 0
   if (surfaces && surfaces.length > 0) {
-    var settle = Number(options.settle)
-    if (!isFinite(settle) || settle < 0) settle = 0
     var oldBottom = Number(particle.y) + settle
     var nextBottom = y + settle
     for (var s = 0; s < surfaces.length; s++) {
@@ -433,6 +557,7 @@ function moveParticle(particle, w, h, dt, rate, items, random, options) {
       if (!surface) continue
       var surfaceY = Number(surface.y)
       if (!isFinite(surfaceY)) continue
+      if (heightmap && surfaceY >= h) continue
       if (surfaceY <= settle) continue
       if (surfaceY < oldBottom) continue
       if (surfaceY > nextBottom) break
@@ -452,6 +577,30 @@ function moveParticle(particle, w, h, dt, rate, items, random, options) {
       particle.spin = spin
       particle.itemIndex = itemIndex
       particle.rest = 2.4 + randomValue(random) * 2.6
+      return particle
+    }
+  }
+  if (heightmap && h > 0 && x >= 0 && x < w) {
+    var col = Math.max(0, Math.min(heightmap.length - 1, Math.round(x)))
+    var snowH = Math.max(0, Number(heightmap[col]) || 0)
+    var snowY = h - snowH
+    if (y + settle >= snowY) {
+      var deposit = options && options.snowDeposit !== undefined ? Number(options.snowDeposit) : 2.5
+      var maxSnow = options && options.maxSnowHeight !== undefined
+        ? Number(options.maxSnowHeight) : Math.min(h * 0.25, 120)
+      var radius = options && options.snowRadius !== undefined ? Number(options.snowRadius) : 12
+      var dirty = depositSnow(heightmap, x, deposit, maxSnow, radius)
+      if (dirty && options && typeof options.onSnowDirty === "function")
+        options.onSnowDirty(dirty.minCol, dirty.maxCol)
+      particle.x = randomValue(random) * w
+      particle.y = -96
+      particle.vx = vx
+      particle.vy = vy
+      particle.phase = phase
+      particle.angle = angle
+      particle.spin = spin
+      particle.itemIndex = items > 0 ? Math.floor(randomValue(random) * items) : 0
+      delete particle.rest
       return particle
     }
   }
@@ -541,6 +690,10 @@ if (typeof module !== "undefined") {
     catchSurfaces: catchSurfaces,
     windowFromToplevel: windowFromToplevel,
     catchSurfacesFromToplevels: catchSurfacesFromToplevels,
+    createSnowHeightmap: createSnowHeightmap,
+    smoothSnowRange: smoothSnowRange,
+    depositSnow: depositSnow,
+    clearSnow: clearSnow,
     spawn: spawn,
     step: step,
     advance: advance
