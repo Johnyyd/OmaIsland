@@ -27,6 +27,9 @@ var presets = {
   }
 }
 
+// Simple memoization cache for readConfig: keyed by preset name + items string.
+var readConfigCache = { key: "", result: null }
+
 // Maps month numbers (1..12) to seasonal presets.
 var monthToPreset = {
   1: "snow",
@@ -120,6 +123,10 @@ function presetForMonth(month) {
 }
 
 function readConfig(value) {
+  var cacheKey = (typeof value.overlayPreset === "string" ? value.overlayPreset : "snow") + "|" + JSON.stringify(Array.isArray(value.overlayItems) ? value.overlayItems : [])
+  if (readConfigCache.key === cacheKey && readConfigCache.result) {
+    return readConfigCache.result
+  }
   var record = isRecord(value) ? value : {}
   var presetName = typeof record.overlayPreset === "string" ? record.overlayPreset : "snow"
   if (presetName !== "custom" && !Object.prototype.hasOwnProperty.call(presets, presetName))
@@ -128,7 +135,6 @@ function readConfig(value) {
   var items = Object.prototype.hasOwnProperty.call(record, "overlayItems")
     ? parseItems(record.overlayItems) : base.items.slice()
   // Validate items: ensure they are proper image/item strings; drop invalid silently
-  // but log a warning so users know their config had unexpected values.
   if (!Array.isArray(items)) items = []
   if (presetName !== "custom" && !sameItems(items, base.items)) {
     if (isLegacyPresetItems(presetName, items)) {
@@ -137,7 +143,7 @@ function readConfig(value) {
       presetName = "custom"
     }
   }
-  return {
+  var result = {
     enabled: record.overlay === true,
     auto: record.overlayAuto === true,
     preset: presetName,
@@ -147,6 +153,8 @@ function readConfig(value) {
     size: Math.round(clamp(record.overlaySize, 6, 96, base.size)),
     opacity: clamp(record.overlayOpacity, 0.1, 1, 0.8)
   }
+  readConfigCache = { key: cacheKey, result: result }
+  return result
 }
 
 function sameItems(left, right) {
