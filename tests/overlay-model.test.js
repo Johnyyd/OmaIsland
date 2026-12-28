@@ -30,6 +30,14 @@ test("reads defaults and clamps flat shell settings", () => {
   assert.equal(Overlay.readConfig({ overlayAuto: true }).auto, true)
 })
 
+test("validates overlayItems and drops invalid entries silently", () => {
+  // Invalid items (non-strings, too long, etc.) should be dropped
+  var result = Overlay.readConfig({ overlayItems: [123, {}, "a".repeat(100), "/valid.gif"] })
+  assert.deepEqual(result.items, ["/valid.gif"])
+  // Custom preset should preserve whatever items remain
+  assert.equal(Overlay.readConfig({ overlayPreset: "custom", overlayItems: [123, {}] }).preset, "custom")
+})
+
 test("maps each month to its seasonal preset", () => {
   assert.deepEqual(
     Array.from({ length: 12 }, (_, i) => Overlay.presetForMonth(i + 1)),
@@ -38,6 +46,23 @@ test("maps each month to its seasonal preset", () => {
   )
   assert.equal(Overlay.presetForMonth(0), "snow")
   assert.equal(Overlay.presetForMonth(13), "snow")
+})
+
+test("monthToPreset maps all months correctly", () => {
+  assert.equal(Overlay.presetForMonth(1), "snow")
+  assert.equal(Overlay.presetForMonth(2), "hearts")
+  assert.equal(Overlay.presetForMonth(3), "sakura")
+  assert.equal(Overlay.presetForMonth(4), "sakura")
+  assert.equal(Overlay.presetForMonth(5), "stars")
+  assert.equal(Overlay.presetForMonth(8), "stars")
+  assert.equal(Overlay.presetForMonth(9), "leaves")
+  assert.equal(Overlay.presetForMonth(10), "halloween")
+  assert.equal(Overlay.presetForMonth(11), "leaves")
+  assert.equal(Overlay.presetForMonth(12), "snow")
+  // Out of range should default to snow
+  assert.equal(Overlay.presetForMonth(0), "snow")
+  assert.equal(Overlay.presetForMonth(13), "snow")
+  assert.equal(Overlay.presetForMonth(-1), "snow")
 })
 
 test("recognizes image paths and bounds custom items", () => {
@@ -52,6 +77,28 @@ test("recognizes image paths and bounds custom items", () => {
   )
   assert.equal(Overlay.parseItems(Array.from({ length: 15 }, (_, i) => String(i))).length, 12)
   assert.deepEqual(Overlay.parseItems("not-an-array"), [])
+})
+
+test("parseItems handles edge cases: empty, non-string, nested, nullish", () => {
+  // Empty array
+  assert.deepEqual(Overlay.parseItems([]), [])
+  // Non-array inputs
+  assert.deepEqual(Overlay.parseItems(""), [])
+  assert.deepEqual(Overlay.parseItems(null), [])
+  assert.deepEqual(Overlay.parseItems(undefined), [])
+  assert.deepEqual(Overlay.parseItems(123), [])
+  assert.deepEqual(Overlay.parseItems({}), [])
+  // Array containing non-string values
+  assert.deepEqual(Overlay.parseItems([{}]), [])
+  assert.deepEqual(Overlay.parseItems([["nested"]]), [])
+  assert.deepEqual(Overlay.parseItems([null, undefined, "valid.gif"]), ["valid.gif"])
+  // Whitespace-only strings
+  assert.deepEqual(Overlay.parseItems(["   "]), [])
+  // Mixed valid/invalid
+  assert.deepEqual(
+    Overlay.parseItems(["snow", {}, ["bad"], "", "❄️", null]),
+    ["snow", "❄️"]
+  )
 })
 
 test("marks hand-edited items as custom and deduplicates image sources", () => {

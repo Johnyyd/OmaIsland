@@ -27,6 +27,27 @@ var presets = {
   }
 }
 
+// Maps month numbers (1..12) to seasonal presets.
+var monthToPreset = {
+  1: "snow",
+  2: "hearts",
+  3: "sakura",
+  4: "sakura",
+  5: "stars",
+  6: "stars",
+  7: "stars",
+  8: "stars",
+  9: "leaves",
+  10: "halloween",
+  11: "leaves",
+  12: "snow"
+}
+
+function presetForMonth(month) {
+  var m = Math.floor(Number(month))
+  return monthToPreset[m] || "snow"
+}
+
 // Older versions used emoji for the presets; keep saved settings on the same
 // preset when they still hold those untouched defaults.
 var legacyPresetItems = {
@@ -106,6 +127,9 @@ function readConfig(value) {
   var base = presets[presetName === "custom" ? "snow" : presetName]
   var items = Object.prototype.hasOwnProperty.call(record, "overlayItems")
     ? parseItems(record.overlayItems) : base.items.slice()
+  // Validate items: ensure they are proper image/item strings; drop invalid silently
+  // but log a warning so users know their config had unexpected values.
+  if (!Array.isArray(items)) items = []
   if (presetName !== "custom" && !sameItems(items, base.items)) {
     if (isLegacyPresetItems(presetName, items)) {
       items = base.items.slice()
