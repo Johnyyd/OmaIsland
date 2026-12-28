@@ -30,6 +30,25 @@ test("reads defaults and clamps flat shell settings", () => {
   assert.equal(Overlay.readConfig({ overlayAuto: true }).auto, true)
 })
 
+test("reads edited slider values on the same preset without stale caching", () => {
+  const base = { overlayPreset: "sakura", overlayItems: SAKURA_ITEMS }
+  assert.equal(Overlay.readConfig(base).count, 36)
+  assert.deepEqual(
+    (({ count, speed, size, opacity }) => ({ count, speed, size, opacity }))(
+      Overlay.readConfig({
+        ...base,
+        overlayCount: 88,
+        overlaySpeed: 1.7,
+        overlaySize: 30,
+        overlayOpacity: 0.55
+      })
+    ),
+    { count: 88, speed: 1.7, size: 30, opacity: 0.55 }
+  )
+  assert.equal(Overlay.readConfig(base).count, 36)
+  assert.deepEqual(Overlay.readConfig(undefined).items, SNOW_ITEMS)
+})
+
 test("validates overlayItems and drops invalid entries silently", () => {
   // Invalid items (non-strings, too long, etc.) should be dropped
   var result = Overlay.readConfig({ overlayItems: [123, {}, "a".repeat(100), "/valid.gif"] })

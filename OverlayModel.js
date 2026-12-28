@@ -27,9 +27,6 @@ var presets = {
   }
 }
 
-// Simple memoization cache for readConfig: keyed by preset name + items string.
-var readConfigCache = { key: "", result: null }
-
 // Maps month numbers (1..12) to seasonal presets.
 var monthToPreset = {
   1: "snow",
@@ -125,10 +122,6 @@ function presetForMonth(month) {
 }
 
 function readConfig(value) {
-  var cacheKey = (typeof value.overlayPreset === "string" ? value.overlayPreset : "snow") + "|" + JSON.stringify(Array.isArray(value.overlayItems) ? value.overlayItems : [])
-  if (readConfigCache.key === cacheKey && readConfigCache.result) {
-    return readConfigCache.result
-  }
   var record = isRecord(value) ? value : {}
   var presetName = typeof record.overlayPreset === "string" ? record.overlayPreset : "snow"
   if (presetName !== "custom" && !Object.prototype.hasOwnProperty.call(presets, presetName))
@@ -139,13 +132,13 @@ function readConfig(value) {
   // Validate items: ensure they are proper image/item strings; drop invalid silently
   if (!Array.isArray(items)) items = []
   if (presetName !== "custom" && !sameItems(items, base.items)) {
-    if (isLegacyPresetItems(presetName, items)) {
-      items = base.items.slice()
-    } else {
-      presetName = "custom"
-    }
+    // Untouched legacy emoji presets migrate to the bundled artwork on the
+    // same preset; anything else is hand-edited and becomes its own custom
+    // preset so the user's items are preserved.
+    if (isLegacyPresetItems(presetName, items)) items = base.items.slice()
+    else presetName = "custom"
   }
-  var result = {
+  return {
     enabled: record.overlay === true,
     auto: record.overlayAuto === true,
     preset: presetName,
@@ -153,10 +146,8 @@ function readConfig(value) {
     count: Math.round(clamp(record.overlayCount, 0, 200, base.count)),
     speed: clamp(record.overlaySpeed, 0.2, 3, base.speed),
     size: Math.round(clamp(record.overlaySize, 6, 96, base.size)),
-    opacity: clamp(record.overlayOpacity, 0.1, 1, 0.8)
+    opacity: clamp(record.overlayOpacity, 0.1, 1, base.opacity !== undefined ? base.opacity : 0.8)
   }
-  readConfigCache = { key: cacheKey, result: result }
-  return result
 }
 
 function sameItems(left, right) {
