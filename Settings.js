@@ -20,6 +20,15 @@ function copy(value) {
   return out
 }
 
+function merge(current, changes) {
+  var out = copy(current)
+  if (!isRecord(changes)) return out
+  for (var key in changes) {
+    if (key !== "id") out[key] = changes[key]
+  }
+  return out
+}
+
 function equal(a, b) {
   return JSON.stringify(a) === JSON.stringify(b)
 }
@@ -115,5 +124,5 @@ function fill(entry, saved) {
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { isRecord: isRecord, copy: copy, equal: equal, fill: fill, lyricsEnabled: lyricsEnabled, spriteEnabled: spriteEnabled, spriteSheetPath: spriteSheetPath, spriteFrameCount: spriteFrameCount, spriteGap: spriteGap, artBackgroundEnabled: artBackgroundEnabled, screenChoice: screenChoice }
+  module.exports = { isRecord: isRecord, copy: copy, merge: merge, equal: equal, fill: fill, lyricsEnabled: lyricsEnabled, spriteEnabled: spriteEnabled, spriteSheetPath: spriteSheetPath, spriteFrameCount: spriteFrameCount, spriteGap: spriteGap, artBackgroundEnabled: artBackgroundEnabled, screenChoice: screenChoice }
 }

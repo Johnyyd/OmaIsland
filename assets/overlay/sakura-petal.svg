@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="petalL" x1="30%" y1="0%" x2="70%" y2="100%">
+      <stop offset="0" stop-color="#fff9fc"/>
+      <stop offset="0.45" stop-color="#ffe1ec"/>
+      <stop offset="0.82" stop-color="#ffb0cd"/>
+      <stop offset="1" stop-color="#f774a2"/>
+    </linearGradient>
+    <linearGradient id="veinL" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#e76b98" stop-opacity="0.15"/>
+      <stop offset="1" stop-color="#d85687" stop-opacity="0.65"/>
+    </linearGradient>
+  </defs>
+  <g transform="rotate(-12 64 64)">
+    <path d="M64 116 C40 102 24 78 27 49 C29 31 44 17 57 22 C61 23.5 63 26.5 64 30 C65 26.5 67 23.5 71 22 C84 17 99 31 101 49 C104 78 88 102 64 116 Z" fill="url(#petalL)" stroke="#ef8caf" stroke-opacity="0.5" stroke-width="1"/>
+    <path d="M64 108 C46 96 33 76 35 52 C37 38 47 27 57 28 C61 28.5 63 31 64 34 C65 31 67 28.5 71 28 C81 27 91 38 93 52 C95 76 82 96 64 108 Z" fill="#ffffff" fill-opacity="0.18"/>
+    <g fill="none" stroke="url(#veinL)" stroke-width="1.15" stroke-linecap="round">
+      <path d="M64 108 V38"/>
+      <path d="M64 90 L52 72 M64 90 L76 72"/>
+      <path d="M64 72 L51 52 M64 72 L77 52"/>
+      <path d="M64 54 L56 38 M64 54 L72 38"/>
+    </g>
+    <path d="M64 113 C44 100 30 78 32 54" fill="none" stroke="#ffffff" stroke-opacity="0.5" stroke-width="1.2" stroke-linecap="round"/>
+  </g>
+</svg>

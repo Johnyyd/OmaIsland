@@ -122,6 +122,13 @@ test("build prefers synced lines, falls back to plain text and flags empty recor
   })
 })
 
+test("build treats a standalone music note as no lyrics", () => {
+  const empty = { lines: [], plain: "", instrumental: false, empty: true, for: "k" }
+  assert.deepEqual(Lyrics.build({ syncedLyrics: "♪" }, "k"), empty)
+  assert.deepEqual(Lyrics.build({ syncedLyrics: "[00:01.00] ♪" }, "k"), empty)
+  assert.deepEqual(Lyrics.build({ plainLyrics: "♪" }, "k"), empty)
+})
+
 test("build caps stored lyrics and parsed lines", () => {
   assert.equal(Lyrics.build({ plainLyrics: "x".repeat(25000) }, "k").plain.length, 20000)
   const many = Array.from({ length: 400 }, (_, i) => `[00:${String(i % 60).padStart(2, "0")}.00]line ${i}`).join("\n")

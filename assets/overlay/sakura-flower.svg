@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <radialGradient id="petalG" cx="50%" cy="62%" r="58%">
+      <stop offset="0" stop-color="#ff86b0"/>
+      <stop offset="0.42" stop-color="#ffc0d6"/>
+      <stop offset="0.8" stop-color="#ffe4ee"/>
+      <stop offset="1" stop-color="#fff8fb"/>
+    </radialGradient>
+    <radialGradient id="centerG" cx="42%" cy="38%" r="62%">
+      <stop offset="0" stop-color="#fff6c9"/>
+      <stop offset="0.55" stop-color="#ffd45c"/>
+      <stop offset="1" stop-color="#d68c1d"/>
+    </radialGradient>
+    <linearGradient id="veinG" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#e66b96" stop-opacity="0.65"/>
+      <stop offset="1" stop-color="#ff9fbe" stop-opacity="0.15"/>
+    </linearGradient>
+  </defs>
+  <g opacity="0.22" fill="#7c2543">
+    <circle cx="65" cy="66" r="47" fill="none" stroke="#7c2543" stroke-width="7"/>
+  </g>
+  <g id="petals" fill="url(#petalG)" stroke="#f08eb0" stroke-opacity="0.55" stroke-width="0.9">
+    <g transform="rotate(0 64 64)">
+      <path d="M64 61 C48 55 37 40 40 25 C42 14 54 9 61 16 C62.6 17.5 63.6 19 64 20 C64.4 19 65.4 17.5 67 16 C74 9 86 14 88 25 C91 40 80 55 64 61 Z"/>
+      <g fill="none" stroke="url(#veinG)" stroke-width="1.1" stroke-linecap="round">
+        <path d="M64 55 V27"/>
+        <path d="M64 46 L57 36 M64 46 L71 36"/>
+        <path d="M64 36 L59 27 M64 36 L69 27"/>
+      </g>
+      <path d="M64 61 C48 55 37 40 40 25 C42 14 54 9 61 16 C62.6 17.5 63.6 19 64 20 C64.4 19 65.4 17.5 67 16 C74 9 86 14 88 25 C91 40 80 55 64 61 Z" fill="none" stroke="#fff8fb" stroke-opacity="0.35" stroke-width="1.2"/>
+    </g>
+    <g transform="rotate(72 64 64)">
+      <path d="M64 61 C48 55 37 40 40 25 C42 14 54 9 61 16 C62.6 17.5 63.6 19 64 20 C64.4 19 65.4 17.5 67 16 C74 9 86 14 88 25 C91 40 80 55 64 61 Z"/>
+      <g fill="none" stroke="url(#veinG)" stroke-width="1.1" stroke-linecap="round">
+        <path d="M64 55 V27"/>
+        <path d="M64 46 L57 36 M64 46 L71 36"/>
+        <path d="M64 36 L59 27 M64 36 L69 27"/>
+      </g>
+    </g>
+    <g transform="rotate(144 64 64)">
+      <path d="M64 61 C48 55 37 40 40 25 C42 14 54 9 61 16 C62.6 17.5 63.6 19 64 20 C64.4 19 65.4 17.5 67 16 C74 9 86 14 88 25 C91 40 80 55 64 61 Z"/>
+      <g fill="none" stroke="url(#veinG)" stroke-width="1.1" stroke-linecap="round">
+        <path d="M64 55 V27"/>
+        <path d="M64 46 L57 36 M64 46 L71 36"/>
+        <path d="M64 36 L59 27 M64 36 L69 27"/>
+      </g>
+    </g>
+    <g transform="rotate(216 64 64)">
+      <path d="M64 61 C48 55 37 40 40 25 C42 14 54 9 61 16 C62.6 17.5 63.6 19 64 20 C64.4 19 65.4 17.5 67 16 C74 9 86 14 88 25 C91 40 80 55 64 61 Z"/>
+      <g fill="none" stroke="url(#veinG)" stroke-width="1.1" stroke-linecap="round">
+        <path d="M64 55 V27"/>
+        <path d="M64 46 L57 36 M64 46 L71 36"/>
+        <path d="M64 36 L59 27 M64 36 L69 27"/>
+      </g>
+    </g>
+    <g transform="rotate(288 64 64)">
+      <path d="M64 61 C48 55 37 40 40 25 C42 14 54 9 61 16 C62.6 17.5 63.6 19 64 20 C64.4 19 65.4 17.5 67 16 C74 9 86 14 88 25 C91 40 80 55 64 61 Z"/>
+      <g fill="none" stroke="url(#veinG)" stroke-width="1.1" stroke-linecap="round">
+        <path d="M64 55 V27"/>
+        <path d="M64 46 L57 36 M64 46 L71 36"/>
+        <path d="M64 36 L59 27 M64 36 L69 27"/>
+      </g>
+    </g>
+  </g>
+  <g transform="rotate(18 64 64)">
+    <g fill="none" stroke="#d98a2b" stroke-opacity="0.75" stroke-width="1.2" stroke-linecap="round">
+      <path d="M64 64 L64 45 M64 64 L80 55 M64 64 L80 73 M64 64 L64 83 M64 64 L48 73 M64 64 L48 55"/>
+    </g>
+    <g fill="#ffe889">
+      <circle cx="64" cy="43" r="2.1"/><circle cx="82" cy="54" r="2.1"/><circle cx="82" cy="74" r="2.1"/>
+      <circle cx="64" cy="85" r="2.1"/><circle cx="46" cy="74" r="2.1"/><circle cx="46" cy="54" r="2.1"/>
+    </g>
+  </g>
+  <circle cx="64" cy="64" r="8.5" fill="url(#centerG)" stroke="#bd7716" stroke-width="0.9"/>
+  <circle cx="61.5" cy="61.5" r="2" fill="#fffbe8" fill-opacity="0.75"/>
+</svg>

@@ -24,6 +24,7 @@ import "Lyrics.js" as Lyrics
 import "Settings.js" as Settings
 import "ScreenModel.js" as ScreenModel
 import "SystemModel.js" as SystemModel
+import "components"
 import "/usr/share/omarchy/shell/plugins/menu/MenuModel.js" as OmarchyMenuModel
 
 // OmaIsland: a Dynamic Island style pill. It idles as a clock, opens into
@@ -36,6 +37,49 @@ Item {
   property var settings: ({})
 
   readonly property string pluginId: manifest && manifest.id ? manifest.id : "io.github.tringuyen.island"
+  readonly property var launcherInput: launcherView ? launcherView.inputField : null
+  readonly property var launcherList: launcherView ? launcherView.listView : null
+  readonly property var trayMenuList: trayMenu ? trayMenu.listView : null
+  // Seasonal overlay state and actions live in OverlayController; these
+  // forwards keep the existing root API used by the menus, IPC and overlay.
+  readonly property var overlayConfig: overlayController.overlayConfig
+  readonly property bool overlayEnabled: overlayController.overlayEnabled
+  readonly property bool overlayAuto: overlayController.overlayAuto
+  readonly property bool overlayCatch: overlayController.overlayCatch
+  readonly property int overlayCount: overlayController.overlayCount
+  readonly property real overlaySpeed: overlayController.overlaySpeed
+  readonly property int overlaySize: overlayController.overlaySize
+  readonly property real overlayOpacity: overlayController.overlayOpacity
+  readonly property color overlayColor: overlayController.overlayColor
+  readonly property string overlayItemsKey: overlayController.overlayItemsKey
+  readonly property var overlayPresetOptions: overlayController.overlayPresetOptions
+  readonly property string overlayPresetLabel: overlayController.overlayPresetLabel
+  readonly property string overlaySummary: overlayController.overlaySummary
+  property alias overlayItemInputInvalid: overlayController.overlayItemInputInvalid
+
+  OverlayController { id: overlayController; host: root; strings: strings }
+
+  function hasOverlayPreset(name) { return overlayController.hasPreset(name) }
+  function saveOverlaySettings(changes) { return overlayController.saveOverlaySettings(changes) }
+  function setOverlayAuto(enabled) { return overlayController.setOverlayAuto(enabled) }
+  function selectOverlayPreset(name) { return overlayController.selectOverlayPreset(name) }
+  function selectOverlayCustom() { return overlayController.selectOverlayCustom() }
+  function resetOverlay() { return overlayController.resetOverlay() }
+  function toggleSeasonalOverlay() { return overlayController.toggleSeasonalOverlay() }
+  function toggleOverlayCatch() { return overlayController.toggleOverlayCatch() }
+  function addOverlayItem(value, fromInput) { return overlayController.addOverlayItem(value, fromInput) }
+  function pickOverlayImage() { return overlayController.pickOverlayImage() }
+  function removeOverlayItem(index) { return overlayController.removeOverlayItem(index) }
+  function previewOverlaySetting(key, value) { return overlayController.previewOverlaySetting(key, value) }
+  function resolveOverlaySource(item) {
+    var path = String(item || "")
+    if (path.indexOf("file://") === 0) return path
+    if (path.indexOf("~/") === 0) path = homeDir + path.slice(1)
+    return Qt.resolvedUrl(path).toString()
+  }
+  function overlaySettingsPage() {
+    return settingsMenu ? settingsMenu.overlayPageItem : null
+  }
 
   // The pill lives on one screen. `screen` in the plugin settings picks it:
   // "primary" (the monitor at the layout origin) by default, "focused" to
@@ -330,9 +374,13 @@ Item {
     onTriggered: if (root.dragOpacity >= 0) root.saveOpacity(root.dragOpacity)
   }
   readonly property color bodyColor: Qt.rgba(0, 0, 0, bodyOpacity)
-  // The launcher is a working surface, so it keeps a readable backdrop even
-  // when the pill itself is set fairly transparent.
-  readonly property real surfaceOpacity: launcherOpen ? Math.max(0.93, bodyOpacity) : bodyOpacity
+  // Dense working surfaces (settings menus and the controls/system cards)
+  // keep a higher floor so small labels stay legible over busy wallpaper,
+  // while the compact pill still honours the user's chosen transparency.
+  readonly property bool denseSurface: launcherOpen || settingsMenuOpen || trayMenuOpen
+    || (expanded && takeover === "" && (page === 1 || page === 2))
+  readonly property real surfaceOpacity: launcherOpen ? Math.max(0.93, bodyOpacity)
+    : (denseSurface ? Math.max(0.86, bodyOpacity) : bodyOpacity)
   readonly property color chip: Qt.rgba(fg.r, fg.g, fg.b, 0.12)
 
   // ---- Media
@@ -1009,7 +1057,7 @@ Item {
   property string pendingSettingsFocus: batteryPresent ? "battery" : "wifi"
   property bool menuSwitching: false
   readonly property var menuSections: {
-    var sections = ["wifi", "bluetooth", "weather", "clocks", "agents", "notifications", "clipboard", "timer"]
+    var sections = ["wifi", "bluetooth", "weather", "clocks", "agents", "notifications", "clipboard", "timer", "overlay"]
     // The Displays section only exists while several displays are attached;
     // with one screen there is nothing to choose between.
     if (monitorCount > 1) sections.push("displays")
@@ -1253,18 +1301,32 @@ Item {
       var parsed = null
       try { parsed = JSON.parse(text()) } catch (e) { parsed = null }
       var parsedSeen = parsed && isFinite(Number(parsed.lastSeen)) ? Number(parsed.lastSeen) : -1
-      root.notifLastSeen = Math.max(parsedSeen, root.notifLastSeen)
-      if (root.notifLastSeen < 0) root.notifLastSeen = Date.now() / 1000
+      var seen = Math.max(parsedSeen, root.notifLastSeen)
+      if (seen < 0) seen = Date.now() / 1000
+      if (seen !== root.notifLastSeen) root.notifLastSeen = seen
       if (parsed && typeof parsed === "object") {
-        root.notifHiddenKeys = Array.isArray(parsed.hidden)
+        // This file is watched and written by the Island itself: a save reloads
+        // it. Only replace a value when the file really holds something else,
+        // or every save would hand every binding a fresh array/object and the
+        // notifications menu's entries handler would save again in a loop.
+        var hidden = Array.isArray(parsed.hidden)
           ? parsed.hidden.map(String).filter(function(k) { return k !== "" }).slice(-1000) : []
-        if (Array.isArray(parsed.clipHidden))
-          root.clipHiddenKeys = parsed.clipHidden.map(String).filter(function(k) { return k !== "" }).slice(-1000)
-        if (Array.isArray(parsed.clipPinned))
-          root.clipPinnedKeys = parsed.clipPinned.map(String).filter(function(k) { return k !== "" }).slice(-1000)
-        if (Array.isArray(parsed.btPinned))
-          root.btPinnedAddresses = parsed.btPinned.map(function(a) { return BluetoothModel.normalizeAddress(a) })
+        if (!Settings.equal(root.notifHiddenKeys, hidden)) root.notifHiddenKeys = hidden
+        if (Array.isArray(parsed.clipHidden)) {
+          var clipHidden = parsed.clipHidden.map(String)
+            .filter(function(k) { return k !== "" }).slice(-1000)
+          if (!Settings.equal(root.clipHiddenKeys, clipHidden)) root.clipHiddenKeys = clipHidden
+        }
+        if (Array.isArray(parsed.clipPinned)) {
+          var clipPinned = parsed.clipPinned.map(String)
+            .filter(function(k) { return k !== "" }).slice(-1000)
+          if (!Settings.equal(root.clipPinnedKeys, clipPinned)) root.clipPinnedKeys = clipPinned
+        }
+        if (Array.isArray(parsed.btPinned)) {
+          var btPinned = parsed.btPinned.map(function(a) { return BluetoothModel.normalizeAddress(a) })
             .filter(function(a) { return a !== "" }).slice(-200)
+          if (!Settings.equal(root.btPinnedAddresses, btPinned)) root.btPinnedAddresses = btPinned
+        }
         if (parsed.btRecent && typeof parsed.btRecent === "object") {
           var btRecent = {}
           var btKeys = Object.keys(parsed.btRecent).slice(-200)
@@ -1273,7 +1335,7 @@ Item {
             var bv = Number(parsed.btRecent[btKeys[bi]])
             if (ba !== "" && isFinite(bv) && bv > 0) btRecent[ba] = bv
           }
-          root.btRecentAt = btRecent
+          if (!Settings.equal(root.btRecentAt, btRecent)) root.btRecentAt = btRecent
         }
         if (parsed.clipSeen && typeof parsed.clipSeen === "object") {
           var clipSeen = {}
@@ -1281,7 +1343,7 @@ Item {
             var csv = Number(parsed.clipSeen[csk])
             if (csk !== "" && isFinite(csv) && csv > 0) clipSeen[csk] = csv
           }
-          root.clipSeenAt = clipSeen
+          if (!Settings.equal(root.clipSeenAt, clipSeen)) root.clipSeenAt = clipSeen
         }
         if (typeof parsed.lyricsOverlay === "boolean")
           root.lyricsOverlayOn = parsed.lyricsOverlay
@@ -1292,7 +1354,7 @@ Item {
             var ov = Lyrics.clampOffset(parsed.lyricsOffsets[offsetKeys[oi]])
             if (ov !== 0) offsets[offsetKeys[oi]] = ov
           }
-          root.lyricsOffsets = offsets
+          if (!Settings.equal(root.lyricsOffsets, offsets)) root.lyricsOffsets = offsets
         }
         if (typeof parsed.preferWired === "boolean") {
           root.preferWired = parsed.preferWired
@@ -1333,8 +1395,15 @@ Item {
     }
     onLoadFailed: root.notifLastSeen = Math.max(root.notifLastSeen, Date.now() / 1000)
   }
-  readonly property int notifUnread: notifLastSeen < 0 ? 0
-    : notificationEntries.filter(function(e) { return e.ts > notifLastSeen }).length
+  function unreadNotificationCount() {
+    if (notifLastSeen < 0) return 0
+    var count = 0
+    var entries = notificationEntries
+    for (var i = 0; i < entries.length; i++)
+      if (entries[i].ts > notifLastSeen) count++
+    return count
+  }
+  readonly property int notifUnread: unreadNotificationCount()
   function saveIslandState() {
     if (notifLastSeen < 0) return
     var data = JSON.stringify({
@@ -1363,6 +1432,11 @@ Item {
     if (data !== notifSeenFile.text()) notifSeenFile.setText(data)
   }
   function markNotificationsRead() {
+    // Nothing unread means nothing to advance: writing the file anyway (and
+    // reloading it, since this FileView watches its own state file) is pure
+    // churn while the notifications section is open. Count straight from the
+    // entries so this does not depend on when the notifUnread binding updates.
+    if (notifLastSeen >= 0 && unreadNotificationCount() === 0) return
     var target = Math.max(Date.now() / 1000, notifLastSeen)
     if (notificationEntries.length > 0) target = Math.max(target, notificationEntries[0].ts)
     if (target !== notifLastSeen) {
@@ -2139,6 +2213,7 @@ Item {
         if (!sudoProc.running) sudoProc.running = true
       }
     } else {
+      tipWarm = false
       // Resetting the page here retargeted the shrink mid-flight; let
       // the pill fold first, and cancel if the pointer returns quickly.
       pageResetTimer.restart()
@@ -2150,9 +2225,9 @@ Item {
     if (settingsFocus === "clipboard") {
       clipNavIndex = -1
       clipQuery = ""
-      if (clipSearchInput) clipSearchInput.text = ""
+      if (settingsMenu && settingsMenu.clipSearchField) settingsMenu.clipSearchField.text = ""
       // Double-deferred so the search field wins focus over keyCatcher.
-      Qt.callLater(function() { Qt.callLater(function() { if (clipSearchInput) clipSearchInput.forceActiveFocus() }) })
+      Qt.callLater(function() { Qt.callLater(function() { if (settingsMenu && settingsMenu.clipSearchField) settingsMenu.clipSearchField.forceActiveFocus() }) })
     }
     closeSettingsContext()
     syncWifiScanner()
@@ -2379,6 +2454,20 @@ Item {
     function artbg(): string {
       return root.toggleArtBackground() ? "on" : "off"
     }
+    function overlay(): string {
+      return root.toggleSeasonalOverlay() ? (root.overlayEnabled ? "on" : "off") : "error"
+    }
+    function overlaypreset(id: string): string {
+      var name = String(id || "")
+      if (name === "custom") return root.selectOverlayCustom() ? name : "error"
+      if (!root.hasOverlayPreset(name)) return "invalid"
+      return root.selectOverlayPreset(name) ? name : "error"
+    }
+    function overlaycatch(on: string): string {
+      var value = on === "1" || on === "true" || on === "on"
+      return root.saveOverlaySettings({ overlayCatch: value })
+        ? (root.overlayCatch ? "on" : "off") : "error"
+    }
     function preferwired(): string {
       root.togglePreferWired()
       return root.preferWired ? "on" : "off"
@@ -2459,6 +2548,11 @@ Item {
         spriteGifFrame: spriteOverlayImage.visible ? spriteOverlayImage.currentFrame
           : (spriteImage ? spriteImage.currentFrame : 0),
         artBg: root.artBackdropOn,
+        overlay: root.overlayEnabled, overlayAuto: root.overlayAuto,
+        overlayCatch: root.overlayCatch,
+        overlayPreset: root.overlayConfig.preset, overlayItems: root.overlayConfig.items,
+        overlayCount: root.overlayCount, overlaySpeed: root.overlaySpeed, overlaySize: root.overlaySize,
+        overlayOpacity: root.overlayOpacity,
         clipPurge: root.clipPurgeCandidates().length, clipSeen: Object.keys(root.clipSeenAt).length, clipPreview: root.clipPreviewSrc,
         pillW: Math.round(pill.width), pillY: Math.round(pill.y),
         wifi: root.wifiLabel, networkStatus: root.networkStatus, ethernet: root.wiredRows,
@@ -3706,8 +3800,8 @@ Item {
     wifiPromptOpen = true
     leaveTimer.stop()
     Qt.callLater(function() {
-      if (wifiPromptEnterprise && wifiIdentityInput) wifiIdentityInput.forceActiveFocus()
-      else if (wifiPasswordInput) wifiPasswordInput.forceActiveFocus()
+      if (wifiPromptEnterprise && settingsMenu && settingsMenu.wifiIdentityField) settingsMenu.wifiIdentityField.forceActiveFocus()
+      else if (settingsMenu && settingsMenu.wifiPasswordField) settingsMenu.wifiPasswordField.forceActiveFocus()
     })
   }
   function closeWifiPrompt() {
@@ -3736,18 +3830,18 @@ Item {
     if (!wifiPromptOpen) return
     wifiPromptBusy = false
     wifiPromptError = strings.t("wifi.connectFailed")
-    Qt.callLater(function() { if (wifiPasswordInput) wifiPasswordInput.forceActiveFocus() })
+    Qt.callLater(function() { if (settingsMenu && settingsMenu.wifiPasswordField) settingsMenu.wifiPasswordField.forceActiveFocus() })
   }
   function submitWifiPrompt() {
     if (wifiPromptBusy || wifiPromptSsid === "") return
     if (wifiPromptEnterprise && wifiPromptIdentity.trim() === "") {
       wifiPromptError = strings.t("wifi.identityRequired")
-      if (wifiIdentityInput) wifiIdentityInput.forceActiveFocus()
+      if (settingsMenu && settingsMenu.wifiIdentityField) settingsMenu.wifiIdentityField.forceActiveFocus()
       return
     }
     if (wifiPromptPassword === "") {
       wifiPromptError = strings.t("wifi.passwordRequired")
-      if (wifiPasswordInput) wifiPasswordInput.forceActiveFocus()
+      if (settingsMenu && settingsMenu.wifiPasswordField) settingsMenu.wifiPasswordField.forceActiveFocus()
       return
     }
     wifiPromptError = ""
@@ -3829,8 +3923,8 @@ Item {
       if (settingsFocus === "clipboard") {
         clipNavIndex = -1
         clipQuery = ""
-        if (clipSearchInput) clipSearchInput.text = ""
-        Qt.callLater(function() { Qt.callLater(function() { if (clipSearchInput) clipSearchInput.forceActiveFocus() }) })
+        if (settingsMenu && settingsMenu.clipSearchField) settingsMenu.clipSearchField.text = ""
+        Qt.callLater(function() { Qt.callLater(function() { if (settingsMenu && settingsMenu.clipSearchField) settingsMenu.clipSearchField.forceActiveFocus() }) })
       }
       if (settingsFocus === "weather") refreshWeather(true)
       else if (settingsFocus === "agents") refreshAgents()
@@ -4499,7 +4593,8 @@ Item {
     var pos = notifNavIndex
     if (pos < 0 || pos >= count) pos = delta > 0 ? -1 : 0
     notifNavIndex = (pos + delta + count) % count
-    if (notifList) {
+    if (settingsMenu && settingsMenu.notifListView) {
+      var notifList = settingsMenu.notifListView
       var top = notifNavIndex * 46
       var bottom = top + 44
       if (top < notifList.contentY) notifList.contentY = top
@@ -4563,7 +4658,8 @@ Item {
     var pos = clipNavIndex
     if (pos < 0 || pos >= count) pos = delta > 0 ? -1 : 0
     clipNavIndex = (pos + delta + count) % count
-    if (clipList) {
+    if (settingsMenu && settingsMenu.clipListView) {
+      var clipList = settingsMenu.clipListView
       var top = clipNavIndex * 46
       var bottom = top + 44
       if (top < clipList.contentY) clipList.contentY = top
@@ -5076,6 +5172,7 @@ Item {
     : settingsFocus === "notifications" ? strings.t("notifications.title")
     : settingsFocus === "clipboard" ? strings.t("clipboard.title")
     : settingsFocus === "timer" ? strings.t("timer.title")
+    : settingsFocus === "overlay" ? strings.t("overlay.title")
     : settingsFocus === "displays" ? strings.t("displays.title")
     : strings.t("battery.title")
   readonly property string settingsGlyph: settingsFocus === "wifi"
@@ -5090,6 +5187,7 @@ Item {
     : settingsFocus === "notifications" ? "󰂚"
     : settingsFocus === "clipboard" ? "󰅌"
     : settingsFocus === "timer" ? "󰅐"
+    : settingsFocus === "overlay" ? "󰖟"
     : settingsFocus === "displays" ? "󰍹"
     : root.batteryGlyph
   readonly property string settingsStatus: settingsFocus === "wifi" ? root.networkStatus
@@ -5107,6 +5205,7 @@ Item {
          : strings.t("clipboard.empty"))
     : settingsFocus === "timer"
       ? (root.timerActive ? root.timerFormat(root.timerRemaining) : strings.t("timer.ready"))
+    : settingsFocus === "overlay" ? root.overlaySummary
     : settingsFocus === "displays"
       ? strings.tn("displays.count", root.monitorCount).arg(root.monitorCount)
     : root.batteryStateLabel + (root.batteryInfo.rate ? " · " + root.batteryReading("rate") : "")
@@ -5347,16 +5446,26 @@ Item {
   property string tipPending: ""
   property var tipItem: null
   property real tipCx: 0
-  function showTip(text, item) { tipItem = item; tipPending = text; tipTimer.restart() }
+  // First tooltip waits so accidental hover doesn't flash it; once the
+  // pointer is already hovering the pill, adjacent tooltips follow instantly.
+  property bool tipWarm: false
+  function presentTip() {
+    if (!root.tipItem) return
+    root.tipCx = root.tipItem.mapToItem(win.contentItem, root.tipItem.width / 2, 0).x
+    root.tipText = root.tipPending
+    root.tipWarm = true
+  }
+  function showTip(text, item) {
+    tipItem = item
+    tipPending = text
+    if (root.tipWarm) root.presentTip()
+    else tipTimer.restart()
+  }
   function hideTip(item) { if (tipItem === item) { tipItem = null; tipTimer.stop(); tipText = "" } }
   Timer {
     id: tipTimer
     interval: 280
-    onTriggered: {
-      if (!root.tipItem) return
-      root.tipCx = root.tipItem.mapToItem(win.contentItem, root.tipItem.width / 2, 0).x
-      root.tipText = root.tipPending
-    }
+    onTriggered: root.presentTip()
   }
   onPageChanged: { tipItem = null; tipText = "" }
   onTakeoverChanged: {
@@ -5862,6 +5971,8 @@ Item {
     if (settingsMenuOpen) {
       if (settingsFocus === "battery" && root.accessoryCount > 0) return maxCardH + 20
       if (settingsFocus === "timer") return maxCardH + 48
+      if (settingsFocus === "overlay")
+        return Math.max(maxCardH + 60, 54 + (settingsMenu ? settingsMenu.overlayPageItem.implicitHeight : 0) + 16)
       if (settingsFocus === "displays") {
         // Header + pill-screen chips + one row per monitor, each 30 tall.
         var displayRows = Math.max(1, monitorCount)
@@ -5882,671 +5993,7 @@ Item {
 
   QsMenuOpener { id: trayMenuOpener; menu: root.trayMenuOwner ? root.trayMenuOwner.menu : null }
 
-  // A tray icon, recolouring symbolic art with the island foreground.
-  component TrayGlyph: Item {
-    id: trayGlyph
-    required property var icon
-    readonly property bool symbolic: root.trayIconSymbolic(icon)
-    Image {
-      id: trayGlyphImage
-      anchors.fill: parent
-      fillMode: Image.PreserveAspectFit
-      sourceSize.width: 28
-      sourceSize.height: 28
-      source: String(trayGlyph.icon || "")
-      visible: !trayGlyph.symbolic
-      layer.enabled: trayGlyph.symbolic
-    }
-    Rectangle {
-      anchors.fill: trayGlyphImage
-      color: root.fg
-      visible: trayGlyph.symbolic
-      layer.enabled: trayGlyph.symbolic
-      layer.effect: MultiEffect {
-        maskEnabled: true
-        maskSource: trayGlyphImage
-        maskThresholdMin: 0.5
-        maskSpreadAtMin: 1.0
-      }
-    }
-  }
-
-  // ---- Shared UI primitives. Inline components keep the card markup small
-  //      without changing how it looks or behaves.
-  component T: Text {
-    textFormat: Text.PlainText
-    font.family: Style.font.family
-    color: root.dim
-    font.pixelSize: 12
-  }
-  component G: Text {
-    textFormat: Text.PlainText
-    font.family: Style.font.family
-    color: root.fg
-    font.pixelSize: 13
-  }
-  component IconBtn: Rectangle {
-    id: btn
-    property string glyph: ""
-    property string tip: ""
-    property color ink: root.fg
-    property int box: 24
-    signal hit()
-    width: box; height: box; radius: box / 2
-    color: area.containsMouse || area.pressed ? root.chip : "transparent"
-    G { anchors.centerIn: parent; text: btn.glyph; color: btn.ink; font.pixelSize: Math.round(btn.box * 0.55) }
-    MouseArea {
-      id: area
-      anchors.fill: parent
-      hoverEnabled: true
-      cursorShape: Qt.PointingHandCursor
-      onEntered: if (btn.tip) root.showTip(btn.tip, btn)
-      onExited: if (btn.tip) root.hideTip(btn)
-      onClicked: btn.hit()
-    }
-  }
-  component RoundChip: Rectangle {
-    id: chipItem
-    property string glyph: ""
-    property string tip: ""
-    property color ink: root.fg
-    property bool active: false
-    property color activeFill: root.chip
-    property int box: 24
-    property int glyphSize: Math.round(box * 0.55)
-    signal hit()
-    width: box; height: box; radius: box / 2
-    color: active ? activeFill : (area.containsMouse ? root.chip : "transparent")
-    scale: area.pressed ? 0.92 : 1
-    Behavior on scale { NumberAnimation { duration: Style.duration(80) } }
-    G { anchors.centerIn: parent; text: chipItem.glyph; color: chipItem.ink; font.pixelSize: chipItem.glyphSize }
-    MouseArea {
-      id: area
-      anchors.fill: parent
-      hoverEnabled: true
-      cursorShape: Qt.PointingHandCursor
-      onEntered: if (chipItem.tip) root.showTip(chipItem.tip, chipItem)
-      onExited: if (chipItem.tip) root.hideTip(chipItem)
-      onClicked: chipItem.hit()
-    }
-  }
-  component SliderRow: Item {
-    id: sliderRow
-    property string glyph: ""
-    property string label: ""
-    property real value: 0
-    property string readout: ""
-    property bool dimmed: false
-    property string tip: ""
-    property bool chevron: false
-    property string panelId: ""
-    property bool live: true
-    property real stepSize: 0.05
-    signal moved(real v)
-    signal released(real v)
-    signal mute()
-    width: parent ? parent.width : 0
-    height: 30
-    // Hovering the row (anywhere on it) and scrolling nudges the slider.
-    // The track itself has its own wheel handling in Ui.PanelSlider.
-    function nudge(dir) {
-      var s = panelSlider
-      var next = Math.max(s.minimum, Math.min(s.maximum, s.liveValue + dir * s.step))
-      if (s.integer) next = Math.round(next)
-      s.liveValue = next
-      if (sliderRow.live) sliderRow.moved(next)
-      else sliderRow.released(next)
-    }
-    G {
-      x: 0; width: 22
-      anchors.verticalCenter: parent.verticalCenter
-      text: sliderRow.glyph
-      color: sliderRow.dimmed ? root.dim : root.fg
-      font.pixelSize: 15
-      MouseArea { anchors.fill: parent; onClicked: sliderRow.mute() }
-    }
-    T { x: 30; width: 108; anchors.verticalCenter: parent.verticalCenter; text: sliderRow.label; elide: Text.ElideRight; color: root.fg }
-    Ui.PanelSlider {
-      id: panelSlider
-      x: 152; width: sliderRow.width - 220
-      anchors.verticalCenter: parent.verticalCenter
-      value: Math.max(0, sliderRow.value)
-      step: sliderRow.stepSize
-      fillColor: root.fg; knobColor: root.fg; trackColor: root.chip
-      onMoved: function(v) { if (sliderRow.live) sliderRow.moved(v) }
-      onReleased: function(v) { if (!sliderRow.live) sliderRow.released(v) }
-      onRightClicked: sliderRow.mute()
-    }
-    T {
-      width: 40; horizontalAlignment: Text.AlignRight
-      anchors { right: parent.right; rightMargin: 30; verticalCenter: parent.verticalCenter }
-      text: sliderRow.readout
-      color: sliderRow.dimmed ? root.dim : root.fg
-    }
-    IconBtn {
-      visible: sliderRow.chevron
-      box: 24
-      anchors { right: parent.right; verticalCenter: parent.verticalCenter }
-      glyph: "󰅂"
-      tip: sliderRow.tip
-      onHit: root.openPanel(sliderRow.panelId)
-    }
-    WheelHandler {
-      acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-      orientation: Qt.Vertical
-      onWheel: function(event) {
-        var dy = event.angleDelta.y
-        if (dy === 0) return
-        event.accepted = true
-        sliderRow.nudge(dy > 0 ? 1 : -1)
-      }
-    }
-  }
-  component MenuRow: Rectangle {
-    id: menuRow
-    required property var rowData
-    property string glyph: ""
-    property string name: ""
-    property string detail: ""
-    property bool connected: false
-    property bool showMenu: true
-    signal activated()
-    signal menu()
-    width: parent ? parent.width : 0
-    height: 25
-    radius: 6
-    color: rowMouse.containsMouse ? root.chip
-      : (menuRow.connected ? Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.06) : "transparent")
-    G { x: 6; width: 18; anchors.verticalCenter: parent.verticalCenter; text: menuRow.glyph; color: menuRow.connected ? root.fg : root.dim }
-    T {
-      x: 30; width: menuRow.width - 128
-      anchors.verticalCenter: parent.verticalCenter
-      text: menuRow.name; elide: Text.ElideRight
-      color: menuRow.connected ? root.fg : root.dim
-      font.pixelSize: 11
-    }
-    T {
-      anchors { right: parent.right; rightMargin: menuRow.showMenu ? 28 : 14; verticalCenter: parent.verticalCenter }
-      text: menuRow.detail
-      font.pixelSize: 9
-    }
-    MouseArea {
-      id: rowMouse
-      anchors.fill: parent
-      hoverEnabled: true
-      acceptedButtons: Qt.LeftButton | Qt.RightButton
-      onClicked: function(mouse) { if (mouse.button === Qt.RightButton) menuRow.menu(); else menuRow.activated() }
-    }
-    IconBtn {
-      visible: menuRow.showMenu
-      box: 20
-      anchors { right: parent.right; rightMargin: 2; verticalCenter: parent.verticalCenter }
-      glyph: "⋯"
-      ink: root.dim
-      onHit: menuRow.menu()
-    }
-  }
-  // Menu lists scroll with the wheel when they overflow. The handler is
-  // disabled for a list that fits, so the wheel falls through to menu
-  // navigation instead of being swallowed by a list that cannot move.
-  component ListFlickable: Flickable {
-    id: listFlick
-    contentWidth: width
-    clip: true
-    boundsBehavior: Flickable.StopAtBounds
-    flickableDirection: Flickable.VerticalFlick
-    interactive: contentHeight > height
-    WheelHandler {
-      acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-      orientation: Qt.Vertical
-      enabled: listFlick.contentHeight > listFlick.height
-        && !root.settingsContextOpen && !root.wifiPromptOpen
-      onWheel: function(event) {
-        var step = event.pixelDelta && event.pixelDelta.y !== 0
-          ? event.pixelDelta.y : event.angleDelta.y * 0.5
-        if (step === 0) return
-        event.accepted = true
-        var maxY = Math.max(0, listFlick.contentHeight - listFlick.height)
-        var nextY = Math.max(0, Math.min(maxY, listFlick.contentY - step))
-        if (nextY === listFlick.contentY) return
-        if (listFlick.moving) listFlick.cancelFlick()
-        listFlick.contentY = nextY
-      }
-    }
-  }
-  // Picture-in-picture overlay: ScreencopyView mirrors the player's whole
-  // window live into a small always-on-top box, so a playing video stays
-  // visible while working in other windows. The hover controls switch
-  // the box between Move mode (dragging repositions it) and Frame mode
-  // (dragging selects the exact region to show instead; right-drag or
-  // Alt-drag frames in either mode) — for a browser window, just the
-  // video area. Clicking the box toggles playback; the corner buttons
-  // focus the real window or dismiss it.
-  //
-  // The box mirrors whatever texture the compositor holds for the source
-  // window. A player that stops presenting while its window sits on
-  // another workspace — Qt players such as Media Viewer do — therefore
-  // stays frozen on its last frame there; that pause is in the app, not
-  // the capture. Players that keep presenting while hidden (mpv,
-  // browsers) stream into the box from any workspace.
-  component PipWindow: PanelWindow {
-    id: pipShell
-    property bool active: false
-    property var sourceToplevel: null
-    property bool isMedia: false
-    property string placeholderArt: ""
-    property string placeholderText: ""
-    property string focusTip: "Show window"
-    property real defaultOffsetX: 16
-    property real defaultOffsetY: 56
-    signal closeRequested()
-    signal activateRequested()
-    signal toggleMediaRequested()
-    signal previousMediaRequested()
-    signal nextMediaRequested()
-
-    // The region of the window shown in the box, as fractions of
-    // the window. It starts as the whole window; right-dragging (or
-    // Alt-dragging) on the box selects the exact region to show instead.
-    // Switching to another source window drops the manual selection.
-    // What a plain left-drag on the box does: "move" repositions the box,
-    // "frame" selects the region to show. Switched by the corner buttons,
-    // so trackpads never need right-drag or Alt chords. Right-drag and
-    // Alt-drag always frame, in either mode.
-    property string pipMode: "move"
-    // Resizing the captured window kills its toplevel-export session: the
-    // view stops and falls back to the placeholder. Cycling the capture
-    // source through null renegotiates the session at the new size. One
-    // layout change can kill several sessions in a row (a cover window
-    // opening, then closing, resizes the source twice), and a stop that
-    // lands while the box is inactive must not be the last retry — so a
-    // watchdog keeps cycling the capture until frames arrive again,
-    // instead of trusting a single restart attempt to stick.
-    property bool pipCapturing: true
-    property bool pipRestartPending: false
-    Timer {
-      id: recaptureTimer
-      interval: 150
-      repeat: false
-      onTriggered: {
-        pipShell.pipRestartPending = false
-        if (!pipShell.sourceToplevel) {
-          // The box hid while this restart was queued; capturing now would
-          // only warn about a missing source. A new source re-arms the
-          // capture through onSourceToplevelChanged.
-          return
-        }
-        pipShell.pipCapturing = true
-        try { pipView.captureFrame() } catch (e) {}
-      }
-    }
-    function restartPipCapture() {
-      if (!pipShell.active || pipShell.pipRestartPending) return
-      pipShell.pipRestartPending = true
-      pipShell.pipCapturing = false
-      recaptureTimer.restart()
-    }
-    Timer {
-      id: pipWatchdog
-      interval: 800
-      repeat: true
-      running: pipShell.active && !pipView.hasContent && !pipShell.pipRestartPending
-      onTriggered: pipShell.restartPipCapture()
-    }
-    onActiveChanged: if (active) restartPipCapture()
-    property bool pipManual: false
-    property real manX: 0
-    property real manY: 0
-    property real manW: 1
-    property real manH: 1
-    readonly property var pipCrop: pipShell.pipManual
-      ? ({ x: pipShell.manX, y: pipShell.manY, w: pipShell.manW, h: pipShell.manH })
-      : ({ x: 0, y: 0, w: 1, h: 1 })
-    onSourceToplevelChanged: {
-      pipShell.pipManual = false
-      if (pipShell.active) pipShell.restartPipCapture()
-    }
-    readonly property bool pipCropped: pipCrop.x > 0.001 || pipCrop.y > 0.001
-      || pipCrop.w < 0.999 || pipCrop.h < 0.999
-    readonly property real pipAsp: pipView.sourceSize.width > 0
-      ? (pipShell.pipCrop.w * pipView.sourceSize.width)
-        / Math.max(1, pipShell.pipCrop.h * pipView.sourceSize.height)
-      : 16 / 9
-    property real userW: 0
-    readonly property real pipW: {
-      var asp = pipShell.pipAsp
-      var w = pipShell.userW > 0 ? pipShell.userW : Math.min(420, 320 * asp)
-      w = Math.max(180, Math.min(800, w))
-      if (w / asp > 560) w = 560 * asp
-      return w
-    }
-    readonly property real pipH: pipShell.pipW / pipShell.pipAsp
-    // Free placement: -1 keeps the default bottom-right corner; dragging
-    // the box sets an explicit position on its screen.
-    property real posX: -1
-    property real posY: -1
-    // The box lives on the screen showing its source window, so a video
-    // playing on the second display keeps its PiP there instead of
-    // floating over the primary one. A window on no screen yet (starting
-    // up, or reporting geometry late) falls back to the island's screen.
-    readonly property var targetScreen: {
-      var list = sourceToplevel && sourceToplevel.screens ? sourceToplevel.screens : []
-      for (var i = 0; i < list.length; i++)
-        if (ScreenModel.isReal(list[i])) return list[i]
-      return root.islandScreen
-    }
-    screen: pipShell.targetScreen
-    readonly property real screenW: pipShell.screen && pipShell.screen.width > 0 ? pipShell.screen.width : 1366
-    readonly property real screenH: pipShell.screen && pipShell.screen.height > 0 ? pipShell.screen.height : 768
-    // A dragged position is clamped into whichever screen the box is on
-    // now, so a window moving to a smaller display cannot strand it off
-    // the edge.
-    readonly property real effX: pipShell.posX >= 0
-      ? Math.max(0, Math.min(pipShell.posX, pipShell.screenW - pipShell.pipW))
-      : Math.max(0, pipShell.screenW - pipShell.pipW - pipShell.defaultOffsetX)
-    readonly property real effY: pipShell.posY >= 0
-      ? Math.max(0, Math.min(pipShell.posY, pipShell.screenH - pipShell.pipH))
-      : Math.max(0, pipShell.screenH - pipShell.pipH - pipShell.defaultOffsetY)
-    anchors { top: true; left: true }
-    margins { left: pipShell.effX; top: pipShell.effY }
-    implicitWidth: pipShell.pipW
-    implicitHeight: pipShell.pipH
-    visible: pipShell.active
-    color: "transparent"
-    exclusionMode: ExclusionMode.Ignore
-    // Overlay, not Top: a fullscreen window covers the Top layer, which
-    // would hide the box exactly while the user is watching video or has
-    // another app fullscreen — the moments PiP is wanted.
-    WlrLayershell.layer: WlrLayer.Overlay
-    WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
-    mask: Region { item: pipBox }
-
-    Rectangle {
-      id: pipBox
-      anchors.fill: parent
-      radius: 12
-      color: "#000000"
-      clip: true
-      border.width: 1
-      border.color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.18)
-
-      // Hover tracked at the box level, not via pipMouse.containsMouse:
-      // the corner buttons' own MouseAreas would steal the hover from the
-      // box's MouseArea underneath them and make the controls flicker.
-      HoverHandler {
-        id: pipHover
-        Component.onCompleted: parent = pipShell.contentItem
-      }
-
-      ScreencopyView {
-        id: pipView
-        x: -pipShell.pipCrop.x * width
-        y: -pipShell.pipCrop.y * height
-        width: pipBox.width / pipShell.pipCrop.w
-        height: pipBox.height / pipShell.pipCrop.h
-        live: pipShell.active
-        paintCursor: false
-        captureSource: pipShell.pipCapturing ? pipShell.sourceToplevel : null
-        constraintSize: pipShell.pipCropped ? Qt.size(1280, 1280) : Qt.size(640, 640)
-        onStopped: pipShell.restartPipCapture()
-        onHasContentChanged: if (!hasContent) pipShell.restartPipCapture()
-      }
-      // Placeholder until the window produces frames (for example
-      // while it sits on another workspace): the track art keeps the box
-      // meaningful, with the title when there is no art.
-      Item {
-        anchors.fill: parent
-        visible: !pipView.hasContent
-        Image {
-          id: pipArt
-          anchors.fill: parent
-          source: pipShell.placeholderArt
-          fillMode: Image.PreserveAspectCrop
-          asynchronous: true
-          visible: status === Image.Ready
-        }
-        T {
-          anchors.centerIn: parent
-          width: parent.width - 32
-          horizontalAlignment: Text.AlignHCenter
-          elide: Text.ElideRight
-          visible: !pipArt.visible
-          text: pipShell.placeholderText
-          color: root.fg
-          font.pixelSize: 12
-        }
-      }
-      Rectangle {
-        id: pipSel
-        visible: pipMouse.framing
-        x: Math.min(pipMouse.pressX, pipMouse.mouseX)
-        y: Math.min(pipMouse.pressY, pipMouse.mouseY)
-        width: Math.abs(pipMouse.mouseX - pipMouse.pressX)
-        height: Math.abs(pipMouse.mouseY - pipMouse.pressY)
-        color: Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.18)
-        border.width: 1.5
-        border.color: root.accent
-      }
-      MouseArea {
-        id: pipMouse
-        anchors.fill: parent
-        hoverEnabled: true
-        acceptedButtons: Qt.LeftButton | Qt.RightButton
-        property real pressX: 0
-        property real pressY: 0
-        property real startX: 0
-        property real startY: 0
-        property real baseX: 0
-        property real baseY: 0
-        property real baseW: 1
-        property real baseH: 1
-        property int pressButton: Qt.NoButton
-        property bool moving: false
-        property bool framing: false
-        property bool frameArmed: false
-        cursorShape: framing ? Qt.CrossCursor
-          : (moving ? Qt.SizeAllCursor
-          : (pipShell.pipMode === "frame" ? Qt.CrossCursor : Qt.PointingHandCursor))
-        onPressed: function(mouse) {
-          pressX = mouse.x; pressY = mouse.y
-          pressButton = mouse.button
-          startX = pipShell.effX; startY = pipShell.effY
-          var c = pipShell.pipCrop
-          baseX = c.x; baseY = c.y; baseW = c.w; baseH = c.h
-          frameArmed = mouse.button === Qt.RightButton
-            || (mouse.button === Qt.LeftButton
-              && ((mouse.modifiers & Qt.AltModifier) !== 0 || pipShell.pipMode === "frame"))
-          framing = false
-          moving = false
-        }
-        onPositionChanged: function(mouse) {
-          if (!pressed) return
-          if (frameArmed) {
-            if (Math.abs(mouse.x - pressX) + Math.abs(mouse.y - pressY) > 6)
-              framing = true
-            return
-          }
-          if (!moving && pressButton === Qt.LeftButton
-              && Math.abs(mouse.x - pressX) + Math.abs(mouse.y - pressY) > 6)
-            moving = true
-          if (!moving) return
-          pipShell.posX = Math.max(0, Math.min(Math.max(0, pipShell.screenW - pipShell.pipW),
-            startX + mouse.x - pressX))
-          pipShell.posY = Math.max(0, Math.min(Math.max(0, pipShell.screenH - pipShell.pipH),
-            startY + mouse.y - pressY))
-        }
-        onReleased: function(mouse) {
-          if (framing) {
-            var x0 = Math.max(0, Math.min(width, Math.min(pressX, mouse.x)))
-            var x1 = Math.max(0, Math.min(width, Math.max(pressX, mouse.x)))
-            var y0 = Math.max(0, Math.min(height, Math.min(pressY, mouse.y)))
-            var y1 = Math.max(0, Math.min(height, Math.max(pressY, mouse.y)))
-            if (x1 - x0 > 24 && y1 - y0 > 24) {
-              pipShell.manX = baseX + (x0 / width) * baseW
-              pipShell.manY = baseY + (y0 / height) * baseH
-              pipShell.manW = Math.max(0.04, ((x1 - x0) / width) * baseW)
-              pipShell.manH = Math.max(0.04, ((y1 - y0) / height) * baseH)
-              pipShell.pipManual = true
-            }
-          } else if (!moving && pressButton === Qt.LeftButton) {
-            if (pipShell.isMedia) pipShell.toggleMediaRequested()
-            else pipShell.activateRequested()
-          }
-          framing = false
-          moving = false
-          frameArmed = false
-        }
-        onCanceled: {
-          framing = false
-          moving = false
-          frameArmed = false
-        }
-      }
-      WheelHandler {
-        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-        orientation: Qt.Vertical
-        onWheel: function(event) {
-          var dy = event.angleDelta.y
-          if (dy === 0) return
-          event.accepted = true
-          var base = pipShell.userW > 0 ? pipShell.userW : pipShell.pipW
-          pipShell.userW = Math.max(180, Math.min(800, base + dy * 0.25))
-        }
-      }
-      Row {
-        visible: pipShell.isMedia && root.player && root.player.canControl
-          && (pipHover.hovered || pipMouse.containsMouse) && !pipMouse.moving && !pipMouse.framing
-        anchors.centerIn: parent
-        spacing: 8
-        IconBtn {
-          box: 36
-          glyph: "󰒮"
-          ink: "#ffffff"
-          tip: "Previous"
-          onHit: pipShell.previousMediaRequested()
-        }
-        IconBtn {
-          box: 44
-          glyph: root.playing ? "󰏤" : "󰐊"
-          ink: "#ffffff"
-          tip: root.playing ? "Pause" : "Play"
-          onHit: pipShell.toggleMediaRequested()
-        }
-        IconBtn {
-          box: 36
-          glyph: "󰒭"
-          ink: "#ffffff"
-          tip: "Next"
-          onHit: pipShell.nextMediaRequested()
-        }
-      }
-      Rectangle {
-        visible: (pipHover.hovered || pipMouse.containsMouse) && !pipMouse.moving && !pipMouse.framing
-        anchors { left: parent.left; bottom: parent.bottom; margins: 8 }
-        width: pipHint.implicitWidth + 16; height: 22; radius: 6
-        color: Qt.rgba(0, 0, 0, 0.55)
-        T {
-          id: pipHint
-          anchors.centerIn: parent
-          text: pipShell.pipMode === "frame"
-            ? (pipShell.isMedia ? "Drag to frame the video" : "Drag to frame region")
-            : "Drag to move the box"
-          color: "#ffffff"
-          font.pixelSize: 10
-        }
-      }
-      Row {
-        visible: (pipHover.hovered || pipMouse.containsMouse) && !pipMouse.moving && !pipMouse.framing
-        anchors { top: parent.top; right: parent.right; margins: 8 }
-        spacing: 8
-        RoundChip {
-          box: 28
-          glyph: "󰆾"
-          tip: "Move mode: drag the box"
-          active: pipShell.pipMode === "move"
-          activeFill: Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.35)
-          ink: pipShell.pipMode === "move" ? root.accent : "#ffffff"
-          onHit: pipShell.pipMode = "move"
-        }
-        RoundChip {
-          box: 28
-          glyph: "󰆞"
-          tip: "Frame mode: drag to select a region"
-          active: pipShell.pipMode === "frame"
-          activeFill: Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.35)
-          ink: pipShell.pipMode === "frame" ? root.accent : "#ffffff"
-          onHit: pipShell.pipMode = "frame"
-        }
-        IconBtn {
-          visible: pipShell.pipManual
-          box: 28
-          glyph: "󰊔"
-          ink: "#ffffff"
-          tip: "Show whole window"
-          onHit: pipShell.pipManual = false
-        }
-        IconBtn {
-          box: 28
-          glyph: "󰊓"
-          ink: "#ffffff"
-          tip: pipShell.focusTip
-          onHit: pipShell.activateRequested()
-        }
-        IconBtn {
-          box: 28
-          glyph: "󰅖"
-          ink: "#ffffff"
-          tip: "Close picture-in-picture"
-          onHit: pipShell.closeRequested()
-        }
-      }
-      // Resize grip in the top-left corner; the bottom-right corner stays
-      // fixed while dragging. Scrolling on the box also sets the width;
-      // height follows the video aspect. Double-clicking resets the size
-      // and position to the automatic bottom-right default.
-      Item {
-        visible: !pipMouse.moving && !pipMouse.framing && (pipHover.hovered || pipMouse.containsMouse || pipResize.containsMouse)
-        x: 7; y: 7; width: 16; height: 16
-        opacity: 0.85
-        Rectangle { x: 0; y: 0; width: 14; height: 2; color: "#ffffff" }
-        Rectangle { x: 0; y: 0; width: 2; height: 14; color: "#ffffff" }
-        Rectangle { x: 5; y: 5; width: 9; height: 2; color: "#ffffff" }
-        Rectangle { x: 5; y: 5; width: 2; height: 9; color: "#ffffff" }
-      }
-      MouseArea {
-        id: pipResize
-        x: 0; y: 0; width: 30; height: 30
-        hoverEnabled: true
-        cursorShape: Qt.SizeBDiagCursor
-        property real dragX: 0
-        property real dragW: 0
-        property real dragRight: 0
-        property real dragBottom: 0
-        onPressed: function(mouse) {
-          dragX = mouse.x
-          dragW = pipShell.userW > 0 ? pipShell.userW : pipShell.pipW
-          dragRight = pipShell.effX + pipShell.pipW
-          dragBottom = pipShell.effY + pipShell.pipH
-          pipShell.posX = pipShell.effX
-          pipShell.posY = pipShell.effY
-        }
-        onPositionChanged: function(mouse) {
-          if (!pressed) return
-          var w = Math.max(180, Math.min(800, dragW + (dragX - mouse.x)))
-          if (w / pipShell.pipAsp > 560) w = 560 * pipShell.pipAsp
-          pipShell.userW = w
-          pipShell.posX = Math.max(0, dragRight - w)
-          pipShell.posY = Math.max(0, dragBottom - w / pipShell.pipAsp)
-        }
-        onDoubleClicked: {
-          pipShell.userW = 0
-          pipShell.posX = -1
-          pipShell.posY = -1
-        }
-      }
-    }
-  }
-  PipWindow {
+  PipWindow { host: root;
     id: pipWin
     active: root.pipWindowOn
     sourceToplevel: root.pipToplevel
@@ -6564,7 +6011,7 @@ Item {
   Variants {
     model: root.appPipAddresses
     delegate: Component {
-      PipWindow {
+      PipWindow { host: root;
         required property var modelData
         readonly property string winAddr: String(modelData || "")
         readonly property int slotIndex: Math.max(0, root.appPipAddresses.indexOf(winAddr))
@@ -6579,6 +6026,15 @@ Item {
         WlrLayershell.namespace: "maestro-island-app-pip-" + winAddr
         onActivateRequested: if (targetToplevel) targetToplevel.activate()
         onCloseRequested: root.closeAppPip(winAddr)
+      }
+    }
+  }
+  Variants {
+    model: root.overlayEnabled ? Quickshell.screens : []
+    delegate: Component {
+      SeasonalOverlayWindow { host: root;
+        required property var modelData
+        overlayScreen: modelData
       }
     }
   }
@@ -6645,7 +6101,7 @@ Item {
             if (entry) { root.activateNotification(entry); event.accepted = true }
           }
         } else if (root.settingsMenuOpen && root.settingsFocus === "clipboard"
-                   && !(clipSearchInput && clipSearchInput.activeFocus)) {
+                   && !(settingsMenu && settingsMenu.clipSearchField && settingsMenu.clipSearchField.activeFocus)) {
           if (event.key === Qt.Key_Down) { root.clipNavMove(1); event.accepted = true }
           else if (event.key === Qt.Key_Up) { root.clipNavMove(-1); event.accepted = true }
           else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
@@ -6765,6 +6221,7 @@ Item {
         width: parent.width + 80; height: parent.height + 80
         opacity: root.surfaceOpacity
         visible: opacity > 0.001
+        Behavior on opacity { NumberAnimation { duration: Style.duration(140); easing.type: Easing.OutCubic } }
         layer.enabled: true
         layer.effect: MultiEffect {
           maskEnabled: true
@@ -6984,15 +6441,15 @@ Item {
               }
             }
           }
-          T { text: Qt.formatTime(clock.date, "h:mm AP"); color: root.fg; font: pill.baseFont; anchors.verticalCenter: parent.verticalCenter }
-          T {
+          T { host: root; text: Qt.formatTime(clock.date, "h:mm AP"); color: root.fg; font: pill.baseFont; anchors.verticalCenter: parent.verticalCenter }
+          T { host: root;
             visible: root.hasMedia
             width: 90
             text: root.hasMedia ? root.player.trackTitle : ""
             elide: Text.ElideRight
             anchors.verticalCenter: parent.verticalCenter
           }
-          T {
+          T { host: root;
             visible: root.timerActive
             text: root.timerFormat(root.timerRemaining)
             color: root.timerRunning
@@ -7002,7 +6459,7 @@ Item {
           }
           Repeater {
             model: root.privacyItems.filter(function(i) { return i.on })
-            delegate: G {
+            delegate: G { host: root;
               required property var modelData
               text: modelData.glyph
               color: modelData.tint
@@ -7011,7 +6468,7 @@ Item {
           }
           Repeater {
             model: root.statusItems.filter(function(i) { return i.on })
-            delegate: G {
+            delegate: G { host: root;
               required property var modelData
               text: modelData.glyph
               color: modelData.urgent ? root.urgent : root.dim
@@ -7067,7 +6524,7 @@ Item {
           Rectangle {
             width: 36; height: 36; radius: 10; color: root.chip
             anchors.verticalCenter: parent.verticalCenter
-            T {
+            T { host: root;
               visible: root.notificationIconSource === ""
               anchors.centerIn: parent
               text: root.tAppName ? root.tAppName.charAt(0).toUpperCase() : "󰂚"
@@ -7087,19 +6544,19 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             width: parent.width - 100
             spacing: 1
-            T {
+            T { host: root;
               width: parent.width
               text: root.tTitle; elide: Text.ElideRight
               color: root.fg; font.pixelSize: 14; font.bold: true
             }
-            T {
+            T { host: root;
               width: parent.width
               text: root.tBody; elide: Text.ElideRight
               font.pixelSize: 12
             }
             TapHandler { onTapped: root.dismissNotification() }
           }
-          IconBtn {
+          IconBtn { host: root;
             glyph: "󰅖"
             ink: root.dim
             box: 28
@@ -7127,7 +6584,7 @@ Item {
               asynchronous: true
               visible: status === Image.Ready && String(source || "").length > 0
             }
-            G {
+            G { host: root;
               anchors.centerIn: parent
               visible: !shotThumb.visible
               text: "󰹑"
@@ -7138,19 +6595,19 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             width: parent.width - 100
             spacing: 1
-            T {
+            T { host: root;
               width: parent.width
               text: root.tTitle; elide: Text.ElideRight
               color: root.fg; font.pixelSize: 14; font.bold: true
             }
-            T {
+            T { host: root;
               width: parent.width
               text: root.tBody; elide: Text.ElideRight
               font.pixelSize: 12
             }
             TapHandler { onTapped: root.openLastScreenshot() }
           }
-          IconBtn {
+          IconBtn { host: root;
             glyph: "󰅖"
             ink: root.dim
             box: 28
@@ -7166,7 +6623,7 @@ Item {
           opacity: root.takeover === "timer" ? 1 : 0
           visible: opacity > 0
           Behavior on opacity { NumberAnimation { duration: Style.duration(100) } }
-          G {
+          G { host: root;
             text: "󰅐"
             color: root.accent
             font.pixelSize: 18
@@ -7175,11 +6632,11 @@ Item {
           Column {
             anchors.verticalCenter: parent.verticalCenter
             spacing: 0
-            T {
+            T { host: root;
               text: root.tTitle
               color: root.fg; font.pixelSize: 14; font.bold: true
             }
-            T {
+            T { host: root;
               text: root.tBody
               font.pixelSize: 11
             }
@@ -7251,7 +6708,7 @@ Item {
             id: lyricOverlayLines
             width: parent.width
             spacing: 2
-            T {
+            T { host: root;
               width: parent.width
               horizontalAlignment: Text.AlignHCenter
               wrapMode: Text.WrapAtWordBoundaryOrAnywhere
@@ -7259,7 +6716,7 @@ Item {
                 ? root.lyrics.lines[root.lyricIndex].text : ""
               color: root.fg; font.pixelSize: 15; font.bold: true
             }
-            T {
+            T { host: root;
               width: parent.width
               horizontalAlignment: Text.AlignHCenter
               wrapMode: Text.WrapAtWordBoundaryOrAnywhere
@@ -7308,7 +6765,7 @@ Item {
           opacity: root.takeover === "volume" || root.takeover === "brightness" ? 1 : 0
           visible: opacity > 0
           Behavior on opacity { NumberAnimation { duration: Style.duration(120) } }
-          G { width: 24; anchors.verticalCenter: parent.verticalCenter; text: root.tIcon; font.pixelSize: 20 }
+          G { host: root; width: 24; anchors.verticalCenter: parent.verticalCenter; text: root.tIcon; font.pixelSize: 20 }
           Rectangle {
             width: parent.width - 24 - 48 - 24; height: 6; radius: 3
             anchors.verticalCenter: parent.verticalCenter
@@ -7319,7 +6776,7 @@ Item {
               Behavior on width { NumberAnimation { duration: Style.duration(100); easing.type: Easing.OutCubic } }
             }
           }
-          T {
+          T { host: root;
             width: 48
             anchors.verticalCenter: parent.verticalCenter
             horizontalAlignment: Text.AlignRight
@@ -7334,13 +6791,13 @@ Item {
           opacity: root.takeover === "workspace" || root.takeover === "caps" ? 1 : 0
           visible: opacity > 0
           Behavior on opacity { NumberAnimation { duration: Style.duration(100) } }
-          G {
+          G { host: root;
             text: root.tIcon
             color: root.takeover === "caps" ? root.accent : root.dim
             font.pixelSize: 18
             anchors.verticalCenter: parent.verticalCenter
           }
-          T {
+          T { host: root;
             text: root.tTitle
             color: root.fg
             font.pixelSize: root.takeover === "caps" ? 15 : 22; font.bold: true
@@ -7427,12 +6884,12 @@ Item {
             Column {
               anchors.verticalCenter: parent.verticalCenter
               spacing: 1
-              T {
+              T { host: root;
                 text: root.takeover === "charging" ? root.chargeTitle : strings.t("battery.onBattery")
                 color: root.takeover === "charging" ? root.green : root.fg
                 font.pixelSize: 15; font.bold: true
               }
-              T { text: root.powerSubtitle }
+              T { host: root; text: root.powerSubtitle }
             }
           }
         }
@@ -7457,13 +6914,13 @@ Item {
           Column {
             anchors { left: art.right; leftMargin: 14; right: parent.right; rightMargin: 112; top: parent.top }
             spacing: 2
-            T {
+            T { host: root;
               width: parent.width
               text: root.hasMedia ? root.player.trackTitle : ""
               elide: Text.ElideRight
               color: root.fg; font.pixelSize: 15; font.bold: true
             }
-            T {
+            T { host: root;
               width: parent.width
               text: root.hasMedia ? (root.player.trackArtist || root.mediaPlayerName) : ""
               elide: Text.ElideRight
@@ -7474,7 +6931,7 @@ Item {
             spacing: 22
             Repeater {
               model: ["prev", "toggle", "next", "repeat", "pip"]
-              delegate: G {
+              delegate: G { host: root;
                 required property string modelData
                 visible: modelData === "pip"
                   || (root.player && (root.player.canControl || root.player === mpvPlayer))
@@ -7527,13 +6984,13 @@ Item {
             anchors { right: parent.right; top: parent.top; topMargin: 30 }
             width: Math.max(miniTime.implicitWidth, miniDate.implicitWidth)
             height: miniTime.implicitHeight + miniDate.implicitHeight + 1
-            T {
+            T { host: root;
               id: miniTime
               anchors { right: parent.right; top: parent.top }
               text: Qt.formatTime(clock.date, "h:mm AP")
               color: root.fg; font.pixelSize: 15; font.bold: true
             }
-            T {
+            T { host: root;
               id: miniDate
               anchors { right: parent.right; top: miniTime.bottom; topMargin: 1 }
               text: Qt.formatDate(clock.date, "ddd, d MMM")
@@ -7548,12 +7005,12 @@ Item {
           opacity: view.card0 && root.hasMedia && root.len > 0 ? 1 : 0
           visible: opacity > 0
           Behavior on opacity { NumberAnimation { duration: Style.duration(160) } }
-          T {
+          T { host: root;
             id: posText
             anchors.verticalCenter: parent.verticalCenter
             text: root.fmt(root.pos); font.pixelSize: 10
           }
-          T {
+          T { host: root;
             id: lenText
             anchors { right: parent.right; verticalCenter: parent.verticalCenter }
             text: root.fmt(root.len); font.pixelSize: 10
@@ -7593,12 +7050,12 @@ Item {
           opacity: view.card0 && !root.hasMedia ? 1 : 0
           visible: opacity > 0
           Behavior on opacity { NumberAnimation { duration: Style.duration(160) } }
-          T {
+          T { host: root;
             anchors.horizontalCenter: parent.horizontalCenter
             text: Qt.formatTime(clock.date, "h:mm:ss AP")
             color: root.fg; font.pixelSize: 26; font.bold: true
           }
-          T {
+          T { host: root;
             anchors.horizontalCenter: parent.horizontalCenter
             text: Qt.formatDate(clock.date, "dddd, d MMMM")
             font.pixelSize: 13
@@ -7618,7 +7075,7 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             Repeater {
               model: root.statusItems
-              delegate: RoundChip {
+              delegate: RoundChip { host: root;
                 required property var modelData
                 box: 24
                 glyph: modelData.glyph
@@ -7634,7 +7091,7 @@ Item {
           Row {
             anchors { right: parent.right; verticalCenter: parent.verticalCenter }
             spacing: 4
-            RoundChip {
+            RoundChip { host: root;
               box: 24
               glyph: root.weatherReport ? root.weatherReport.glyph : "󰖐"
               tip: root.weatherReport
@@ -7642,19 +7099,19 @@ Item {
                 : strings.t("weather.title")
               onHit: root.toggleSettingsMenu("weather")
             }
-            T {
+            T { host: root;
               visible: root.weatherEnabled && root.weather !== ""
               text: root.weather
               font.pixelSize: 10
               anchors.verticalCenter: parent.verticalCenter
             }
-            RoundChip {
+            RoundChip { host: root;
               box: 24
               glyph: "󰥔"
               tip: strings.t("clocks.title")
               onHit: root.toggleSettingsMenu("clocks")
             }
-            RoundChip {
+            RoundChip { host: root;
               box: 24
               glyph: "󱚣"
               ink: root.agentsAlert ? root.urgent : root.fg
@@ -7663,7 +7120,7 @@ Item {
               tip: strings.t("agents.title") + (root.agentsAlert ? " · " + strings.t("agents.nearLimit") : "")
               onHit: root.toggleSettingsMenu("agents")
             }
-            RoundChip {
+            RoundChip { host: root;
               box: 24
               glyph: "󰂚"
               ink: root.notifUnread > 0 ? root.urgent : root.fg
@@ -7675,14 +7132,14 @@ Item {
                    : "")
               onHit: root.toggleSettingsMenu("notifications")
             }
-            T {
+            T { host: root;
               visible: root.notifUnread > 0
               text: root.notifUnread > 9 ? "9+" : String(root.notifUnread)
               color: root.urgent
               font.pixelSize: 10; font.bold: true
               anchors.verticalCenter: parent.verticalCenter
             }
-            RoundChip {
+            RoundChip { host: root;
               box: 24
               glyph: "󰅐"
               ink: root.timerRunning ? root.fg : root.dim
@@ -7692,14 +7149,24 @@ Item {
                 + (root.timerActive ? " · " + root.timerFormat(root.timerRemaining) : "")
               onHit: root.toggleSettingsMenu("timer")
             }
-            T {
+            T { host: root;
               visible: root.timerActive
               text: root.timerFormat(root.timerRemaining)
               color: root.timerRunning ? root.fg : root.dim
               font.pixelSize: 10; font.bold: true
               anchors.verticalCenter: parent.verticalCenter
             }
-            RoundChip {
+            RoundChip { host: root;
+              box: 24
+              glyph: "󰧾"
+              ink: root.overlayEnabled ? root.fg : root.dim
+              active: root.overlayEnabled
+              activeFill: root.chip
+              tip: strings.t("overlay.title")
+                + " · " + (root.overlayEnabled ? strings.t("overlay.enabled") : strings.t("overlay.disabled"))
+              onHit: root.toggleSettingsMenu("overlay")
+            }
+            RoundChip { host: root;
               visible: root.monitorCount > 1
               box: 24
               glyph: "󰍹"
@@ -7712,2586 +7179,12 @@ Item {
         }
 
         // ================= Page 1: controls =================
-        Column {
-          x: 16; y: 14; width: parent.width - 32
-          spacing: 6
-          opacity: view.card1 ? 1 : 0
-          visible: opacity > 0
-          Behavior on opacity { NumberAnimation { duration: Style.duration(160) } }
-
-          SliderRow {
-            glyph: root.volGlyph()
-            label: "Output"
-            value: Math.max(0, root.vol)
-            readout: root.muted ? "Muted" : Math.round(Math.max(0, root.vol) * 100) + "%"
-            dimmed: root.muted
-            chevron: root.hasBarEntry("omarchy.audio")
-            tip: "Open audio panel"
-            panelId: "omarchy.audio"
-            onMoved: function(v) { if (root.sink && root.sink.audio) root.sink.audio.volume = v }
-            onMute: root.toggleMute()
-          }
-
-          Column {
-            visible: root.audioSinks.length > 0
-            width: parent.width
-            spacing: 2
-            Repeater {
-              model: root.audioSinks
-              delegate: Item {
-                required property var modelData
-                readonly property bool isDefault: Pipewire.defaultAudioSink !== null
-                  && Pipewire.defaultAudioSink.id === modelData.id
-                width: parent.width; height: 24
-                Rectangle {
-                  anchors.fill: parent
-                  radius: 6
-                  color: sinkRowMouse.containsMouse ? root.chip : "transparent"
-                }
-                G {
-                  x: 2; width: 18
-                  anchors.verticalCenter: parent.verticalCenter
-                  horizontalAlignment: Text.AlignHCenter
-                  text: isDefault ? "󰄬" : ""
-                  color: root.fg; font.pixelSize: 11
-                }
-                G {
-                  x: 22; width: 18
-                  anchors.verticalCenter: parent.verticalCenter
-                  horizontalAlignment: Text.AlignHCenter
-                  text: "󰕾"
-                  color: isDefault ? root.fg : root.dim
-                  font.pixelSize: 13
-                }
-                T {
-                  x: 44; width: parent.width - 44 - 52
-                  anchors.verticalCenter: parent.verticalCenter
-                  text: String(modelData.description || modelData.nickname || modelData.name || "")
-                  elide: Text.ElideRight
-                  color: isDefault ? root.fg : root.dim
-                }
-                T {
-                  anchors { right: parent.right; verticalCenter: parent.verticalCenter }
-                  text: modelData.audio && modelData.audio.muted ? "Muted"
-                    : (modelData.audio ? Math.round(modelData.audio.volume * 100) + "%" : "")
-                  color: root.dim; font.pixelSize: 10
-                }
-                MouseArea {
-                  id: sinkRowMouse
-                  anchors.fill: parent
-                  hoverEnabled: true
-                  cursorShape: Qt.PointingHandCursor
-                  onClicked: root.setAudioSink(modelData)
-                }
-              }
-            }
-          }
-
-          // Per-app mixer: playing and recording streams with a mute toggle
-          // and volume slider each. Capped at four rows; the rest open the
-          // audio panel.
-          Column {
-            visible: root.audioStreams.length > 0
-            width: parent.width
-            spacing: 2
-            Item {
-              width: parent.width; height: 16
-              T {
-                anchors.verticalCenter: parent.verticalCenter
-                text: "Applications"
-                color: root.dim
-                font.pixelSize: 10
-              }
-            }
-            Repeater {
-              model: root.audioStreamRows
-              delegate: Item {
-                id: streamRow
-                required property var modelData
-                readonly property var audio: modelData.node ? modelData.node.audio : null
-                readonly property bool muted: audio ? audio.muted : false
-                width: parent.width; height: 30
-                G {
-                  x: 0; width: 22
-                  anchors.verticalCenter: parent.verticalCenter
-                  text: modelData.isInput ? (streamRow.muted ? "󰍭" : "󰍬")
-                    : (streamRow.muted ? "󰝟" : "󰕾")
-                  color: streamRow.muted ? root.dim : root.fg
-                  font.pixelSize: 15
-                  MouseArea {
-                    anchors.fill: parent
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: if (streamRow.audio) streamRow.audio.muted = !streamRow.audio.muted
-                  }
-                }
-                Item {
-                  x: 26; width: 16; height: 16
-                  anchors.verticalCenter: parent.verticalCenter
-                  Image {
-                    id: streamIconImg
-                    anchors.fill: parent
-                    source: String(modelData.icon || "")
-                    sourceSize: Qt.size(32, 32)
-                    fillMode: Image.PreserveAspectFit
-                    asynchronous: true
-                    visible: status === Image.Ready && String(source || "").length > 0
-                  }
-                  G {
-                    anchors.centerIn: parent
-                    visible: !streamIconImg.visible
-                    text: "󰀻"
-                    color: root.dim
-                    font.pixelSize: 12
-                  }
-                  MouseArea {
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onEntered: root.showTip("Open " + streamRow.modelData.app, parent)
-                    onExited: root.hideTip(parent)
-                    onClicked: root.activateAudioStream(streamRow.modelData)
-                  }
-                }
-                T {
-                  x: 46; width: 100
-                  anchors.verticalCenter: parent.verticalCenter
-                  text: modelData.app
-                  elide: Text.ElideRight
-                  color: streamRow.muted ? root.dim : root.fg
-                }
-                Ui.PanelSlider {
-                  x: 150; width: streamRow.width - 196
-                  anchors.verticalCenter: parent.verticalCenter
-                  value: streamRow.audio ? Math.max(0, streamRow.audio.volume) : 0
-                  step: 0.05
-                  fillColor: root.fg; knobColor: root.fg; trackColor: root.chip
-                  onMoved: function(v) { if (streamRow.audio) streamRow.audio.volume = v }
-                  onRightClicked: if (streamRow.audio) streamRow.audio.muted = !streamRow.audio.muted
-                }
-                T {
-                  width: 42; horizontalAlignment: Text.AlignRight
-                  anchors { right: parent.right; verticalCenter: parent.verticalCenter }
-                  text: streamRow.muted ? "Muted"
-                    : Math.round((streamRow.audio ? Math.max(0, streamRow.audio.volume) : 0) * 100) + "%"
-                  color: streamRow.muted ? root.dim : root.fg
-                  font.pixelSize: 10
-                }
-              }
-            }
-            Item {
-              visible: root.audioStreamExtra > 0
-              width: parent.width; height: 20
-              T {
-                anchors.verticalCenter: parent.verticalCenter
-                text: "+" + root.audioStreamExtra + " more applications"
-                color: root.dim
-                font.pixelSize: 10
-              }
-              MouseArea {
-                anchors.fill: parent
-                cursorShape: Qt.PointingHandCursor
-                onClicked: root.openPanel("omarchy.audio")
-              }
-            }
-          }
-
-          SliderRow {
-            visible: root.source !== null
-            height: visible ? 30 : 0
-            glyph: root.micMuted ? "󰍭" : "󰍬"
-            label: "Microphone"
-            value: Math.max(0, root.micVol)
-            readout: root.micMuted ? "Muted" : Math.round(Math.max(0, root.micVol) * 100) + "%"
-            dimmed: root.micMuted
-            chevron: root.hasBarEntry("omarchy.audio")
-            tip: "Open audio panel"
-            panelId: "omarchy.audio"
-            onMoved: function(v) { if (root.source && root.source.audio) root.source.audio.volume = v }
-            onMute: root.toggleMicMute()
-          }
-
-          Column {
-            visible: root.audioSources.length > 0
-            width: parent.width
-            spacing: 2
-            Repeater {
-              model: root.audioSources
-              delegate: Item {
-                required property var modelData
-                readonly property bool isDefault: Pipewire.defaultAudioSource !== null
-                  && Pipewire.defaultAudioSource.id === modelData.id
-                width: parent.width; height: 24
-                Rectangle {
-                  anchors.fill: parent
-                  radius: 6
-                  color: srcRowMouse.containsMouse ? root.chip : "transparent"
-                }
-                G {
-                  x: 2; width: 18
-                  anchors.verticalCenter: parent.verticalCenter
-                  horizontalAlignment: Text.AlignHCenter
-                  text: isDefault ? "󰄬" : ""
-                  color: root.fg; font.pixelSize: 11
-                }
-                G {
-                  x: 22; width: 18
-                  anchors.verticalCenter: parent.verticalCenter
-                  horizontalAlignment: Text.AlignHCenter
-                  text: "󰍬"
-                  color: isDefault ? root.fg : root.dim
-                  font.pixelSize: 13
-                }
-                T {
-                  x: 44; width: parent.width - 44 - 52
-                  anchors.verticalCenter: parent.verticalCenter
-                  text: String(modelData.description || modelData.nickname || modelData.name || "")
-                  elide: Text.ElideRight
-                  color: isDefault ? root.fg : root.dim
-                }
-                T {
-                  anchors { right: parent.right; verticalCenter: parent.verticalCenter }
-                  text: modelData.audio && modelData.audio.muted ? "Muted"
-                    : (modelData.audio ? Math.round(modelData.audio.volume * 100) + "%" : "")
-                  color: root.dim; font.pixelSize: 10
-                }
-                MouseArea {
-                  id: srcRowMouse
-                  anchors.fill: parent
-                  hoverEnabled: true
-                  cursorShape: Qt.PointingHandCursor
-                  onClicked: root.setAudioSource(modelData)
-                }
-              }
-            }
-          }
-
-          SliderRow {
-            visible: root.brightnessAvailable
-            height: visible ? 30 : 0
-            glyph: "󰃠"
-            label: "Display"
-            value: Math.max(0, root.brightVal)
-            readout: Math.round(Math.max(0, root.brightVal) * 100) + "%"
-            stepSize: 0.01
-            live: false
-            chevron: root.hasBarEntry("omarchy.monitor")
-            tip: "Open display panel"
-            panelId: "omarchy.monitor"
-            onReleased: function(v) { Quickshell.execDetached(["omarchy-brightness-display", "--no-osd", Math.round(v * 100) + "%"]) }
-          }
-
-          Row {
-            spacing: 8
-            visible: root.footerPanels.length > 0
-            Repeater {
-              model: root.footerPanels
-              delegate: Item {
-                required property var modelData
-                readonly property bool isPower: modelData.id === "omarchy.power"
-                width: isPower && root.batteryPresent ? 26 + 8 + powerText.implicitWidth : 26
-                height: 26
-                RoundChip {
-                  id: powerChip
-                  box: 26
-                  glyph: isPower && root.batteryPresent ? root.batteryGlyph : modelData.glyph
-                  tip: modelData.label + " panel"
-                  onHit: root.openPanel(modelData.id)
-                }
-                T {
-                  id: powerText
-                  visible: isPower && root.batteryPresent
-                  anchors { left: powerChip.right; leftMargin: 8; verticalCenter: parent.verticalCenter }
-                  text: strings.t("battery.title") + " " + Math.round(root.batteryFraction * 100) + "%"
-                  color: root.fg
-                  font.pixelSize: 11
-                }
-              }
-            }
-          }
-
-          // Other bar widgets. These are discovered from the live bar layout,
-          // so a third-party plugin gets a chip without the Island knowing
-          // about it in advance. Wrapping keeps a crowded bar inside the card.
-          Item {
-            visible: root.barWidgets.length > 0
-            width: parent.width
-            height: visible ? pluginsFlow.implicitHeight : 0
-            T {
-              id: pluginsCaption
-              anchors.verticalCenter: parent.verticalCenter
-              text: "Plugins"
-              font.pixelSize: 10
-            }
-            Flow {
-              id: pluginsFlow
-              anchors { left: pluginsCaption.right; leftMargin: 12; right: parent.right; verticalCenter: parent.verticalCenter }
-              spacing: 8
-              Repeater {
-                model: root.barWidgets
-                delegate: RoundChip {
-                  required property var modelData
-                  box: 26
-                  glyph: modelData.glyph
-                  tip: modelData.label + (modelData.category !== "" ? " · " + modelData.category : "")
-                  onHit: root.openPanel(modelData.id)
-                }
-              }
-            }
-          }
-
-          // Running apps and tray-only apps: one chip per app. Left click focuses
-          // a running window (or runs a tray item's primary action); right click
-          // opens the app's tray menu when it has one.
-          Item {
-            visible: root.trayRowVisible
-            width: parent.width; height: visible ? 28 : 0
-            T { id: trayCaption; anchors.verticalCenter: parent.verticalCenter; text: "Apps"; font.pixelSize: 10 }
-            Row {
-              anchors { left: trayCaption.right; leftMargin: 12; right: parent.right; verticalCenter: parent.verticalCenter }
-              spacing: 6
-              Repeater {
-                model: root.trayVisibleItems
-                delegate: Rectangle {
-                  required property var modelData
-                  width: 28; height: 28; radius: 8
-                  color: trayChip.containsMouse ? root.chip : "transparent"
-                  Behavior on color { ColorAnimation { duration: Style.duration(80) } }
-                  TrayGlyph {
-                    id: appRowGlyph
-                    visible: String(modelData.icon || "").length > 0
-                    anchors.centerIn: parent; width: 17; height: 17; icon: modelData.icon
-                  }
-                  G {
-                    visible: !appRowGlyph.visible
-                    anchors.centerIn: parent
-                    text: modelData.glyph || "󰀻"
-                    font.pixelSize: 15
-                  }
-                  MouseArea {
-                    id: trayChip
-                    anchors.fill: parent
-                    acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onEntered: root.showTip(root.appRowTip(modelData), parent)
-                    onExited: root.hideTip(parent)
-                    onPressed: function(mouse) {
-                      if (mouse.button !== Qt.RightButton) return
-                      if (modelData.kind === "app") root.openWindowMenu(modelData)
-                      else if (modelData.trayItem) root.openTrayMenu(modelData.trayItem)
-                      else return
-                      mouse.accepted = true
-                    }
-                    onClicked: function(mouse) {
-                      if (mouse.button === Qt.RightButton) { mouse.accepted = true; return }
-                      if (modelData.kind === "app") {
-                        if (mouse.button === Qt.LeftButton) root.activateRunningApp(modelData)
-                        else if (mouse.button === Qt.MiddleButton) root.closeRunningApp(modelData)
-                      } else {
-                        root.pressTrayItem(modelData.trayItem, mouse.button)
-                      }
-                    }
-                  }
-                }
-              }
-              Rectangle {
-                visible: root.trayOverflow > 0
-                width: 28; height: 28; radius: 8
-                color: overflowMouse.containsMouse ? root.chip : "transparent"
-                T { anchors.centerIn: parent; text: "+" + root.trayOverflow; font.pixelSize: 10 }
-                MouseArea {
-                  id: overflowMouse
-                  anchors.fill: parent; hoverEnabled: true
-                  onEntered: root.showTip("More apps", parent)
-                  onExited: root.hideTip(parent)
-                }
-              }
-            }
-          }
-        }
-        // ================= Page 2: quick launch + system glance =================
-        Row {
-          x: 0; y: 16; width: parent.width
-          spacing: 14
-          leftPadding: (parent.width - (7 * 40 + 6 * 14)) / 2
-          opacity: view.card2 ? 1 : 0
-          visible: opacity > 0
-          Behavior on opacity { NumberAnimation { duration: Style.duration(160) } }
-          Repeater {
-            model: [
-              { g: "󰹑", n: "Screenshot", c: ["omarchy", "capture", "screenshot"] },
-              { g: "󰈊", n: "Color picker", c: ["hyprpicker", "-a"] },
-              { g: "󰅌", n: "Clipboard history", section: "clipboard" },
-              { g: "󰞅", n: "Emoji picker", c: ["omarchy", "menu", "emoji"] },
-              { g: "󰊄", n: "Copy text from screen", c: ["omarchy", "capture", "text"] },
-              { g: "󰌾", n: "Lock screen", c: ["omarchy", "system", "lock"] },
-              { g: "󰍔", n: "Peek desktop", peek: true }
-            ]
-            delegate: RoundChip {
-              required property var modelData
-              box: 40
-              glyphSize: 18
-              glyph: modelData.g
-              tip: modelData.n
-              onHit: modelData.peek ? root.togglePeekDesktop()
-                : (modelData.section ? root.toggleSettingsMenu(modelData.section) : root.launch(modelData.c))
-            }
-          }
-        }
-
-        // System glance: CPU sparkline, memory bar, network rates.
-        Row {
-          x: 18; y: 72; width: parent.width - 36; height: 52
-          spacing: 14
-          opacity: view.card2 ? 1 : 0
-          visible: opacity > 0
-          Behavior on opacity { NumberAnimation { duration: Style.duration(160) } }
-
-          Item {
-            width: (parent.width - 28) / 3; height: parent.height
-            T { text: "CPU"; font.pixelSize: 10 }
-            T { anchors.right: parent.right; text: Math.round(root.cpuNow * 100) + "%"; color: root.fg; font.pixelSize: 11; font.bold: true }
-            Row {
-              anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
-              height: 32
-              spacing: 1
-              Repeater {
-                model: root.histLen
-                delegate: Rectangle {
-                  required property int index
-                  readonly property real v: {
-                    var i = index - (root.histLen - root.cpuHist.length)
-                    return i >= 0 ? root.cpuHist[i] : 0
-                  }
-                  width: (parent.width - (root.histLen - 1)) / root.histLen
-                  height: Math.max(2, v * 32)
-                  anchors.bottom: parent.bottom
-                  radius: 1
-                  color: v > 0.8 ? root.urgent : root.accent
-                  opacity: v > 0 ? 1 : 0.25
-                }
-              }
-            }
-          }
-
-          Item {
-            width: (parent.width - 28) / 3; height: parent.height
-            T { text: "RAM"; font.pixelSize: 10 }
-            T { anchors.right: parent.right; text: root.memNow + "%"; color: root.fg; font.pixelSize: 11; font.bold: true }
-            Rectangle {
-              anchors { left: parent.left; right: parent.right; bottom: parent.bottom; bottomMargin: 12 }
-              height: 8; radius: 4; color: root.chip
-              Rectangle {
-                height: parent.height; radius: 4
-                color: root.memNow > 85 ? root.urgent : root.accent
-                width: parent.width * root.memNow / 100
-                Behavior on width { NumberAnimation { duration: Style.duration(220); easing.type: Easing.OutCubic } }
-              }
-            }
-          }
-
-          Item {
-            width: (parent.width - 28) / 3; height: parent.height
-            T { text: "NET"; font.pixelSize: 10 }
-            Column {
-              anchors { right: parent.right; bottom: parent.bottom }
-              spacing: 3
-              T { anchors.right: parent.right; text: "↓ " + root.rate(root.rxRate); color: root.fg; font.pixelSize: 11 }
-              T { anchors.right: parent.right; text: "↑ " + root.rate(root.txRate); font.pixelSize: 11 }
-            }
-          }
-        }
-
-        // Storage: every filesystem on the machine, mounted ones first.
-        Item {
-          opacity: view.card2 ? 1 : 0
-          visible: opacity > 0 && root.driveRows.length > 0
-          x: 18; y: 128; width: parent.width - 36; height: visible ? 14 : 0
-          Behavior on opacity { NumberAnimation { duration: Style.duration(160) } }
-          T {
-            anchors.verticalCenter: parent.verticalCenter
-            text: strings.t("storage.title").toUpperCase()
-            font.pixelSize: 9
-          }
-          T {
-            visible: root.driveRows.length > root.drivesShown
-            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
-            text: strings.t("storage.more").arg(root.driveRows.length - root.drivesShown)
-            font.pixelSize: 9
-          }
-        }
-        Column {
-          opacity: view.card2 ? 1 : 0
-          visible: opacity > 0 && root.driveRows.length > 0
-          enabled: view.card2
-          x: 18; y: 146; width: parent.width - 36
-          spacing: 4
-          Behavior on opacity { NumberAnimation { duration: Style.duration(160) } }
-          Repeater {
-            model: root.driveRows.slice(0, root.drivesShown)
-            delegate: Item {
-              required property var modelData
-              width: parent.width; height: 36
-              G {
-                anchors { left: parent.left; top: parent.top }
-                text: root.storageGlyph(modelData)
-                color: modelData.mounted ? root.fg : root.dim
-                font.pixelSize: 13
-              }
-              T {
-                x: 22; y: 0; width: parent.width - 22 - 130
-                text: modelData.mounted ? modelData.mount : modelData.name
-                elide: Text.ElideRight
-                color: modelData.mounted ? root.fg : root.dim
-                font.pixelSize: 10; font.bold: modelData.mounted
-              }
-              T {
-                anchors { right: parent.right; top: parent.top }
-                text: root.storageRight(modelData)
-                color: root.fg; font.pixelSize: 10
-              }
-              Rectangle {
-                x: 22; y: 17; width: parent.width - 22; height: 5; radius: 2.5
-                color: root.chip
-                Rectangle {
-                  height: parent.height; radius: 2.5
-                  width: parent.width * (modelData.pct !== null && modelData.pct !== undefined ? modelData.pct / 100 : 0)
-                  color: modelData.pct !== null && modelData.pct >= 85 ? root.urgent : root.accent
-                  Behavior on width { NumberAnimation { duration: Style.duration(220); easing.type: Easing.OutCubic } }
-                }
-              }
-              T {
-                x: 22; y: 25; width: parent.width - 22
-                text: root.storageDetail(modelData)
-                elide: Text.ElideRight
-                font.pixelSize: 9
-              }
-              MouseArea {
-                anchors.fill: parent
-                hoverEnabled: true
-                cursorShape: modelData.mounted ? Qt.PointingHandCursor : Qt.ArrowCursor
-                onEntered: root.showTip(root.storageTip(modelData), parent)
-                onExited: root.hideTip(parent)
-                onClicked: if (modelData.mounted && modelData.mount)
-                  Quickshell.execDetached(["xdg-open", modelData.mount])
-              }
-            }
-          }
-        }
-
-        // Opacity: drag or scroll to change how see-through the pill is; the
-        // value updates live and is saved once the adjustment settles.
-        Row {
-          x: 18; y: 134 + root.drivesShift; width: parent.width - 36; height: 20
-          spacing: 10
-          opacity: view.card2 ? 1 : 0
-          visible: opacity > 0
-          Behavior on opacity { NumberAnimation { duration: Style.duration(160) } }
-          T { id: opLabel; anchors.verticalCenter: parent.verticalCenter; text: "Opacity"; font.pixelSize: 10 }
-          Item {
-            id: opTrack
-            anchors.verticalCenter: parent.verticalCenter
-            width: parent.width - opLabel.width - opValue.width - 20; height: 20
-            readonly property real lo: 0.3
-            readonly property real frac: (root.bodyOpacity - lo) / (1 - lo)
-            Rectangle {
-              anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter }
-              height: 4; radius: 2; color: root.chip
-              Rectangle { width: parent.width * Math.max(0, Math.min(1, opTrack.frac)); height: parent.height; radius: 2; color: root.fg }
-            }
-            Rectangle {
-              x: opTrack.width * Math.max(0, Math.min(1, opTrack.frac)) - width / 2
-              anchors.verticalCenter: parent.verticalCenter
-              width: 12; height: 12; radius: 6; color: root.fg
-              scale: opMouse.pressed ? 1.15 : 1
-              Behavior on scale { NumberAnimation { duration: Style.duration(80) } }
-            }
-            MouseArea {
-              id: opMouse
-              anchors.fill: parent
-              hoverEnabled: true
-              function setFrom(mx) {
-                var f = Math.max(0, Math.min(1, mx / opTrack.width))
-                root.dragOpacity = opTrack.lo + f * (1 - opTrack.lo)
-              }
-              onEntered: root.showTip("Pill opacity", opTrack)
-              onExited: root.hideTip(opTrack)
-              onPressed: function(m) { opacitySave.stop(); setFrom(m.x) }
-              onPositionChanged: function(m) { if (pressed) setFrom(m.x) }
-              onReleased: if (root.dragOpacity >= 0) root.saveOpacity(root.dragOpacity)
-              onCanceled: if (root.dragOpacity >= 0) root.saveOpacity(root.dragOpacity)
-            }
-          }
-          T { id: opValue; anchors.verticalCenter: parent.verticalCenter; width: 30; horizontalAlignment: Text.AlignRight; text: Math.round(root.bodyOpacity * 100) + "%"; color: root.fg; font.pixelSize: 11 }
-          WheelHandler {
-            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-            orientation: Qt.Vertical
-            onWheel: function(event) {
-              var dy = event.angleDelta.y
-              if (dy === 0) return
-              event.accepted = true
-              root.nudgeOpacity(dy > 0 ? 1 : -1)
-            }
-          }
-        }
-
+        ControlsPage { id: controlsPage; host: root; strings: strings }
+        SystemPage { id: systemPage; host: root; strings: strings }
         // ---- Hidden settings menu, outside the page carousel.
-        Item {
-          id: settingsMenuRoot
-          x: 0; y: 0; width: parent.width; height: parent.height
-          opacity: root.settingsMenuOpen ? 1 : 0
-          visible: opacity > 0
-          Behavior on opacity { NumberAnimation { duration: Style.duration(160) } }
-
-          Item {
-            x: 18; y: 14; width: parent.width - 36; height: 34
-            G {
-              id: settingsGlyphText
-              anchors { left: parent.left; verticalCenter: parent.verticalCenter }
-              text: root.settingsGlyph
-              font.pixelSize: 23
-            }
-            Row {
-              id: settingsHeaderActions
-              anchors { right: parent.right; verticalCenter: parent.verticalCenter }
-              spacing: 10
-              T {
-                visible: root.settingsFocus === "battery"
-                text: root.batteryPresent ? Commons.I18n.formatNumber(Math.round(root.batteryFraction * 100)) + "%" : "—"
-                color: root.fg; font.pixelSize: 22; font.bold: true
-                anchors.verticalCenter: parent.verticalCenter
-              }
-              Ui.ToggleSwitch {
-                visible: root.settingsFocus === "wifi" ? root.wifiTogglable
-                  : (root.settingsFocus === "bluetooth" && root.btAdapter !== null)
-                anchors.verticalCenter: parent.verticalCenter
-                checked: root.settingsFocus === "wifi"
-                  ? (root.wifiTogglable && Networking.wifiEnabled)
-                  : (root.btAdapter !== null && root.btAdapter.enabled)
-                onToggled: {
-                  if (root.settingsFocus === "wifi") root.toggleWifiRadio()
-                  else if (root.settingsFocus === "bluetooth") root.toggleBluetoothRadio()
-                }
-                foreground: root.fg; accent: root.accent
-                trackHeight: 20
-              }
-              IconBtn {
-                visible: root.settingsFocus === "weather" || root.settingsFocus === "clocks"
-                  || root.settingsFocus === "agents" || root.settingsFocus === "notifications"
-                  || root.settingsFocus === "clipboard"
-                glyph: "󰑓"; box: 24; ink: root.dim
-                tip: strings.t("menu.refresh")
-                anchors.verticalCenter: parent.verticalCenter
-                onHit: {
-                  if (root.settingsFocus === "weather") root.refreshWeather(true)
-                  else if (root.settingsFocus === "agents") root.refreshAgents()
-                  else if (root.settingsFocus === "notifications") {
-                    notifHistoryFile.reload()
-                    notifArchiveFile.reload()
-                  }
-                  else if (root.settingsFocus === "clipboard") clipHistoryFile.reload()
-                  else root.refreshStatus()
-                }
-              }
-              IconBtn { glyph: "󰅖"; box: 24; ink: root.dim; anchors.verticalCenter: parent.verticalCenter; onHit: root.closeSettingsMenu() }
-            }
-            Column {
-              anchors {
-                left: settingsGlyphText.right; leftMargin: 10
-                right: settingsHeaderActions.left; rightMargin: 12
-                verticalCenter: parent.verticalCenter
-              }
-              spacing: 2
-              T { width: parent.width; text: root.settingsTitle; elide: Text.ElideRight; color: root.fg; font.pixelSize: 13; font.bold: true }
-              T { width: parent.width; text: root.settingsStatus; elide: Text.ElideRight; font.pixelSize: 10 }
-            }
-          }
-
-          // ---- Battery section: level, readings, 24-hour chart, profiles.
-          Rectangle {
-            opacity: root.settingsFocus === "battery" ? 1 : 0
-            visible: opacity > 0.01
-            x: 18; y: 56; width: parent.width - 36; height: 6; radius: 3
-            color: root.chip
-            Rectangle {
-              width: parent.width * root.batteryFraction; height: parent.height; radius: 3
-              color: root.batteryFraction <= 0.15 ? root.urgent : root.accent
-              Behavior on width { NumberAnimation { duration: Style.duration(150); easing.type: Easing.OutCubic } }
-            }
-          }
-          Row {
-            opacity: root.settingsFocus === "battery" ? 1 : 0
-            visible: opacity > 0.01
-            x: 18; y: 74; width: parent.width - 36; height: 26
-            spacing: 12
-            Repeater {
-              model: [
-                { label: strings.t("battery.size"), value: root.batteryReading("size") || "—" },
-                { label: strings.t("battery.health"), value: root.batteryReading("health") || "—" },
-                { label: UPower.onBattery ? strings.t("battery.timeLeft") : strings.t("battery.timeToFull"), value: root.batteryReading("time") || "—" }
-              ]
-              delegate: Column {
-                required property var modelData
-                width: (parent.width - 24) / 3
-                spacing: 3
-                T { width: parent.width; text: modelData.label; font.pixelSize: 9; elide: Text.ElideRight }
-                T { width: parent.width; text: modelData.value; color: root.fg; font.pixelSize: 12; elide: Text.ElideRight }
-              }
-            }
-          }
-          Item {
-            opacity: root.settingsFocus === "battery" ? 1 : 0
-            visible: opacity > 0.01
-            x: 18; y: 108; width: parent.width - 36; height: 12
-            T { anchors.verticalCenter: parent.verticalCenter; text: strings.t("battery.history").toUpperCase(); font.pixelSize: 8 }
-            T {
-              anchors { right: parent.right; verticalCenter: parent.verticalCenter }
-              text: strings.t("battery.usage24h")
-                .arg(Commons.I18n.formatNumber(Math.floor(root.batteryHistory.screen / 3600)))
-                .arg(Commons.I18n.formatNumber(Math.floor((root.batteryHistory.screen % 3600) / 60)))
-                .arg(Commons.I18n.formatNumber(Math.round(root.batteryHistory.used)))
-              font.pixelSize: 9
-            }
-          }
-          Item {
-            opacity: root.settingsFocus === "battery" ? 1 : 0
-            visible: opacity > 0.01
-            x: 18; y: 124; width: parent.width - 36; height: 50
-            Rectangle {
-              anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
-              height: 1
-              color: root.dim; opacity: 0.18
-            }
-            Row {
-              id: batteryChartRow
-              anchors.fill: parent
-              spacing: 2
-              Repeater {
-                model: root.batteryHistory.columns
-                delegate: Item {
-                  required property var modelData
-                  width: (batteryChartRow.width - 46) / 24
-                  height: batteryChartRow.height
-                  Rectangle {
-                    visible: modelData.level >= 0
-                    anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
-                    height: modelData.level >= 0 ? Math.max(2, parent.height * modelData.level / 100) : 0
-                    radius: 1
-                    color: root.fg; opacity: 0.85
-                  }
-                }
-              }
-            }
-          }
-          T {
-            opacity: root.settingsFocus === "battery" ? 1 : 0
-            visible: opacity > 0.01
-            x: 18; y: 184; text: strings.t("battery.powerProfile").toUpperCase(); font.pixelSize: 8
-          }
-          Row {
-            opacity: root.settingsFocus === "battery" ? 1 : 0
-            visible: opacity > 0.01
-            x: 18; y: 196; width: parent.width - 36; height: 20
-            spacing: 6
-            Repeater {
-              model: root.powerProfiles
-              delegate: Rectangle {
-                required property string modelData
-                width: (parent.width - 12) / Math.max(1, root.powerProfiles.length)
-                height: 20
-                radius: 3
-                color: root.activePowerProfile === modelData ? root.chip : "transparent"
-                border.width: 1
-                border.color: root.activePowerProfile === modelData ? root.dim : Qt.rgba(root.dim.r, root.dim.g, root.dim.b, 0.55)
-                T {
-                  anchors.centerIn: parent
-                  text: modelData === "power-saver" ? strings.t("battery.profilePowerSaver")
-                    : (modelData === "balanced" ? strings.t("battery.profileBalanced")
-                    : (modelData === "performance" ? strings.t("battery.profilePerformance")
-                    : modelData.charAt(0).toUpperCase() + modelData.slice(1)))
-                  color: root.fg; font.pixelSize: 9
-                }
-                MouseArea { anchors.fill: parent; onClicked: root.setPowerProfile(modelData) }
-              }
-            }
-          }
-
-          // ---- Accessories: the charge left in a headset, mouse or keyboard.
-          T {
-            opacity: root.settingsFocus === "battery" && root.accessoryCount > 0 ? 1 : 0
-            visible: opacity > 0.01
-            x: 18; y: 222; text: strings.t("battery.accessories").toUpperCase(); font.pixelSize: 8
-          }
-          Row {
-            opacity: root.settingsFocus === "battery" && root.accessoryCount > 0 ? 1 : 0
-            visible: opacity > 0.01
-            x: 18; y: 234; width: parent.width - 36; height: 22
-            spacing: 6
-            Repeater {
-              model: root.accessoryDevices.slice(0, 3)
-              delegate: Rectangle {
-                required property var modelData
-                readonly property int pct: root.accessoryPercent(modelData)
-                width: (parent.width - 6 * (root.accessoryCount - 1)) / Math.max(1, root.accessoryCount)
-                height: 22; radius: 6
-                color: root.chip
-                G {
-                  id: accessoryGlyphText
-                  anchors { left: parent.left; leftMargin: 8; verticalCenter: parent.verticalCenter }
-                  text: root.accessoryGlyph(modelData.type)
-                  font.pixelSize: 12
-                }
-                T {
-                  id: accessoryPct
-                  anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter }
-                  text: pct + "%"
-                  color: root.fg; font.pixelSize: 10; font.bold: true
-                }
-                T {
-                  anchors {
-                    left: accessoryGlyphText.right; leftMargin: 5
-                    right: accessoryPct.left; rightMargin: 4
-                    verticalCenter: parent.verticalCenter
-                  }
-                  text: root.accessoryName(modelData)
-                  elide: Text.ElideRight
-                  font.pixelSize: 9
-                }
-                MouseArea {
-                  anchors.fill: parent
-                  hoverEnabled: true
-                  onEntered: root.showTip(root.accessoryName(modelData) + " · " + pct + "%", parent)
-                  onExited: root.hideTip(parent)
-                }
-              }
-            }
-          }
-
-          // ---- Wi-Fi section: wired interfaces first, then nearby and saved
-          //      networks, connected first.
-          Column {
-            opacity: root.settingsFocus === "wifi" && !root.wifiPromptOpen ? 1 : 0
-            visible: opacity > 0.01
-            x: 18; y: 54; width: parent.width - 36
-            spacing: 2
-            Item {
-              visible: root.wiredRows.length > 0
-              width: parent.width; height: visible ? 16 : 0
-              T {
-                anchors.verticalCenter: parent.verticalCenter
-                text: strings.t("wifi.ethernet").toUpperCase()
-                font.pixelSize: 9
-              }
-              Rectangle {
-                visible: root.wiredRows.length > 0
-                anchors { right: parent.right; verticalCenter: parent.verticalCenter }
-                width: 112; height: 16; radius: 8
-                color: root.preferWired ? root.chip : "transparent"
-                border.color: root.preferWired ? root.fg : Qt.rgba(root.dim.r, root.dim.g, root.dim.b, 0.45)
-                border.width: 1
-                T {
-                  anchors.centerIn: parent
-                  text: (root.preferWired ? "✓ " : "") + strings.t("wifi.preferWired")
-                  color: root.preferWired ? root.fg : root.dim
-                  font.pixelSize: 9
-                }
-                MouseArea {
-                  anchors.fill: parent
-                  hoverEnabled: true
-                  onEntered: root.showTip(strings.t("wifi.preferWired"), parent)
-                  onExited: root.hideTip(parent)
-                  onClicked: root.togglePreferWired()
-                }
-              }
-            }
-            Repeater {
-              model: root.wiredRows
-              delegate: MenuRow {
-                required property var modelData
-                rowData: modelData
-                showMenu: false
-                glyph: "󰈀"
-                name: (modelData.isDefault ? "★ " : "") + modelData.name
-                connected: modelData.connected
-                detail: root.wiredDetail(modelData)
-              }
-            }
-            Item {
-              visible: root.wiredRows.length > 0
-              width: parent.width; height: visible ? 6 : 0
-            }
-            Item {
-              width: parent.width; height: 16
-              T { anchors.verticalCenter: parent.verticalCenter; text: strings.t("wifi.networks"); font.pixelSize: 9 }
-              T {
-                anchors { right: parent.right; verticalCenter: parent.verticalCenter }
-                text: root.wifiNetworkRows.length > 0 ? strings.t("wifi.available").arg(root.wifiNetworkRows.length) : ""
-                font.pixelSize: 9
-              }
-            }
-            ListFlickable {
-              id: wifiList
-              width: parent.width
-              height: Math.min(wifiColumn.implicitHeight, root.maxCardH - 54 - 16 - 8)
-              contentHeight: wifiColumn.implicitHeight
-              Column {
-                id: wifiColumn
-                width: wifiList.width
-                spacing: 2
-                Repeater {
-                  model: root.wifiNetworkRows
-                  delegate: MenuRow {
-                    required property var modelData
-                    rowData: modelData
-                    glyph: root.wifiSignalGlyph(modelData.signal)
-                    name: (modelData.isDefault ? "★ " : "") + modelData.ssid
-                    connected: modelData.connected
-                    detail: root.wifiRowDetail(modelData)
-                    onActivated: root.pressWifiRow(modelData)
-                    onMenu: {
-                      var p = mapToItem(settingsMenuRoot, 0, 0)
-                      root.openSettingsContext("wifi", modelData, p.x, p.y)
-                    }
-                  }
-                }
-              }
-            }
-            T {
-              width: parent.width
-              visible: root.wifiNetworkRows.length === 0
-              text: !root.wifiTogglable ? strings.t("wifi.unavailable")
-                : !Networking.wifiEnabled ? strings.t("wifi.turnOnToScan")
-                : strings.t("wifi.none")
-              wrapMode: Text.WordWrap
-              font.pixelSize: 10
-            }
-            Item {
-              visible: root.tailscaleInfo && root.tailscaleInfo.present
-              width: parent.width; height: visible ? 25 : 0
-              MenuRow {
-                width: parent.width; height: 25
-                rowData: root.tailscaleInfo
-                showMenu: false
-                glyph: "󰖂"
-                name: strings.t("wifi.tailscale")
-                connected: !!(root.tailscaleInfo.running && root.tailscaleInfo.online)
-                detail: root.tailscaleDetail()
-                onActivated: root.toggleTailscale()
-              }
-            }
-          }
-          // ---- Passphrase form for a new secured network. It replaces the list
-          //      inside the same card, so the island keeps its shape.
-          Column {
-            opacity: root.settingsFocus === "wifi" && root.wifiPromptOpen ? 1 : 0
-            visible: opacity > 0.01
-            x: 18; y: 54; width: parent.width - 36
-            spacing: 7
-            T {
-              width: parent.width
-              text: strings.t("wifi.connectTitle").arg(root.wifiPromptSsid)
-              elide: Text.ElideRight
-              color: root.fg; font.pixelSize: 12; font.weight: Font.DemiBold
-            }
-            T { visible: root.wifiPromptEnterprise; text: strings.t("wifi.username"); font.pixelSize: 9 }
-            Rectangle {
-              visible: root.wifiPromptEnterprise
-              width: parent.width; height: 28; radius: 7; color: root.chip
-              TextInput {
-                id: wifiIdentityInput
-                anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 8
-                verticalAlignment: TextInput.AlignVCenter
-                color: root.fg; font.family: Style.font.family; font.pixelSize: 11
-                selectByMouse: true; clip: true
-                enabled: !root.wifiPromptBusy
-                text: root.wifiPromptIdentity
-                onTextChanged: root.wifiPromptIdentity = text
-                onAccepted: if (wifiPasswordInput) wifiPasswordInput.forceActiveFocus()
-                Keys.onEscapePressed: root.closeWifiPrompt()
-              }
-            }
-            T { text: strings.t("wifi.password"); font.pixelSize: 9 }
-            Rectangle {
-              width: parent.width; height: 28; radius: 7; color: root.chip
-              TextInput {
-                id: wifiPasswordInput
-                anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 8
-                verticalAlignment: TextInput.AlignVCenter
-                color: root.fg; font.family: Style.font.family; font.pixelSize: 11
-                selectByMouse: true; clip: true
-                enabled: !root.wifiPromptBusy
-                echoMode: TextInput.Password
-                text: root.wifiPromptPassword
-                onTextChanged: root.wifiPromptPassword = text
-                onAccepted: root.submitWifiPrompt()
-                Keys.onEscapePressed: root.closeWifiPrompt()
-              }
-            }
-            T {
-              width: parent.width
-              visible: root.wifiPromptError !== ""
-              text: root.wifiPromptError
-              wrapMode: Text.WordWrap
-              color: root.urgent; font.pixelSize: 9
-            }
-            Item {
-              width: parent.width; height: 28
-              Row {
-                anchors.right: parent.right
-                spacing: 8
-                Rectangle {
-                  width: 84; height: 28; radius: 7
-                  color: wifiCancelMouse.containsMouse ? root.chip : "transparent"
-                  border.width: 1
-                  border.color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.16)
-                  T { anchors.centerIn: parent; text: strings.t("wifi.cancel"); font.pixelSize: 11 }
-                  MouseArea {
-                    id: wifiCancelMouse
-                    anchors.fill: parent; hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: root.closeWifiPrompt()
-                  }
-                }
-                Rectangle {
-                  width: 92; height: 28; radius: 7
-                  color: Qt.rgba(root.accent.r, root.accent.g, root.accent.b,
-                    root.wifiPromptBusy ? 0.35 : (wifiConnectMouse.containsMouse ? 0.9 : 0.75))
-                  T {
-                    anchors.centerIn: parent
-                    text: root.wifiPromptBusy ? strings.t("wifi.connecting") : strings.t("wifi.connect")
-                    color: Qt.rgba(0, 0, 0, 0.9)
-                    font.pixelSize: 11; font.weight: Font.DemiBold
-                  }
-                  MouseArea {
-                    id: wifiConnectMouse
-                    anchors.fill: parent; hoverEnabled: true
-                    enabled: !root.wifiPromptBusy
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: root.submitWifiPrompt()
-                  }
-                }
-              }
-            }
-          }
-
-          // ---- Bluetooth section: connected, paired and discovered devices.
-          Column {
-            opacity: root.settingsFocus === "bluetooth" ? 1 : 0
-            visible: opacity > 0.01
-            x: 18; y: 54; width: parent.width - 36
-            spacing: 2
-            Item {
-              width: parent.width; height: 16
-              T {
-                anchors.verticalCenter: parent.verticalCenter
-                text: root.btAdapter && root.btAdapter.discovering ? strings.t("bluetooth.scanning") : strings.t("bluetooth.paired")
-                font.pixelSize: 9
-              }
-              T {
-                anchors { right: parent.right; verticalCenter: parent.verticalCenter }
-                text: root.bluetoothRows.length > 0 ? strings.t("bluetooth.available").arg(root.bluetoothRows.length) : ""
-                font.pixelSize: 9
-              }
-            }
-            ListFlickable {
-              id: btList
-              width: parent.width
-              height: Math.min(btColumn.implicitHeight, root.maxCardH - 54 - 16 - 8)
-              contentHeight: btColumn.implicitHeight
-              Column {
-                id: btColumn
-                width: btList.width
-                spacing: 2
-                Repeater {
-                  model: root.bluetoothRows
-                  delegate: MenuRow {
-                    required property var modelData
-                    rowData: modelData
-                    glyph: modelData.glyph || (modelData.connected ? "󰂱" : "󰂯")
-                    name: modelData.name
-                    connected: modelData.connected
-                    detail: (modelData.pinned ? "★ · " : "") + (modelData.connected
-                      ? (modelData.battery >= 0
-                        ? Commons.I18n.formatNumber(Math.round(modelData.battery * 100)) + "%"
-                        : strings.t("bluetooth.connected"))
-                      : (modelData.known ? strings.t("bluetooth.saved") : strings.t("bluetooth.availableOne")))
-                    onActivated: root.pressBluetoothRow(modelData)
-                    onMenu: {
-                      var p = mapToItem(settingsMenuRoot, 0, 0)
-                      root.openSettingsContext("bluetooth", modelData, p.x, p.y)
-                    }
-                  }
-                }
-              }
-            }
-            T {
-              width: parent.width
-              visible: root.bluetoothRows.length === 0
-              text: !root.btAdapter ? strings.t("bluetooth.noAdapter")
-                : !root.btAdapter.enabled ? strings.t("bluetooth.turnOnToScan")
-                : strings.t("bluetooth.none")
-              wrapMode: Text.WordWrap
-              font.pixelSize: 10
-            }
-          }
-
-          // ---- Weather section: current conditions and the next days.
-          Column {
-            opacity: root.settingsFocus === "weather" ? 1 : 0
-            visible: opacity > 0.01
-            x: 18; y: 54; width: parent.width - 36
-            spacing: 12
-
-            Row {
-              width: parent.width; height: 56; spacing: 12
-              G {
-                anchors.verticalCenter: parent.verticalCenter
-                text: root.weatherReport ? root.weatherReport.glyph : "󰖐"
-                color: root.weatherReport ? root.accent : root.dim
-                font.pixelSize: 40
-              }
-              Column {
-                anchors.verticalCenter: parent.verticalCenter
-                width: parent.width - 64
-                spacing: 1
-                T {
-                  text: root.weatherReport ? root.weatherReport.temp : "—"
-                  color: root.fg; font.pixelSize: 28; font.bold: true
-                }
-                T {
-                  width: parent.width
-                  text: root.weatherReport ? root.weatherReport.condition : strings.t("weather.updating")
-                  elide: Text.ElideRight
-                  color: root.fg; font.pixelSize: 12
-                }
-                T {
-                  width: parent.width
-                  text: root.weatherReport && root.weatherReport.location !== ""
-                    ? root.weatherReport.location : strings.t("weather.local")
-                  elide: Text.ElideRight
-                  font.pixelSize: 9
-                }
-              }
-            }
-
-            Row {
-              width: parent.width; height: 28; spacing: 8
-              Repeater {
-                model: root.weatherDetails
-                delegate: Column {
-                  required property var modelData
-                  width: (parent.width - 24) / 4
-                  spacing: 2
-                  T { width: parent.width; text: modelData.label; font.pixelSize: 8; elide: Text.ElideRight }
-                  T { width: parent.width; text: modelData.value; color: root.fg; font.pixelSize: 11; elide: Text.ElideRight }
-                }
-              }
-            }
-
-            Item {
-              width: parent.width; height: 12
-              T {
-                anchors.verticalCenter: parent.verticalCenter
-                text: strings.t("weather.forecast").toUpperCase(); font.pixelSize: 8
-              }
-              T {
-                anchors { right: parent.right; verticalCenter: parent.verticalCenter }
-                visible: root.weatherLoading
-                text: strings.t("weather.updating"); font.pixelSize: 9
-              }
-            }
-
-            Row {
-              width: parent.width; height: 46; spacing: 8
-              Repeater {
-                model: root.weatherDays
-                delegate: Column {
-                  required property var modelData
-                  width: (parent.width - 16) / 3
-                  spacing: 1
-                  T {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    text: modelData.label; font.pixelSize: 9
-                  }
-                  G {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    text: modelData.glyph; font.pixelSize: 18
-                  }
-                  T {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    text: modelData.high + " / " + modelData.low
-                    color: root.fg; font.pixelSize: 10
-                  }
-                }
-              }
-            }
-
-            T {
-              width: parent.width
-              visible: root.weatherError !== ""
-              text: root.weatherError
-              wrapMode: Text.WordWrap
-              font.pixelSize: 10
-            }
-          }
-
-          // ---- World clock section: home on top, then every configured zone.
-          Column {
-            opacity: root.settingsFocus === "clocks" ? 1 : 0
-            visible: opacity > 0.01
-            x: 18; y: 54; width: parent.width - 36
-            spacing: 2
-
-            Item {
-              width: parent.width; height: 16
-              T {
-                anchors.verticalCenter: parent.verticalCenter
-                text: strings.t("clocks.cities").toUpperCase(); font.pixelSize: 9
-              }
-              T {
-                anchors { right: parent.right; verticalCenter: parent.verticalCenter }
-                text: root.clockZones.length + ""; font.pixelSize: 9
-              }
-            }
-
-            ListFlickable {
-              id: clockList
-              width: parent.width
-              height: Math.min(clockColumn.implicitHeight, root.maxCardH - 54 - 16 - 8)
-              contentHeight: clockColumn.implicitHeight
-              Column {
-                id: clockColumn
-                width: clockList.width
-                spacing: 2
-                Repeater {
-                  model: root.clockRows
-                  delegate: Item {
-                    required property var modelData
-                    width: parent.width; height: 38
-                    G {
-                      id: clockDayGlyph
-                      anchors { left: parent.left; verticalCenter: parent.verticalCenter }
-                      text: modelData.day ? "󰖙" : "󰖔"
-                      color: modelData.day ? root.accent : root.dim
-                      font.pixelSize: 14
-                    }
-                    Column {
-                      anchors {
-                        left: clockDayGlyph.right; leftMargin: 10
-                        right: clockTime.left; rightMargin: 10
-                        verticalCenter: parent.verticalCenter
-                      }
-                      spacing: 1
-                      T {
-                        width: parent.width
-                        text: modelData.label
-                        elide: Text.ElideRight
-                        color: root.fg; font.pixelSize: 11; font.bold: true
-                      }
-                      T {
-                        width: parent.width
-                        text: modelData.sub
-                        elide: Text.ElideRight
-                        font.pixelSize: 8
-                      }
-                    }
-                    Column {
-                      id: clockTime
-                      anchors { right: parent.right; verticalCenter: parent.verticalCenter }
-                      width: 74
-                      spacing: 1
-                      T {
-                        width: parent.width
-                        horizontalAlignment: Text.AlignRight
-                        text: modelData.time
-                        color: root.fg; font.pixelSize: 16; font.bold: true
-                      }
-                      T {
-                        width: parent.width
-                        horizontalAlignment: Text.AlignRight
-                        text: modelData.offset
-                        visible: modelData.offset !== ""
-                        font.pixelSize: 8
-                      }
-                    }
-                  }
-                }
-              }
-            }
-
-            T {
-              width: parent.width
-              visible: root.clockZones.length === 0
-              text: strings.t("clocks.empty")
-              wrapMode: Text.WordWrap
-              font.pixelSize: 10
-            }
-          }
-
-          // ---- AI usage section: the stock collector's records, compact.
-          Column {
-            opacity: root.settingsFocus === "agents" ? 1 : 0
-            visible: opacity > 0.01
-            x: 18; y: 54; width: parent.width - 36
-            spacing: 3
-
-            Item {
-              width: parent.width; height: 18
-              T {
-                anchors.verticalCenter: parent.verticalCenter
-                text: strings.t("agents.header").toUpperCase(); font.pixelSize: 10
-              }
-              T {
-                anchors { right: parent.right; verticalCenter: parent.verticalCenter }
-                text: IslandMenus.formatTokens(IslandMenus.totalToday(root.agentRows)) + " " + strings.t("agents.today")
-                font.pixelSize: 10
-              }
-            }
-
-            ListFlickable {
-              id: agentList
-              width: parent.width
-              height: Math.min(agentColumn.implicitHeight, root.maxCardH - 54 - 16 - 8)
-              contentHeight: agentColumn.implicitHeight
-              Column {
-                id: agentColumn
-                width: agentList.width
-                spacing: 2
-                Repeater {
-                  model: root.settingsMenuOpen && root.settingsFocus === "agents" ? root.agentRows : []
-                  delegate: Item {
-                    required property var modelData
-                    width: parent.width; height: modelData.limits.length > 0 ? 60 : 48
-                    T {
-                      anchors { left: parent.left; top: parent.top }
-                      width: parent.width - 100
-                      text: modelData.name
-                      elide: Text.ElideRight
-                      color: root.fg; font.pixelSize: 12; font.bold: true
-                    }
-                    T {
-                      anchors { right: parent.right; top: parent.top }
-                      text: modelData.todayText
-                      color: root.fg; font.pixelSize: 10
-                    }
-                    T {
-                      anchors { left: parent.left; top: parent.top; topMargin: 18 }
-                      width: parent.width - 100
-                      text: modelData.status !== "" ? modelData.status
-                        : (modelData.tier !== "" ? modelData.tier : strings.t("agents.noLimits"))
-                      elide: Text.ElideRight
-                      font.pixelSize: 9
-                    }
-                    Column {
-                      anchors { right: parent.right; top: parent.top; topMargin: 19 }
-                      width: 92
-                      spacing: 2
-                      visible: modelData.limits.length > 0
-                      T {
-                        width: parent.width
-                        horizontalAlignment: Text.AlignRight
-                        text: modelData.limitLabel + " "
-                          + Math.round(modelData.limitPercent * 100) + "%"
-                        color: modelData.limitPercent >= 0.9 ? root.urgent : root.dim
-                        font.pixelSize: 9
-                      }
-                      Rectangle {
-                        width: parent.width; height: 4; radius: 2; color: root.chip
-                        Rectangle {
-                          width: parent.width * IslandMenus.clamp01(modelData.limitPercent)
-                          height: parent.height; radius: 2
-                          color: modelData.limitPercent >= 0.9 ? root.urgent : root.accent
-                        }
-                      }
-                      T {
-                        width: parent.width
-                        horizontalAlignment: Text.AlignRight
-                        visible: IslandMenus.formatResetAt(modelData.limitResetAt, clock.date.getTime()) !== ""
-                        text: IslandMenus.formatResetAt(modelData.limitResetAt, clock.date.getTime())
-                        font.pixelSize: 9
-                        elide: Text.ElideRight
-                      }
-                    }
-                    T {
-                      anchors { right: parent.right; top: parent.top; topMargin: 19 }
-                      visible: modelData.limits.length === 0 && modelData.balanceText !== ""
-                      text: modelData.balanceText + " " + strings.t("agents.left")
-                      color: root.fg; font.pixelSize: 10
-                    }
-                    T {
-                      anchors { right: parent.right; top: parent.top; topMargin: 19 }
-                      visible: modelData.limits.length === 0 && modelData.balanceText === ""
-                        && modelData.spendText !== ""
-                      text: modelData.spendText
-                      color: root.fg; font.pixelSize: 10
-                    }
-                  }
-                }
-              }
-            }
-
-            T {
-              width: parent.width
-              visible: root.agentRows.length === 0
-              text: root.agentsLoading ? strings.t("agents.reading") : strings.t("agents.empty")
-              wrapMode: Text.WordWrap
-              font.pixelSize: 10
-            }
-          }
-
-          // ---- Notification history: recent notifications, newest first.
-          //      Clicking a row opens the app it came from.
-          Column {
-            opacity: root.settingsFocus === "notifications" ? 1 : 0
-            visible: opacity > 0.01
-            x: 18; y: 54; width: parent.width - 36
-            spacing: 3
-
-            Item {
-              width: parent.width; height: 18
-              T {
-                anchors.verticalCenter: parent.verticalCenter
-                text: strings.t("notifications.recent").toUpperCase(); font.pixelSize: 10
-              }
-              Row {
-                anchors { right: parent.right; verticalCenter: parent.verticalCenter }
-                spacing: 10
-                T {
-                  anchors.verticalCenter: parent.verticalCenter
-                  text: strings.t("notifications.openHint")
-                  font.pixelSize: 9
-                }
-                T {
-                  visible: root.notificationEntries.length > 0
-                  anchors.verticalCenter: parent.verticalCenter
-                  text: strings.t("notifications.clearAll")
-                  color: notifClearMouse.containsMouse ? root.urgent : root.dim
-                  font.pixelSize: 9; font.bold: true
-                  MouseArea {
-                    id: notifClearMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: root.clearNotificationHistory()
-                  }
-                }
-              }
-            }
-
-            ListFlickable {
-              id: notifList
-              width: parent.width
-              height: Math.min(notifColumn.implicitHeight, root.maxCardH - 54 - 16 - 8)
-              contentHeight: notifColumn.implicitHeight
-              Column {
-                id: notifColumn
-                width: notifList.width
-                spacing: 2
-                Repeater {
-                  model: root.settingsMenuOpen && root.settingsFocus === "notifications" ? root.notificationEntries : []
-                  delegate: Item {
-                    required property var modelData
-                    required property int index
-                    width: parent.width; height: 44
-                    Rectangle {
-                      anchors.fill: parent
-                      radius: 6
-                      color: (notifRowMouse.containsMouse || root.notifNavIndex === index) ? root.chip : "transparent"
-                    }
-                    Rectangle {
-                      x: 4; width: 30; height: 30; radius: 8
-                      anchors.verticalCenter: parent.verticalCenter
-                      color: root.chip
-                      Image {
-                        id: notifRowIcon
-                        anchors.centerIn: parent
-                        width: 20; height: 20
-                        source: root.notificationRowIcon(modelData)
-                        sourceSize: Qt.size(40, 40)
-                        fillMode: Image.PreserveAspectFit
-                        asynchronous: true
-                        visible: status === Image.Ready && String(source || "").length > 0
-                      }
-                      T {
-                        anchors.centerIn: parent
-                        visible: !notifRowIcon.visible
-                        text: String(modelData.glyph || "") !== ""
-                          ? String(modelData.glyph)
-                          : String(modelData.app || modelData.source || "?").charAt(0).toUpperCase()
-                        color: root.fg; font.pixelSize: 13; font.bold: true
-                      }
-                    }
-                    Column {
-                      x: 44; width: parent.width - 84
-                      anchors.verticalCenter: parent.verticalCenter
-                      spacing: 1
-                      Item {
-                        width: parent.width; height: 11
-                        T {
-                          anchors.left: parent.left
-                          width: parent.width - 44
-                          text: String(modelData.app || modelData.source || "")
-                          elide: Text.ElideRight
-                          font.pixelSize: 9; font.bold: true
-                        }
-                        T {
-                          anchors.right: parent.right
-                          text: NotificationModel.relativeTime(modelData.ts, clock.date.getTime() / 1000)
-                          font.pixelSize: 9
-                        }
-                      }
-                      T {
-                        width: parent.width
-                        text: modelData.summary
-                        elide: Text.ElideRight
-                        color: modelData.urgency >= 2 ? root.urgent : root.fg
-                        font.pixelSize: 11; font.bold: true
-                      }
-                      T {
-                        width: parent.width
-                        visible: String(modelData.body || "") !== ""
-                        text: modelData.body
-                        elide: Text.ElideRight
-                        font.pixelSize: 10
-                      }
-                    }
-                    MouseArea {
-                      id: notifRowMouse
-                      anchors.fill: parent
-                      hoverEnabled: true
-                      cursorShape: Qt.PointingHandCursor
-                      onEntered: root.notifNavIndex = index
-                      onClicked: root.activateNotification(modelData)
-                    }
-                    Item {
-                      width: 24; height: parent.height
-                      anchors { right: parent.right; rightMargin: 4; verticalCenter: parent.verticalCenter }
-                      G {
-                        anchors.centerIn: parent
-                        text: "󰅖"
-                        color: notifDelMouse.containsMouse ? root.urgent : root.dim
-                        font.pixelSize: 13
-                      }
-                      MouseArea {
-                        id: notifDelMouse
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onEntered: root.showTip(strings.t("notifications.delete"), parent)
-                        onExited: root.hideTip(parent)
-                        onClicked: root.hideNotification(modelData)
-                      }
-                    }
-                  }
-                }
-              }
-            }
-
-            T {
-              width: parent.width
-              visible: root.notificationEntries.length === 0
-              text: root.notifHiddenKeys.length > 0
-                ? strings.t("notifications.cleared") : strings.t("notifications.empty")
-              wrapMode: Text.WordWrap
-              font.pixelSize: 10
-            }
-          }
-
-          // ---- Clipboard history: the plugin's archive, newest first.
-          //      The search field filters it; click (or Enter) copies again.
-          Column {
-            opacity: root.settingsFocus === "clipboard" ? 1 : 0
-            visible: opacity > 0.01
-            x: 18; y: 54; width: parent.width - 36
-            spacing: 3
-
-            Item {
-              width: parent.width; height: 18
-              T {
-                anchors.verticalCenter: parent.verticalCenter
-                text: strings.t("notifications.recent").toUpperCase(); font.pixelSize: 10
-              }
-              T {
-                anchors { right: clipPurgeChip.left; rightMargin: 8; verticalCenter: parent.verticalCenter }
-                text: root.clipboardEntries.length > 0
-                  ? strings.tn("clipboard.count", root.clipboardEntries.length).arg(root.clipboardEntries.length) : ""
-                font.pixelSize: 9
-              }
-              Rectangle {
-                id: clipPurgeChip
-                anchors { right: parent.right; verticalCenter: parent.verticalCenter }
-                width: clipPurgeLabel.implicitWidth + 16; height: 18; radius: 9
-                color: root.clipPurgeArmed ? root.urgent : root.chip
-                opacity: (root.clipPurgeArmed || root.clipPurgeCandidates().length > 0) ? 1 : 0.45
-                T {
-                  id: clipPurgeLabel
-                  anchors.centerIn: parent
-                  text: root.clipPurgeLabel()
-                  color: root.clipPurgeArmed ? "#FFFFFF" : root.fg
-                  font.pixelSize: 9; font.bold: root.clipPurgeArmed
-                }
-                MouseArea {
-                  anchors.fill: parent
-                  cursorShape: Qt.PointingHandCursor
-                  onClicked: root.purgeOldClipboard()
-                }
-              }
-            }
-            Rectangle {
-              width: parent.width; height: 28; radius: 8; color: root.chip
-              T {
-                visible: clipSearchInput.text === "" && !clipSearchInput.activeFocus
-                anchors { left: parent.left; leftMargin: 10; verticalCenter: parent.verticalCenter }
-                text: strings.t("clipboard.search")
-                color: root.dim; font.pixelSize: 11
-              }
-              TextInput {
-                id: clipSearchInput
-                anchors { left: parent.left; leftMargin: 10; right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
-                color: root.fg
-                font.family: Style.font.family
-                font.pixelSize: 11
-                clip: true
-                onTextChanged: { root.clipQuery = text; root.clipNavIndex = -1 }
-                Keys.onPressed: function(event) {
-                  if (event.key === Qt.Key_Down) { root.clipNavMove(1); event.accepted = true }
-                  else if (event.key === Qt.Key_Up) { root.clipNavMove(-1); event.accepted = true }
-                  else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) { root.clipActivateCurrent(); event.accepted = true }
-                  else if (event.key === Qt.Key_Escape) {
-                    if (text !== "") text = ""
-                    else root.closeSettingsMenu()
-                    event.accepted = true
-                  }
-                }
-              }
-            }
-            ListFlickable {
-              id: clipList
-              width: parent.width
-              height: Math.min(clipColumn.implicitHeight, root.maxCardH - 54 - 52 - 8)
-              contentHeight: clipColumn.implicitHeight
-              Column {
-                id: clipColumn
-                width: clipList.width
-                spacing: 2
-                Repeater {
-                  model: root.settingsMenuOpen && root.settingsFocus === "clipboard" ? root.clipFilteredEntries : []
-                  delegate: Item {
-                    required property var modelData
-                    required property int index
-                    width: parent.width; height: 44
-                    Rectangle {
-                      anchors.fill: parent
-                      radius: 6
-                      color: (clipRowMouse.containsMouse || root.clipNavIndex === index) ? root.chip : "transparent"
-                    }
-                    Rectangle {
-                      x: 4; width: 30; height: 30; radius: 8
-                      anchors.verticalCenter: parent.verticalCenter
-                      color: root.chip
-                      Image {
-                        id: clipThumb
-                        anchors.centerIn: parent
-                        width: 22; height: 22
-                        source: modelData.type === "image" ? "file://" + modelData.path : ""
-                        sourceSize: Qt.size(44, 44)
-                        fillMode: Image.PreserveAspectFit
-                        asynchronous: true
-                        visible: modelData.type === "image" && status === Image.Ready
-                      }
-                      G {
-                        anchors.centerIn: parent
-                        visible: !clipThumb.visible
-                        text: modelData.type === "image" ? "IMG" : "󰅌"
-                        color: root.dim
-                        font.pixelSize: modelData.type === "image" ? 8 : 13
-                        font.bold: modelData.type === "image"
-                      }
-                    }
-                    Column {
-                      x: 42; width: parent.width - 116
-                      anchors.verticalCenter: parent.verticalCenter
-                      spacing: 1
-                      T {
-                        width: parent.width
-                        text: ClipboardModel.kindLabel(modelData)
-                        elide: Text.ElideRight
-                        font.pixelSize: 9; font.bold: true
-                      }
-                      T {
-                        width: parent.width
-                        text: ClipboardModel.previewText(modelData)
-                        elide: Text.ElideRight
-                        color: root.fg
-                        font.pixelSize: 11; font.bold: true
-                      }
-                    }
-                    MouseArea {
-                      id: clipRowMouse
-                      anchors.fill: parent
-                      hoverEnabled: true
-                      cursorShape: Qt.PointingHandCursor
-                      onEntered: {
-                        root.clipNavIndex = index
-                        if (modelData.type === "image") {
-                          var ep = mapToItem(settingsMenuRoot, clipRowMouse.mouseX, clipRowMouse.mouseY)
-                          root.clipPreviewSrc = "file://" + modelData.path
-                          root.clipPreviewX = ep.x
-                          root.clipPreviewY = ep.y
-                        }
-                      }
-                      onPositionChanged: function(mouse) {
-                        if (modelData.type === "image") {
-                          var pp = mapToItem(settingsMenuRoot, mouse.x, mouse.y)
-                          root.clipPreviewSrc = "file://" + modelData.path
-                          root.clipPreviewX = pp.x
-                          root.clipPreviewY = pp.y
-                        }
-                      }
-                      onExited: root.clipPreviewSrc = ""
-                      onClicked: root.copyClipboardEntry(modelData)
-                    }
-                    Item {
-                      width: 24; height: parent.height
-                      anchors { right: parent.right; rightMargin: 28; verticalCenter: parent.verticalCenter }
-                      G {
-                        anchors.centerIn: parent
-                        text: "󰓅"
-                        color: root.isClipPinned(modelData) ? root.fg : root.dim
-                        font.pixelSize: 13
-                      }
-                      MouseArea {
-                        id: clipPinMouse
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onEntered: root.showTip(root.isClipPinned(modelData) ? strings.t("clipboard.unpin") : strings.t("clipboard.pin"), parent)
-                        onExited: root.hideTip(parent)
-                        onClicked: root.toggleClipPin(modelData)
-                      }
-                    }
-                    Item {
-                      width: 24; height: parent.height
-                      anchors { right: parent.right; rightMargin: 4; verticalCenter: parent.verticalCenter }
-                      G {
-                        anchors.centerIn: parent
-                        text: "󰅖"
-                        color: clipDelMouse.containsMouse ? root.urgent : root.dim
-                        font.pixelSize: 13
-                      }
-                      MouseArea {
-                        id: clipDelMouse
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onEntered: root.showTip(strings.t("clipboard.delete"), parent)
-                        onExited: root.hideTip(parent)
-                        onClicked: root.hideClipboardEntry(modelData)
-                      }
-                    }
-                  }
-                }
-              }
-            }
-
-            T {
-              width: parent.width
-              visible: root.clipboardEntries.length === 0
-              text: strings.t("clipboard.empty")
-              wrapMode: Text.WordWrap
-              font.pixelSize: 10
-            }
-            T {
-              width: parent.width
-              visible: root.clipboardEntries.length > 0 && root.clipFilteredEntries.length === 0
-              text: strings.t("clipboard.noResults")
-              wrapMode: Text.WordWrap
-              font.pixelSize: 10
-            }
-          }
-
-          // Enlarged preview of the image under the cursor.
-          Item {
-            visible: root.clipPreviewSrc !== "" && root.settingsFocus === "clipboard"
-            z: 30
-            x: Math.max(6, Math.min(root.clipPreviewX + 16, width > 0 ? settingsMenuRoot.width - 150 - 6 : 0))
-            y: Math.max(6, Math.min(root.clipPreviewY + 16, settingsMenuRoot.height - 110 - 6))
-            width: 150; height: 110
-            Rectangle {
-              anchors.fill: parent; radius: 10; color: root.chip
-              Image {
-                anchors.fill: parent; anchors.margins: 4
-                source: root.clipPreviewSrc
-                fillMode: Image.PreserveAspectFit
-                asynchronous: true
-                smooth: true
-                visible: status === Image.Ready
-              }
-            }
-          }
-
-          // ---- Focus timer: custom duration, countdown, start/pause/reset.
-          Column {
-            opacity: root.settingsFocus === "timer" ? 1 : 0
-            visible: opacity > 0.01
-            x: 18; y: 54; width: parent.width - 36
-            spacing: 12
-
-            T {
-              width: parent.width
-              horizontalAlignment: Text.AlignHCenter
-              text: root.timerFormat(root.timerRemaining)
-              color: root.timerRunning
-                ? (root.timerPhase === "break" ? root.green : root.fg) : root.dim
-              font.pixelSize: 36; font.bold: true
-            }
-            Row {
-              anchors.horizontalCenter: parent.horizontalCenter
-              spacing: 8
-              T {
-                anchors.verticalCenter: parent.verticalCenter
-                text: strings.t("timer.focusFor")
-                color: root.dim; font.pixelSize: 11
-              }
-              Rectangle {
-                width: 68; height: 30; radius: 8
-                color: root.chip
-                border.width: 1
-                border.color: focusMinutesInput.activeFocus
-                  ? root.fg : Qt.rgba(root.dim.r, root.dim.g, root.dim.b, 0.55)
-                opacity: root.timerRunning ? 0.45 : 1
-                TextInput {
-                  id: focusMinutesInput
-                  anchors.fill: parent
-                  anchors.leftMargin: 6; anchors.rightMargin: 6
-                  verticalAlignment: TextInput.AlignVCenter
-                  horizontalAlignment: TextInput.AlignHCenter
-                  color: root.fg; font.family: Style.font.family; font.pixelSize: 13
-                  selectByMouse: true
-                  enabled: !root.timerRunning
-                  inputMethodHints: Qt.ImhDigitsOnly
-                  validator: IntValidator { bottom: 1; top: SystemModel.maxDurationMinutes }
-                  text: root.timerMinutesText
-                  onTextChanged: root.timerMinutesText = text
-                  onEditingFinished: if (acceptableInput) root.timerCommitMinutes(text)
-                  onAccepted: root.timerCommitMinutes(text)
-                  Keys.onEscapePressed: {
-                    text = String(Math.round(root.timerFocusDuration / 60))
-                    focus = false
-                  }
-                }
-              }
-              T {
-                anchors.verticalCenter: parent.verticalCenter
-                text: strings.t("timer.minutes")
-                color: root.dim; font.pixelSize: 11
-              }
-            }
-            Row {
-              anchors.horizontalCenter: parent.horizontalCenter
-              spacing: 8
-              Rectangle {
-                width: silenceLabel.implicitWidth + 28; height: 28; radius: 14
-                color: root.timerSilence ? root.chip : "transparent"
-                border.width: 1
-                border.color: root.timerSilence ? root.fg : Qt.rgba(root.dim.r, root.dim.g, root.dim.b, 0.55)
-                T {
-                  id: silenceLabel
-                  anchors.centerIn: parent
-                  text: (root.timerSilence ? "✓ " : "") + strings.t("timer.silence")
-                  color: root.fg; font.pixelSize: 11
-                }
-                MouseArea {
-                  anchors.fill: parent
-                  cursorShape: Qt.PointingHandCursor
-                  onClicked: {
-                    var turningOff = root.timerSilence
-                    root.timerSilence = !root.timerSilence
-                    if (turningOff) root.endTimerSilence()
-                    root.saveIslandState()
-                  }
-                }
-              }
-              Rectangle {
-                width: pomodoroLabel.implicitWidth + 28; height: 28; radius: 14
-                color: root.timerPomodoro ? root.chip : "transparent"
-                border.width: 1
-                border.color: root.timerPomodoro ? root.fg : Qt.rgba(root.dim.r, root.dim.g, root.dim.b, 0.55)
-                T {
-                  id: pomodoroLabel
-                  anchors.centerIn: parent
-                  text: (root.timerPomodoro ? "✓ " : "") + strings.t("timer.pomodoro")
-                  color: root.fg; font.pixelSize: 11
-                }
-                MouseArea {
-                  anchors.fill: parent
-                  cursorShape: Qt.PointingHandCursor
-                  onClicked: { root.timerPomodoro = !root.timerPomodoro; root.saveIslandState() }
-                }
-              }
-            }
-            Row {
-              anchors.horizontalCenter: parent.horizontalCenter
-              spacing: 10
-              Rectangle {
-                width: 104; height: 34; radius: 17
-                color: root.fg
-                T {
-                  anchors.centerIn: parent
-                  text: root.timerRunning ? strings.t("timer.pause") : strings.t("timer.start")
-                  color: "#000000"; font.pixelSize: 13; font.bold: true
-                }
-                MouseArea {
-                  anchors.fill: parent
-                  cursorShape: Qt.PointingHandCursor
-                  onClicked: {
-                    if (root.timerRunning || root.timerCommitMinutes(focusMinutesInput.text))
-                      root.timerToggle()
-                  }
-                }
-              }
-              Rectangle {
-                width: 84; height: 34; radius: 17
-                color: "transparent"
-                border.width: 1; border.color: Qt.rgba(root.dim.r, root.dim.g, root.dim.b, 0.55)
-                T {
-                  anchors.centerIn: parent
-                  text: strings.t("timer.reset")
-                  color: root.fg; font.pixelSize: 13
-                }
-                MouseArea {
-                  anchors.fill: parent
-                  cursorShape: Qt.PointingHandCursor
-                  onClicked: root.timerReset()
-                }
-              }
-            }
-            Rectangle {
-              anchors.horizontalCenter: parent.horizontalCenter
-              width: parent.width * 0.72; height: 1
-              color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.12)
-            }
-            Row {
-              anchors.horizontalCenter: parent.horizontalCenter
-              spacing: 8
-              T {
-                anchors.verticalCenter: parent.verticalCenter
-                text: strings.t("timer.shutdown")
-                font.pixelSize: 11
-              }
-              Rectangle {
-                width: 58; height: 28; radius: 8
-                color: root.chip
-                border.width: 1
-                border.color: shutdownMinutesInput.activeFocus
-                  ? root.fg : Qt.rgba(root.dim.r, root.dim.g, root.dim.b, 0.55)
-                opacity: shutdownProc.running ? 0.45 : 1
-                TextInput {
-                  id: shutdownMinutesInput
-                  anchors.fill: parent
-                  anchors.leftMargin: 5; anchors.rightMargin: 5
-                  verticalAlignment: TextInput.AlignVCenter
-                  horizontalAlignment: TextInput.AlignHCenter
-                  color: root.fg; font.family: Style.font.family; font.pixelSize: 12
-                  selectByMouse: true
-                  enabled: !shutdownProc.running
-                  inputMethodHints: Qt.ImhDigitsOnly
-                  validator: IntValidator { bottom: 1; top: SystemModel.maxDurationMinutes }
-                  text: root.shutdownMinutesText
-                  onTextChanged: root.shutdownMinutesText = text
-                  onAccepted: root.applyShutdownMinutes(text)
-                  Keys.onEscapePressed: {
-                    text = String(root.shutdownPreset || 30)
-                    focus = false
-                  }
-                }
-              }
-              T {
-                anchors.verticalCenter: parent.verticalCenter
-                text: strings.t("timer.minutes")
-                color: root.dim; font.pixelSize: 10
-              }
-              Rectangle {
-                width: shutdownActionLabel.implicitWidth + 22; height: 28; radius: 14
-                color: root.shutdownEndAt > 0
-                  && SystemModel.durationMinutes(root.shutdownMinutesText) === root.shutdownPreset
-                  ? root.chip : "transparent"
-                border.width: 1
-                border.color: root.shutdownEndAt > 0
-                  ? root.fg : Qt.rgba(root.dim.r, root.dim.g, root.dim.b, 0.55)
-                opacity: shutdownProc.running ? 0.45 : 1
-                T {
-                  id: shutdownActionLabel
-                  anchors.centerIn: parent
-                  text: root.shutdownEndAt <= 0 ? strings.t("timer.schedule")
-                    : SystemModel.durationMinutes(root.shutdownMinutesText) === root.shutdownPreset
-                      ? strings.t("timer.cancelShutdown").arg(root.timerFormat(root.shutdownRemaining))
-                      : strings.t("timer.reschedule")
-                  color: root.fg; font.pixelSize: 10
-                }
-                MouseArea {
-                  anchors.fill: parent
-                  enabled: !shutdownProc.running
-                  cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                  onClicked: root.applyShutdownMinutes(shutdownMinutesInput.text)
-                }
-              }
-            }
-          }
-
-          // ---- Displays: pick the screen the pill lives on, jump focus to a
-          //      monitor, and see which display is which at a glance.
-          Column {
-            opacity: root.settingsFocus === "displays" ? 1 : 0
-            visible: opacity > 0.01
-            x: 18; y: 54; width: parent.width - 36
-            spacing: 10
-
-            T {
-              width: parent.width
-              text: strings.t("displays.pill")
-              color: root.dim
-              font.pixelSize: 11
-            }
-            Row {
-              spacing: 6
-              Repeater {
-                model: root.screenChoiceChips
-                delegate: Rectangle {
-                  required property var modelData
-                  readonly property bool chosen: root.screenChoice === modelData.value
-                  width: chipText.implicitWidth + 20; height: 26; radius: 13
-                  color: chosen ? root.chip : "transparent"
-                  border.width: 1
-                  border.color: chosen ? root.fg : Qt.rgba(root.dim.r, root.dim.g, root.dim.b, 0.55)
-                  T {
-                    id: chipText
-                    anchors.centerIn: parent
-                    text: modelData.label
-                    color: root.fg; font.pixelSize: 11; font.bold: chosen
-                  }
-                  MouseArea {
-                    anchors.fill: parent
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: root.saveScreenChoice(modelData.value)
-                  }
-                }
-              }
-            }
-            Rectangle {
-              width: parent.width; height: 1
-              color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.12)
-            }
-            Column {
-              width: parent.width
-              spacing: 4
-              Repeater {
-                model: root.monitorRows
-                delegate: Rectangle {
-                  required property var modelData
-                  readonly property bool hasFocus: modelData.name === root.focusedMonitorName
-                  readonly property bool hostsPill: modelData.name === root.islandScreenName
-                  readonly property bool chosen:
-                    root.settingsFocus === "displays" && root.displaysNavIndex === index
-                  width: parent.width; height: 30; radius: 8
-                  color: chosen ? root.chip : "transparent"
-                  border.width: 1
-                  border.color: Qt.rgba(root.dim.r, root.dim.g, root.dim.b, chosen ? 0.9 : 0.3)
-                  Row {
-                    anchors { left: parent.left; leftMargin: 10; verticalCenter: parent.verticalCenter }
-                    spacing: 8
-                    T {
-                      text: modelData.name
-                      color: root.fg; font.pixelSize: 12; font.bold: hasFocus
-                      width: Math.min(implicitWidth, 96)
-                      elide: Text.ElideRight
-                    }
-                    T {
-                      text: modelData.w + "×" + modelData.h
-                      color: root.dim; font.pixelSize: 11
-                    }
-                    T {
-                      text: Math.round(modelData.scale * 100) + "%"
-                      color: root.dim; font.pixelSize: 11
-                    }
-                    T {
-                      text: "@" + modelData.x + "," + modelData.y
-                      color: root.dim; font.pixelSize: 11
-                    }
-                  }
-                  Row {
-                    anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter }
-                    spacing: 6
-                    Rectangle {
-                      visible: hostsPill
-                      width: hereText.implicitWidth + 14; height: 16; radius: 8
-                      color: root.chip
-                      border.width: 1
-                      border.color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.3)
-                      T {
-                        id: hereText
-                        anchors.centerIn: parent
-                        text: strings.t("displays.here")
-                        color: root.fg; font.pixelSize: 9; font.bold: true
-                      }
-                    }
-                    T {
-                      visible: hasFocus
-                      text: "●"
-                      color: root.fg; font.pixelSize: 10
-                      anchors.verticalCenter: parent.verticalCenter
-                    }
-                  }
-                  MouseArea {
-                    anchors.fill: parent
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: {
-                      root.displaysNavIndex = index
-                      root.focusDisplay(modelData.name)
-                    }
-                  }
-                }
-              }
-            }
-          }
-
-          // ---- Row action menu: floats over the list so the card stays put.
-          Item {
-            id: settingsContextLayer
-            visible: root.settingsContextOpen
-            z: 30
-            x: 0; y: 46; width: parent.width; height: parent.height - 46
-            MouseArea { anchors.fill: parent; onClicked: root.closeSettingsContext() }
-            Rectangle {
-              id: settingsContextCard
-              readonly property real menuW: 196
-              readonly property real menuH: settingsContextColumn.implicitHeight + 8
-              x: Math.max(8, Math.min(root.settingsContextX + 24, parent.width - menuW - 8))
-              y: Math.max(4, Math.min(root.settingsContextY - 46 + 27, parent.height - menuH - 8))
-              width: menuW
-              height: menuH
-              radius: 10
-              color: Qt.rgba(0, 0, 0, 0.94)
-              border.width: 1
-              border.color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.18)
-              Column {
-                id: settingsContextColumn
-                x: 4; y: 4; width: parent.width - 8
-                spacing: 0
-                Repeater {
-                  model: root.settingsContextActions
-                  delegate: Rectangle {
-                    required property var modelData
-                    width: parent.width; height: 28; radius: 6
-                    color: settingsContextRowMouse.containsMouse ? root.chip : "transparent"
-                    T {
-                      anchors { left: parent.left; leftMargin: 10; right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
-                      text: modelData.label
-                      elide: Text.ElideRight
-                      color: modelData.danger ? root.urgent : root.fg
-                      font.pixelSize: 11
-                    }
-                    MouseArea {
-                      id: settingsContextRowMouse
-                      anchors.fill: parent
-                      hoverEnabled: true
-                      cursorShape: Qt.PointingHandCursor
-                      onClicked: root.settingsContextAction(modelData.id)
-                    }
-                  }
-                }
-              }
-            }
-          }
-          // Vertical wheel over a scrollable list is consumed by the list
-          // itself; over the rest of the menu it reaches the pill's wheel
-          // handler and moves to the neighbouring menu. A sideways wheel or
-          // touchpad swipe still moves between menus anywhere. This
-          // transparent layer only handles the horizontal wheel: clicks,
-          // drags and hovers pass through to the rows and lists below.
-          Item {
-            anchors.fill: parent
-            z: 40
-            visible: settingsMenuRoot.opacity > 0
-            WheelHandler {
-              acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-              orientation: Qt.Horizontal
-              onWheel: function(event) {
-                event.accepted = true
-                pill.wheelHorizontal(event.angleDelta.x, event.angleDelta.y)
-              }
-            }
-          }
-        }
-        // ================= Tray app menu =================
-        // One app's own D-Bus menu, drawn inside the island.
-        Item {
-          x: 0; y: 0; width: parent.width; height: parent.height
-          opacity: root.trayMenuOpen ? 1 : 0
-          visible: opacity > 0
-          Behavior on opacity { NumberAnimation { duration: Style.duration(130) } }
-
-          Item {
-            x: 18; y: 12; width: parent.width - 36; height: 32
-            Row {
-              id: trayHeaderRow
-              anchors { left: parent.left; right: trayClose.left; rightMargin: 10; verticalCenter: parent.verticalCenter }
-              spacing: 8
-              IconBtn {
-                id: trayBack
-                visible: root.trayMenuDepth > 0
-                box: 24
-                glyph: "󰅁"
-                anchors.verticalCenter: parent.verticalCenter
-                onHit: root.leaveTraySubmenu()
-              }
-              T {
-                width: trayHeaderRow.width - (root.trayMenuDepth > 0 ? 32 : 0)
-                text: root.trayMenuTitle
-                elide: Text.ElideRight
-                color: root.fg; font.pixelSize: 13; font.bold: true
-              }
-            }
-            IconBtn {
-              id: trayClose
-              box: 24
-              glyph: "󰅖"
-              ink: root.dim
-              anchors { right: parent.right; verticalCenter: parent.verticalCenter }
-              onHit: root.closeTrayMenu()
-            }
-          }
-
-          ListFlickable {
-            id: trayMenuList
-            x: 14; y: 50; width: parent.width - 28
-            height: Math.max(0, parent.height - 62)
-            contentHeight: root.trayWindowMoveOpen ? trayMoveRow.implicitHeight : trayMenuColumn.implicitHeight
-            // Move-to-workspace: the numbered workspaces laid out sideways
-            // as chips instead of a tall list. The current one is filled.
-            Row {
-              id: trayMoveRow
-              visible: root.trayWindowMoveOpen
-              anchors.horizontalCenter: parent.horizontalCenter
-              y: 8
-              spacing: 6
-              Repeater {
-                model: root.trayWindowMoveOpen ? root.trayMenuRows : []
-                delegate: Rectangle {
-                  required property var modelData
-                  required property int index
-                  readonly property bool current: root.trayMoveWindow !== null
-                    && modelData.workspaceId === Number(root.trayMoveWindow.workspaceId)
-                  readonly property bool selected: root.trayNavIndex === index
-                  width: 36; height: 36; radius: 10
-                  color: current ? root.fg
-                    : ((selected || trayMoveChipMouse.containsMouse) ? root.chip : "transparent")
-                  border.width: current ? 0 : 1
-                  border.color: selected && !current ? root.fg
-                    : Qt.rgba(root.dim.r, root.dim.g, root.dim.b, 0.35)
-                  T {
-                    anchors.centerIn: parent
-                    text: modelData.text
-                    color: current ? "#000000" : root.fg
-                    font.pixelSize: 14; font.bold: current
-                  }
-                  MouseArea {
-                    id: trayMoveChipMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onEntered: { root.trayNavIndex = index; root.showTip("Move to workspace " + String(modelData.workspaceId), parent) }
-                    onExited: root.hideTip(parent)
-                    onClicked: {
-                      root.performWindowAction("moveToWorkspace", root.trayMoveWindow, modelData.workspaceId)
-                      root.closeTrayMenu()
-                    }
-                  }
-                }
-              }
-            }
-            Column {
-              id: trayMenuColumn
-              visible: !root.trayWindowMoveOpen
-              width: trayMenuList.width
-              spacing: 0
-              Repeater {
-                model: root.trayMenuRows
-                delegate: Item {
-                  required property var modelData
-                  required property int index
-                  width: trayMenuColumn.width
-                  height: modelData.isSeparator ? 9 : 28
-                  opacity: modelData.enabled ? 1 : 0.45
-                  Rectangle {
-                    visible: modelData.isSeparator
-                    anchors { left: parent.left; right: parent.right; leftMargin: 8; rightMargin: 8; verticalCenter: parent.verticalCenter }
-                    height: 1
-                    color: root.dim; opacity: 0.25
-                  }
-                  Rectangle {
-                    visible: !modelData.isSeparator
-                    anchors.fill: parent
-                    radius: 6
-                    color: (trayEntryMouse.containsMouse || root.trayNavIndex === index) && modelData.enabled ? root.chip : "transparent"
-                  }
-                  G {
-                    visible: !modelData.isSeparator && modelData.buttonType !== QsMenuButtonType.None
-                    width: 18
-                    anchors { left: parent.left; leftMargin: 4; verticalCenter: parent.verticalCenter }
-                    horizontalAlignment: Text.AlignHCenter
-                    text: modelData.checkState === Qt.Checked ? "󰄬" : ""
-                    font.pixelSize: 11
-                  }
-                  G {
-                    id: trayRowGlyph
-                    visible: !modelData.isSeparator && String(modelData.glyph || "") !== ""
-                    width: 18
-                    anchors { left: parent.left; leftMargin: 8; verticalCenter: parent.verticalCenter }
-                    horizontalAlignment: Text.AlignHCenter
-                    text: String(modelData.glyph || "")
-                    color: root.dim; font.pixelSize: 11
-                  }
-                  Image {
-                    id: trayEntryIcon
-                    visible: !modelData.isSeparator && String(modelData.icon || "") !== ""
-                    anchors { left: parent.left; leftMargin: 24; verticalCenter: parent.verticalCenter }
-                    width: 15; height: 15
-                    fillMode: Image.PreserveAspectFit
-                    sourceSize.width: 30
-                    sourceSize.height: 30
-                    source: String(modelData.icon || "")
-                  }
-                  T {
-                    visible: !modelData.isSeparator
-                    anchors {
-                      left: parent.left
-                      leftMargin: trayEntryIcon.visible ? 46
-                        : (modelData.buttonType !== QsMenuButtonType.None ? 26
-                        : (trayRowGlyph.visible ? 30 : 12))
-                      right: trayRowActions.visible ? trayRowActions.left
-                        : (trayRowClose.visible ? trayRowClose.left : traySubmenuGlyph.left)
-                      rightMargin: 8
-                      verticalCenter: parent.verticalCenter
-                    }
-                    text: modelData.text
-                    elide: Text.ElideRight
-                    color: root.fg; font.pixelSize: 11
-                  }
-                  G {
-                    id: traySubmenuGlyph
-                    visible: !modelData.isSeparator && modelData.hasChildren
-                    anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
-                    text: "󰅂"
-                    color: root.dim; font.pixelSize: 11
-                  }
-                  MouseArea {
-                    id: trayEntryMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    enabled: !modelData.isSeparator && modelData.enabled
-                    cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                    onEntered: root.trayNavIndex = index
-                    onClicked: root.triggerTrayEntry(modelData)
-                  }
-                  // Window rows carry a close button so a list of same-app
-                  // windows can end one without leaving the card.
-                  Item {
-                    id: trayRowClose
-                    visible: !modelData.isSeparator && !!modelData.isWindowRow
-                    width: 24; height: parent.height
-                    anchors { right: parent.right; rightMargin: 2; verticalCenter: parent.verticalCenter }
-                    G {
-                      anchors.centerIn: parent
-                      text: "󰅖"
-                      color: trayRowCloseMouse.containsMouse ? root.urgent : root.dim
-                      font.pixelSize: 12
-                    }
-                    MouseArea {
-                      id: trayRowCloseMouse
-                      anchors.fill: parent
-                      hoverEnabled: true
-                      cursorShape: Qt.PointingHandCursor
-                      onEntered: root.showTip("Close window", parent)
-                      onExited: root.hideTip(parent)
-                      onClicked: root.closeWindow(modelData.window)
-                    }
-                  }
-                  // Window rows carry an actions button opening what can be
-                  // done with that window, one level down in the same card.
-                  Item {
-                    id: trayRowActions
-                    visible: !modelData.isSeparator && !!modelData.isWindowRow
-                    width: 24; height: parent.height
-                    anchors { right: parent.right; rightMargin: 28; verticalCenter: parent.verticalCenter }
-                    G {
-                      anchors.centerIn: parent
-                      text: "󰅂"
-                      color: trayRowActionsMouse.containsMouse ? root.fg : root.dim
-                      font.pixelSize: 12
-                    }
-                    MouseArea {
-                      id: trayRowActionsMouse
-                      anchors.fill: parent
-                      hoverEnabled: true
-                      cursorShape: Qt.PointingHandCursor
-                      onEntered: root.showTip("Window actions", parent)
-                      onExited: root.hideTip(parent)
-                      onClicked: root.openWindowActions(modelData)
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-
-        // ================= Page 3: lyrics =================
-        Item {
-          x: 0; y: 0; width: parent.width; height: parent.height
-          opacity: view.card3 ? 1 : 0
-          visible: opacity > 0
-          Behavior on opacity { NumberAnimation { duration: Style.duration(160) } }
-
-          T {
-            x: 18; y: 12
-            width: parent.width - 36 - overlayChip.width - (root.hasSyncedLines ? offsetGroup.width + 18 : 10)
-            text: root.hasMedia ? (root.player.trackArtist !== "" ? root.player.trackArtist + " — " + root.player.trackTitle : root.player.trackTitle) : ""
-            elide: Text.ElideRight
-            font.pixelSize: 11
-          }
-          Row {
-            id: offsetGroup
-            visible: root.hasSyncedLines
-            anchors { right: overlayChip.left; rightMargin: 8; verticalCenter: overlayChip.verticalCenter }
-            spacing: 4
-            Rectangle {
-              width: 24; height: 24; radius: 12
-              color: root.chip
-              T { anchors.centerIn: parent; text: "−"; color: root.fg; font.pixelSize: 13 }
-              MouseArea {
-                anchors.fill: parent
-                cursorShape: Qt.PointingHandCursor
-                hoverEnabled: true
-                onEntered: root.showTip(strings.t("lyrics.offset"), parent)
-                onExited: root.hideTip(parent)
-                onClicked: root.adjustLyricsOffset(-0.1)
-              }
-            }
-            Rectangle {
-              width: 54; height: 24; radius: 12
-              color: "transparent"
-              border.width: 1
-              border.color: Qt.rgba(root.dim.r, root.dim.g, root.dim.b, 0.55)
-              T {
-                anchors.centerIn: parent
-                text: root.lyricsOffsetLabel()
-                color: root.lyricsOffset !== 0 ? root.fg : root.dim
-                font.pixelSize: 10; font.bold: root.lyricsOffset !== 0
-              }
-              MouseArea {
-                anchors.fill: parent
-                cursorShape: Qt.PointingHandCursor
-                hoverEnabled: true
-                onEntered: root.showTip(strings.t("lyrics.offsetReset"), parent)
-                onExited: root.hideTip(parent)
-                onClicked: root.clearLyricsOffset()
-              }
-            }
-            Rectangle {
-              width: 24; height: 24; radius: 12
-              color: root.chip
-              T { anchors.centerIn: parent; text: "+"; color: root.fg; font.pixelSize: 13 }
-              MouseArea {
-                anchors.fill: parent
-                cursorShape: Qt.PointingHandCursor
-                hoverEnabled: true
-                onEntered: root.showTip(strings.t("lyrics.offset"), parent)
-                onExited: root.hideTip(parent)
-                onClicked: root.adjustLyricsOffset(0.1)
-              }
-            }
-          }
-          Rectangle {
-            id: overlayChip
-            anchors { right: parent.right; rightMargin: 18; top: parent.top; topMargin: 8 }
-            width: overlayChipLabel.implicitWidth + 24; height: 24; radius: 12
-            color: root.lyricsOverlayOn ? root.chip : "transparent"
-            border.width: 1
-            border.color: root.lyricsOverlayOn ? root.fg : Qt.rgba(root.dim.r, root.dim.g, root.dim.b, 0.55)
-            T {
-              id: overlayChipLabel
-              anchors.centerIn: parent
-              text: (root.lyricsOverlayOn ? "✓ " : "") + strings.t("lyrics.overlay")
-              color: root.fg; font.pixelSize: 11
-            }
-            MouseArea {
-              anchors.fill: parent
-              cursorShape: Qt.PointingHandCursor
-              onClicked: root.setLyricsOverlay(!root.lyricsOverlayOn)
-            }
-          }
-
-          // The whole stack of synced lines; the column slides so the line
-          // being sung sits in the middle. Click a line to seek to it.
-          Item {
-            id: lyricCard
-            x: 18; y: 30; width: parent.width - 36; height: parent.height - 56
-            clip: true
-            visible: root.hasSyncedLines
-            readonly property real lineH: 34
-            Column {
-              width: parent.width
-              spacing: 4
-              y: lyricCard.height / 2 - lyricCard.lineH / 2 - root.lyricIndex * (lyricCard.lineH + spacing)
-              Behavior on y { NumberAnimation { duration: Style.duration(160); easing.type: Easing.OutCubic } }
-              Repeater {
-                model: root.hasSyncedLines && root.page === root.lyricsPage ? root.lyrics.lines : []
-                delegate: T {
-                  required property int index
-                  required property var modelData
-                  readonly property int dist: Math.abs(index - root.lyricIndex)
-                  width: parent ? parent.width : 0
-                  height: lyricCard.lineH
-                  verticalAlignment: Text.AlignVCenter
-                  wrapMode: Text.WrapAtWordBoundaryOrAnywhere
-                  maximumLineCount: 2
-                  text: modelData.text
-                  elide: Text.ElideRight
-                  color: dist === 0 ? root.fg : root.dim
-                  opacity: dist === 0 ? 1 : Math.max(0.3, 0.85 - dist * 0.2)
-                  font.pixelSize: dist === 0 ? 14 : 12; font.bold: dist === 0
-                  MouseArea {
-                    anchors.fill: parent
-                    onClicked: {
-                      var p = root.player
-                      if (p && p.canSeek && p.positionSupported) root.seekPlayer(p, modelData.time)
-                    }
-                  }
-                }
-              }
-            }
-          }
-
-          // Plain lyrics when the track has no timestamps, then placeholders
-          // for instrumental tracks, misses and idle.
-          T {
-            x: 18; y: 30; width: parent.width - 36; height: parent.height - 56
-            visible: !root.hasSyncedLines && root.hasPlainLines
-            text: root.lyrics ? root.lyrics.plain : ""
-            wrapMode: Text.Wrap
-            color: root.fg
-          }
-          T {
-            anchors.centerIn: parent
-            visible: !root.hasSyncedLines && !root.hasPlainLines
-            text: !root.hasMedia ? "Nothing playing"
-              : (root.lyrics && root.lyrics.instrumental ? "Instrumental"
-              : (root.lyrics ? "No lyrics found" : "Looking up lyrics…"))
-            font.pixelSize: 13
-          }
-        }
-
+        SettingsMenu { id: settingsMenu; host: root; strings: strings; pill: pill }
+        TrayMenu { id: trayMenu; host: root; strings: strings }
+        LyricsPage { id: lyricsPage; host: root; strings: strings }
         // Page dots, shared by both cards; click to switch.
         Row {
           anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 7 }
@@ -10332,13 +7225,13 @@ Item {
             Row {
               anchors.centerIn: parent
               spacing: 3
-              G {
+              G { host: root;
                 text: root.batteryGlyph
                 color: root.batteryFraction <= 0.15 ? root.urgent : root.fg
                 font.pixelSize: 14
                 anchors.verticalCenter: parent.verticalCenter
               }
-              T {
+              T { host: root;
                 visible: root.batteryPresent
                 text: Commons.I18n.formatNumber(Math.round(root.batteryFraction * 100)) + "%"
                 color: root.fg; font.pixelSize: 10
@@ -10352,7 +7245,7 @@ Item {
               onClicked: root.toggleSettingsMenu("battery")
             }
           }
-          RoundChip {
+          RoundChip { host: root;
             box: 24
             glyph: root.ethernetConnected ? "󰈀"
               : (root.connectedWifi ? "󰤨" : (Networking.wifiEnabled ? "󰤭" : "󰤮"))
@@ -10362,7 +7255,7 @@ Item {
               : "Wi-Fi settings"
             onHit: root.toggleSettingsMenu("wifi")
           }
-          RoundChip {
+          RoundChip { host: root;
             box: 24
             glyph: root.btConnectedName !== "" ? "󰂱" : (root.btAdapter && root.btAdapter.enabled ? "󰂯" : "󰂲")
             ink: root.btAdapter && root.btAdapter.enabled ? root.fg : root.dim
@@ -10372,303 +7265,9 @@ Item {
         }
 
         // ================= Launcher: the pill becomes a search field =================
-        Item {
-          id: launcherView
-          anchors.fill: parent
-          z: 25
-          opacity: root.launcherOpen ? 1 : 0
-          visible: opacity > 0.01
-          Behavior on opacity { NumberAnimation { duration: Style.duration(130); easing.type: Easing.OutCubic } }
-
-          Item {
-            id: launcherHeader
-            x: 0; y: 0; width: parent.width; height: 58
-
-            IconBtn {
-              id: launcherMenuBack
-              anchors { left: parent.left; leftMargin: 14; verticalCenter: parent.verticalCenter }
-              visible: root.launcherMenuCanGoBack()
-              box: 30
-              glyph: "󰁍"
-              ink: root.dim
-              tip: strings.t("launcher.menuBack")
-              onHit: {
-                root.backLauncherMenu()
-                if (launcherInput) launcherInput.forceActiveFocus()
-              }
-            }
-
-            G {
-              id: launcherSearchGlyph
-              anchors {
-                left: parent.left
-                leftMargin: 18
-                verticalCenter: parent.verticalCenter
-              }
-              visible: !launcherMenuBack.visible
-              text: root.launcherMenuView ? "󰍜" : "󰍉"
-              color: root.launcherSearching ? root.accent : root.fg
-              font.pixelSize: 20
-            }
-
-            Row {
-              id: launcherActions
-              anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }
-              spacing: 4
-
-              IconBtn {
-                visible: root.launcherQuery !== ""
-                box: 26
-                glyph: "󰅖"
-                ink: root.dim
-                tip: strings.t("launcher.clear")
-                onHit: {
-                  root.setLauncherQuery("")
-                  if (launcherInput) launcherInput.forceActiveFocus()
-                }
-              }
-              Rectangle {
-                width: 36; height: 20; radius: 10
-                color: launcherEsc.containsMouse ? root.chip : Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.06)
-                T {
-                  anchors.centerIn: parent
-                  text: "esc"
-                  font.pixelSize: 9
-                  color: root.dim
-                }
-                MouseArea {
-                  id: launcherEsc
-                  anchors.fill: parent
-                  hoverEnabled: true
-                  cursorShape: Qt.PointingHandCursor
-                  onClicked: root.closeLauncher()
-                }
-              }
-            }
-
-            TextInput {
-              id: launcherInput
-              anchors {
-                left: launcherMenuBack.visible ? launcherMenuBack.right : launcherSearchGlyph.right
-                leftMargin: launcherMenuBack.visible ? 8 : 13
-                right: launcherActions.left; rightMargin: 8
-                verticalCenter: parent.verticalCenter
-              }
-              height: 34
-              verticalAlignment: TextInput.AlignVCenter
-              color: root.fg
-              selectionColor: root.accent
-              selectedTextColor: "#000000"
-              font.family: Style.font.family
-              font.pixelSize: 17
-              selectByMouse: true
-              clip: true
-              focus: root.launcherOpen
-              onTextChanged: if (root.launcherQuery !== text) root.setLauncherQuery(text)
-              Keys.onPressed: function(event) {
-                if (event.key === Qt.Key_Escape) {
-                  if (root.launcherQuery !== "") root.setLauncherQuery("")
-                  else root.closeLauncher()
-                  event.accepted = true
-                }
-                else if (event.key === Qt.Key_Down) { root.moveLauncher(1); event.accepted = true }
-                else if (event.key === Qt.Key_Up) { root.moveLauncher(-1); event.accepted = true }
-                else if (event.key === Qt.Key_PageDown) { root.moveLauncher(6); event.accepted = true }
-                else if (event.key === Qt.Key_PageUp) { root.moveLauncher(-6); event.accepted = true }
-                else if ((event.key === Qt.Key_Backspace || event.key === Qt.Key_Left)
-                         && root.launcherQuery === "") {
-                  root.backLauncherMenu()
-                  event.accepted = true
-                }
-                else if (event.key === Qt.Key_Tab) {
-                  root.moveLauncher((event.modifiers & Qt.ShiftModifier) ? -1 : 1)
-                  event.accepted = true
-                } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-                  root.activateLauncher()
-                  event.accepted = true
-                }
-                if (event.key === Qt.Key_Alt) root.launcherMenuAltHeld = true
-              }
-              Keys.onReleased: function(event) {
-                if (event.key === Qt.Key_Alt) root.launcherMenuAltHeld = false
-              }
-            }
-
-            T {
-              anchors.fill: launcherInput
-              verticalAlignment: Text.AlignVCenter
-              visible: !launcherInput.text && !launcherInput.preeditText
-              text: root.launcherMenuView
-                ? root.launcherMenuTitle() + "…"
-                : strings.t("launcher.placeholder")
-              color: root.dim
-              font.pixelSize: 17
-              elide: Text.ElideRight
-            }
-          }
-
-          Rectangle {
-            x: 16; y: 58; width: parent.width - 32; height: 1
-            color: root.chip
-          }
-
-          ListView {
-            id: launcherList
-            x: 8; y: 62; width: parent.width - 16
-            height: Math.max(0, parent.height - 62 - 30)
-            model: root.launcherResults
-            spacing: 2
-            clip: true
-            boundsBehavior: Flickable.StopAtBounds
-            currentIndex: root.launcherIndex
-
-            delegate: Rectangle {
-              id: launcherRow
-              required property var modelData
-              required property int index
-              width: launcherList.width
-              height: 42
-              radius: 8
-              opacity: launcherRow.modelData.disabled ? 0.46 : 1
-              color: index === root.launcherIndex ? root.chip
-                : (rowMouse.containsMouse ? Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.06) : "transparent")
-
-              Rectangle {
-                anchors { left: parent.left; leftMargin: 8; verticalCenter: parent.verticalCenter }
-                width: 26; height: 26; radius: 7
-                color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.08)
-
-                Image {
-                  id: rowAppIcon
-                  anchors.centerIn: parent
-                  width: 18; height: 18
-                  sourceSize: Qt.size(36, 36)
-                  fillMode: Image.PreserveAspectFit
-                  asynchronous: true
-                  visible: String(source || "").length > 0 && status !== Image.Error
-                  source: {
-                    var row = launcherRow.modelData
-                    var iconName = row.appIcon || (row.kind === "app" || row.kind === "window" ? row.icon : "")
-                    if (!iconName) return ""
-                    // Window rows carry an already resolved image or file URL;
-                    // iconPath() only takes bare names.
-                    var resolved = String(iconName)
-                    if (resolved.indexOf("image://") === 0 || resolved.indexOf("file://") === 0)
-                      return resolved
-                    var appLibrary = root.shell ? root.shell.appLibrary : null
-                    if (appLibrary && typeof appLibrary.iconSource === "function")
-                      return appLibrary.iconSource(iconName)
-                    return Quickshell.iconPath(iconName, true)
-                  }
-                }
-                Text {
-                  anchors.centerIn: parent
-                  visible: String(rowAppIcon.source || "").length === 0
-                    || rowAppIcon.status === Image.Error
-                  width: 36
-                  height: parent.height
-                  horizontalAlignment: Text.AlignHCenter
-                  verticalAlignment: Text.AlignVCenter
-                  textFormat: Text.PlainText
-                  text: launcherRow.modelData.kind === "app" ? "󰀻"
-                    : (launcherRow.modelData.glyph || "󰈔")
-                  color: root.fg
-                  // The selected menu font may not contain Nerd Font glyphs
-                  // (for example OpenMono); per-entry iconFont can override.
-                  font.family: launcherRow.modelData.iconFont || "JetBrainsMono Nerd Font"
-                  font.pixelSize: 18
-                }
-              }
-
-              Column {
-                anchors {
-                  left: parent.left; leftMargin: 44
-                  right: root.launcherMenuView ? launcherChevron.left : launcherKind.left
-                  rightMargin: 8
-                  verticalCenter: parent.verticalCenter
-                }
-                spacing: 1
-                T {
-                  width: parent.width
-                  text: launcherRow.modelData.title || ""
-                  elide: Text.ElideRight
-                  color: root.fg; font.pixelSize: 13; font.bold: true
-                }
-                T {
-                  width: parent.width
-                  text: launcherRow.modelData.subtitle || ""
-                  elide: Text.ElideRight
-                  font.pixelSize: 10
-                }
-              }
-
-              T {
-                id: launcherKind
-                anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }
-                visible: !root.launcherMenuView
-                text: launcherRow.modelData.kind === "app" ? strings.t("launcher.application")
-                  : launcherRow.modelData.kind === "window" ? strings.t("launcher.window")
-                  : launcherRow.modelData.kind === "command" ? strings.t("launcher.omarchy")
-                  : (launcherRow.modelData.kind === "menu-entry" || launcherRow.modelData.kind === "menu-row"
-                    || launcherRow.modelData.kind === "menu-app" || launcherRow.modelData.kind === "menu-root"
-                    || launcherRow.modelData.kind === "menu-info")
-                    ? strings.t("launcher.omarchyMenuType")
-                  : launcherRow.modelData.kind === "menu-back" ? strings.t("launcher.menuBack")
-                  : launcherRow.modelData.kind === "folder" ? strings.t("launcher.folder")
-                  : launcherRow.modelData.kind === "file" ? strings.t("launcher.file")
-                  : strings.t("launcher.web")
-                font.pixelSize: 9
-              }
-
-              G {
-                id: launcherChevron
-                anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }
-                visible: root.launcherMenuView && Number(launcherRow.modelData.childCount || 0) > 0
-                text: "›"
-                color: index === root.launcherIndex ? root.fg : root.dim
-                font.pixelSize: 19
-              }
-
-              MouseArea {
-                id: rowMouse
-                anchors.fill: parent
-                enabled: !launcherRow.modelData.disabled && launcherRow.modelData.kind !== "menu-info"
-                hoverEnabled: true
-                cursorShape: Qt.PointingHandCursor
-                onEntered: root.launcherIndex = launcherRow.index
-                onClicked: root.activateLauncherResult(launcherRow.modelData)
-              }
-            }
-          }
-
-          T {
-            anchors.centerIn: launcherList
-            visible: root.launcherResults.length === 0
-            text: strings.t("launcher.noResults")
-            font.pixelSize: 12
-          }
-
-          Item {
-            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; leftMargin: 18; rightMargin: 18; bottomMargin: 8 }
-            height: 20
-            T {
-              anchors.verticalCenter: parent.verticalCenter
-              text: root.launcherMenuView
-                ? strings.t("launcher.menuHint")
-                : strings.t("launcher.hint")
-              font.pixelSize: 10
-            }
-            T {
-              anchors { right: parent.right; verticalCenter: parent.verticalCenter }
-              text: root.launcherSearching ? strings.t("launcher.searching")
-                : strings.t("launcher.results").arg(root.launcherResults.length)
-              font.pixelSize: 10
-            }
-          }
-        }
+        LauncherView { id: launcherView; host: root; strings: strings }
       }
     }
-
     // Tooltip bubble: visual only, outside the input mask.
     Rectangle {
       id: tip
@@ -10683,7 +7282,7 @@ Item {
       border.color: root.chip
       x: Math.max(4, Math.min(win.width - width - 4, root.tipCx - width / 2))
       y: pill.y + pill.height + 6
-      T {
+      T { host: root;
         id: tipLabel
         anchors.centerIn: parent
         text: root.tipText
