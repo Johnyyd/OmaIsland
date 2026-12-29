@@ -255,7 +255,7 @@ Column {
     }
   }
   SliderRow { host: overlayColumn.host;
-    glyph: "󰏰"
+    glyph: "+"
     label: strings.t("overlay.count")
     value: host.overlayCount
     minimum: 0; maximum: 200; stepSize: 1; integer: true
@@ -285,7 +285,7 @@ Column {
     onMoved: function(value) { host.previewOverlaySetting("size", value) }
   }
   SliderRow { host: overlayColumn.host;
-    glyph: "󰃠"
+    glyph: "❍"
     label: strings.t("overlay.opacity")
     value: host.overlayOpacity
     minimum: 0.1; maximum: 1; stepSize: 0.05
