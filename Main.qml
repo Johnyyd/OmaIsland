@@ -6442,12 +6442,32 @@ Item {
             }
           }
           T { host: root; text: Qt.formatTime(clock.date, "h:mm AP"); color: root.fg; font: pill.baseFont; anchors.verticalCenter: parent.verticalCenter }
-          T { host: root;
+          Item {
+            id: compactTitleClip
             visible: root.hasMedia
             width: 90
-            text: root.hasMedia ? root.player.trackTitle : ""
-            elide: Text.ElideRight
+            height: compactTitleText.implicitHeight
+            clip: true
             anchors.verticalCenter: parent.verticalCenter
+            T { host: root;
+              id: compactTitleText
+              x: 0
+              text: root.hasMedia ? root.player.trackTitle : ""
+              elide: Text.ElideNone
+              wrapMode: Text.NoWrap
+            }
+            NumberAnimation {
+              target: compactTitleText
+              property: "x"
+              running: root.hasMedia && view.idle && !root.tucked
+                && compactTitleText.implicitWidth > compactTitleClip.width
+              loops: Animation.Infinite
+              duration: Math.max(4000, (compactTitleText.implicitWidth - compactTitleClip.width) * 30)
+              from: 0
+              to: -Math.max(0, compactTitleText.implicitWidth - compactTitleClip.width)
+              easing.type: Easing.Linear
+              onRunningChanged: if (!running) target.x = 0
+            }
           }
           T { host: root;
             visible: root.timerActive
@@ -6914,16 +6934,56 @@ Item {
           Column {
             anchors { left: art.right; leftMargin: 14; right: parent.right; rightMargin: 112; top: parent.top }
             spacing: 2
-            T { host: root;
+            // Track title with marquee/scrolling effect so long titles are fully visible.
+            // The clip row keeps the text from spilling over the status icons on the right.
+            Item {
+              id: titleClip
               width: parent.width
-              text: root.hasMedia ? root.player.trackTitle : ""
-              elide: Text.ElideRight
-              color: root.fg; font.pixelSize: 15; font.bold: true
+              height: titleText.implicitHeight
+              clip: true
+              T { host: root;
+                id: titleText
+                x: 0
+                text: root.hasMedia ? root.player.trackTitle : ""
+                elide: Text.ElideNone
+                wrapMode: Text.NoWrap
+                color: root.fg; font.pixelSize: 15; font.bold: true
+              }
+              NumberAnimation {
+                target: titleText
+                property: "x"
+                running: titleText.implicitWidth > titleClip.width
+                loops: Animation.Infinite
+                duration: Math.max(4000, (titleText.implicitWidth - titleClip.width) * 30)
+                from: 0
+                to: -Math.max(0, titleText.implicitWidth - titleClip.width)
+                easing.type: Easing.Linear
+                onRunningChanged: if (!running) target.x = 0
+              }
             }
-            T { host: root;
+            Item {
+              id: artistClip
               width: parent.width
-              text: root.hasMedia ? (root.player.trackArtist || root.mediaPlayerName) : ""
-              elide: Text.ElideRight
+              height: artistText.implicitHeight
+              clip: true
+              T { host: root;
+                id: artistText
+                x: 0
+                text: root.hasMedia ? (root.player.trackArtist || root.mediaPlayerName) : ""
+                elide: Text.ElideNone
+                wrapMode: Text.NoWrap
+              }
+              NumberAnimation {
+                target: artistText
+                property: "x"
+                running: artistText.implicitWidth > artistClip.width
+                loops: Animation.Infinite
+                duration: Math.max(4000, (artistText.implicitWidth - artistClip.width) * 30)
+                from: 0
+                to: -Math.max(0, artistText.implicitWidth - artistClip.width)
+                easing.type: Easing.Linear
+                onRunningChanged: if (!running) target.x = 0
+              }
             }
           }
           Row {
