@@ -310,7 +310,7 @@ PanelWindow {
       anchors.centerIn: parent
       spacing: 8
       IconBtn { host: pipShell.host;
-        box: 36
+        box: 44
         glyph: "󰒮"
         ink: "#ffffff"
         tip: "Previous"
@@ -324,7 +324,7 @@ PanelWindow {
         onHit: pipShell.toggleMediaRequested()
       }
       IconBtn { host: pipShell.host;
-        box: 36
+        box: 44
         glyph: "󰒭"
         ink: "#ffffff"
         tip: "Next"
