@@ -4704,7 +4704,7 @@ Item {
   }
   function clipPurgeCandidates() {
     return ClipboardModel.purgeKeys(root.clipboardEntries, root.clipSeenAt,
-      root.clipPinnedKeys, root.clipHiddenKeys, Math.floor(Date.now() / 1000), 7 * 86400)
+      root.clipPinnedKeys, root.clipHiddenKeys, Math.floor(Date.now() / 1000), 3 * 86400)
   }
   function clipPurgeLabel() {
     if (root.clipPurgeArmed) return strings.t("clipboard.purgeConfirm")
