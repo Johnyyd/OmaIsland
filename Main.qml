@@ -6442,12 +6442,32 @@ Item {
             }
           }
           T { host: root; text: Qt.formatTime(clock.date, "h:mm AP"); color: root.fg; font: pill.baseFont; anchors.verticalCenter: parent.verticalCenter }
-          T { host: root;
+          Item {
+            id: compactTitleClip
             visible: root.hasMedia
             width: 90
-            text: root.hasMedia ? root.player.trackTitle : ""
-            elide: Text.ElideRight
+            height: compactTitleText.implicitHeight
+            clip: true
             anchors.verticalCenter: parent.verticalCenter
+            T { host: root;
+              id: compactTitleText
+              x: 0
+              text: root.hasMedia ? root.player.trackTitle : ""
+              elide: Text.ElideNone
+              wrapMode: Text.NoWrap
+            }
+            NumberAnimation {
+              target: compactTitleText
+              property: "x"
+              running: root.hasMedia && view.idle && !root.tucked
+                && compactTitleText.implicitWidth > compactTitleClip.width
+              loops: Animation.Infinite
+              duration: Math.max(4000, (compactTitleText.implicitWidth - compactTitleClip.width) * 30)
+              from: 0
+              to: -Math.max(0, compactTitleText.implicitWidth - compactTitleClip.width)
+              easing.type: Easing.Linear
+              onRunningChanged: if (!running) target.x = 0
+            }
           }
           T { host: root;
             visible: root.timerActive
