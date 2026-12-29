@@ -56,7 +56,7 @@
   "clipboard.pin": "Pin",
   "clipboard.unpin": "Unpin",
   "clipboard.delete": "Delete",
-  "clipboard.purgeOld": "Clear >7 days",
+  "clipboard.purgeOld": "Clear >3 days",
   "clipboard.purgeConfirm": "Confirm clear",
   "screenshot.title": "Screenshot",
   "timer.title": "Focus timer",
