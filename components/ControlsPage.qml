@@ -264,7 +264,7 @@ Column {
   SliderRow { host: controlsPageRoot.host;
     visible: host.brightnessAvailable
     height: visible ? 30 : 0
-    glyph: "󰃠"
+    glyph: "☼"
     label: "Display"
     value: Math.max(0, host.brightVal)
     readout: Math.round(Math.max(0, host.brightVal) * 100) + "%"
